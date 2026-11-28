@@ -1,10 +1,12 @@
+import contextlib
+import io
 import os
 import py_compile
 import unittest
 from unittest import mock
 
 from helpers import Env
-from sentinel import excepciones, fim, hostcheck, pkgcheck, trabajo
+from sentinel import cli, core, excepciones, fim, hostcheck, pin, pkgcheck, servicio, trabajo
 
 
 class RutinaTests(unittest.TestCase):
@@ -192,6 +194,21 @@ class TrabajoTests(unittest.TestCase):
             self.assertTrue(trabajo.activo())
             t[0] += 3601
             self.assertIsNone(trabajo.activo())
+
+
+class ReinicioAutorizadoTests(unittest.TestCase):
+    def test_guardar_ajustes_o_excepciones_reinicia_sin_parecer_un_ataque(self):
+        env = Env()
+        self.addCleanup(env.close)
+        pasos = []
+        with mock.patch.object(core, "is_root", lambda: True), mock.patch.object(cli, "_hay_servicios", lambda: True), \
+             mock.patch.object(core, "conf_path", lambda: "/etc/sentinel/sentinel.conf"), mock.patch.object(core, "set_setting", lambda *a, **k: None), \
+             mock.patch.object(cli, "_cambio_propio_de_config", lambda: None), mock.patch.object(pin, "authorize_stop", lambda *a: pasos.append("autorizar")), \
+             mock.patch.object(servicio, "reiniciar_monitor", lambda *a: pasos.append("reiniciar")), mock.patch.object(pin, "required", lambda: False), \
+             contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["config", "update.auto=no"])
+            cli.main(["excepciones", "claude"])
+        self.assertEqual(pasos, ["autorizar", "reiniciar"] * 2)
 
 
 if __name__ == "__main__":

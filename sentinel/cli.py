@@ -504,7 +504,7 @@ def _hay_servicios() -> bool:
     return plataforma.ES_MAC or bool(shutil.which("systemctl"))
 
 
-def _smtp_reiniciar_monitor() -> None:
+def _reiniciar_monitor_autorizado() -> None:
     """El monitor lee la configuración al arrancar: lo reinicia (ya se demostró el PIN, así que no es un «intento de detener»)."""
     if core.is_root() and _hay_servicios() and core.conf_path() == "/etc/sentinel/sentinel.conf":
         pin.authorize_stop()
@@ -531,7 +531,7 @@ def cmd_smtp(a) -> int:
         core.set_setting("smtp", "enabled", "no")
         mailer.clear_password()
         print("SMTP desactivado y contraseña borrada.")
-        _smtp_reiniciar_monitor()
+        _reiniciar_monitor_autorizado()
         return 0
     s = mailer.settings(cfg)
     if a.accion == "importar":
@@ -567,7 +567,7 @@ def cmd_smtp(a) -> int:
     except (ValueError, OSError) as e:
         print("No se guardó:", e, file=sys.stderr); return 1
     print("Guardado. Probando el envío…")
-    _smtp_reiniciar_monitor()
+    _reiniciar_monitor_autorizado()
     ok, msg = mailer.test(core.load_config())
     print(msg)
     return 0 if ok else 1
@@ -715,8 +715,7 @@ def cmd_config(a) -> int:
             print("No se cambió:", e); return 1
         changed += 1
     print(f"Guardado ({changed} ajuste{'s' if changed != 1 else ''}). Los avisos nuevos usan los valores de inmediato; el monitor los lee al reiniciar: " + ("sudo sentinel detener && sudo sentinel iniciar" if plataforma.ES_MAC else "sudo systemctl restart sentinel-monitor"))
-    if core.is_root() and _hay_servicios() and core.conf_path() == "/etc/sentinel/sentinel.conf":      # solo con la configuración real del sistema
-        servicio.reiniciar_monitor()
+    _reiniciar_monitor_autorizado()
     return 0
 
 
@@ -925,8 +924,7 @@ def cmd_excepciones(a) -> int:
                 core.set_setting("excepciones", clave, ",".join(vals))
         except (ValueError, OSError) as e:
             print("No se guardó:", e, file=sys.stderr); return 1
-        if _hay_servicios() and core.conf_path() == "/etc/sentinel/sentinel.conf":
-            servicio.reiniciar_monitor()
+        _reiniciar_monitor_autorizado()
         print("Claude quedó como programa de confianza: sus puertos locales y avisos de reinicio ya no se registran."); return 0
     x = excepciones.Excepciones(cfg)
     print("Programas de confianza:", ", ".join(sorted(x.programas)) or "ninguno")
