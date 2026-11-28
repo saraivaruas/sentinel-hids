@@ -8,7 +8,7 @@ import re
 import stat
 import time
 
-from . import core, plataforma
+from . import core, excepciones, plataforma
 
 LISTEN_RE = re.compile(r'users:\(\("([^"]+)",pid=(\d+)')
 
@@ -37,7 +37,7 @@ def parse_listeners(text: str) -> dict[str, dict]:
         cur = out.get(key)
         if cur and cur["scope"] == "todas las interfaces":
             continue
-        out[key] = {"proc": m.group(1) if m else "?", "addr": host, "scope": scope, "port": port}
+        out[key] = {"proc": m.group(1) if m else "?", "addr": host, "scope": scope, "port": port, "pid": int(m.group(2)) if m else 0}
     return out
 
 
@@ -426,10 +426,13 @@ class HostCheck:
                 core.atomic_write_json(self.path, base)
                 emit("info", "host", "aprendido", f"Modo aprendizaje: se aceptaron {len(nuevos)} puerto(s), {len(usb_n)} USB y {len(mod_n)} módulo(s) como normales", key=f"host:learn:{int(core.now() // 600)}")
         # puertos
+        confianza = excepciones.Excepciones(self.cfg)
         known = {norm_listener(k, v) for k, v in base["listeners"].items()}
         for k, v in cur["listeners"].items():
             if v["port"] in self.allow.ports or v["proc"] in self.allow.procs:
                 continue
+            if (v["scope"] == "solo local" or norm_listener(k, v)[0] == "udp-efimero" and v["scope"] != "todas las interfaces") and confianza.pid_de_confianza(v["proc"], v.get("pid")):
+                continue                   # programa de confianza, y nadie de fuera llega a este puerto por esta excepción
             b = base["listeners"].get(k)
             if b is None and norm_listener(k, v) in known:
                 continue                   # mismo programa con otro puerto efímero (UDP alto): no es un puerto nuevo de verdad
@@ -463,6 +466,8 @@ class HostCheck:
         c = self.cfg
         skip = set(core.csv(c.get("hostcheck", "input_ok", fallback=""))) | self.allow.procs
         for p in proc_scan(core.csv(c.get("hostcheck", "exec_dirs")), [m.lower() for m in core.csv(c.get("hostcheck", "miner_names"))], self.allow.procs):
+            if p["kind"] == "reinicio_pendiente" and confianza.programa_de_confianza(p["comm"], p["exe"]):
+                continue
             emit(p["sev"], "host", p["kind"], p["msg"], key=f"host:{p['kind']}:{p['comm']}:{p['exe']}")
         for r in input_readers(skip):
             emit("medium", "host", "lector_de_teclado", f"{r['comm']} (PID {r['pid']}) lee directamente el teclado/ratón ({r['dev']}); revisa que sea legítimo", key=f"host:kbd:{r['comm']}", proc=r["comm"])

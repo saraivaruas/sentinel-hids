@@ -11,7 +11,7 @@ import re
 import stat
 import time
 
-from . import core, malware, pkgcheck
+from . import core, excepciones, malware, pkgcheck
 
 CRITICAL = [r"^/etc/(passwd|shadow|gshadow|group|sudoers)(\.|$)", r"^/etc/sudoers\.d/", r"/\.ssh/authorized_keys2?$", r"^/etc/ld\.so\.preload$", r"^/etc/pam\.d/", r"^/root/\.ssh/"]
 HIGH = [r"^/etc/ssh/", r"^/usr/local/(s)?bin/", r"^/etc/systemd/system/", r"^/etc/cron", r"^/etc/rc\.local$", r"^/opt/sentinel", r"^/etc/profile", r"^/etc/environment$",
@@ -328,6 +328,7 @@ class Fim:
         propios = core.read_json(os.path.join(core.state_dir(), "self_changes.json"), {}) or {}
         mios = set(propios.get("paths", [])) if core.now() - propios.get("at", 0) < 900 else set()      # lo que Sentinel cambió al endurecer (últimos 15 min)
         results = []
+        confianza = excepciones.Excepciones(self.cfg)
         aceptar_rutina = self.cfg.getboolean("ruido", "aceptar_oficiales", fallback=True)
         pendientes: list[tuple[dict, str, str, list, bool]] = []
         for f in found:
@@ -346,6 +347,8 @@ class Fim:
             if f["path"] in mios and not sigs:
                 sev, detail = "info", detail + " (cambio hecho por Sentinel)"
             rutina = aceptar_rutina and not sigs and es_rutina(f["path"], f["kind"], f["sev"], pristine, pkg)
+            if not sigs and f["sev"] != "critical" and f["kind"] != "setuid" and confianza.en_carpeta_de_trabajo(f["path"]):
+                rutina = True
             pendientes.append((f, sev, detail, sigs, rutina))
         # un archivo solo se acepta si TODOS sus cambios son de rutina (si además cambió de dueño o permisos, se avisa)
         no_rutina = {f["path"] for f, _, _, _, rutina in pendientes if not rutina}
@@ -359,7 +362,7 @@ class Fim:
             self.alerter.emit(sev, "fim", f["kind"], f"{f['path']}: {detail}", key=f"fim:{f['kind']}:{f['path']}:{clave}", path=f["path"], detail=detail, signatures=sigs)
         if aceptadas:
             self._absorber(base, new, sorted(set(aceptadas)))
-            self.alerter.emit("info", "fim", "rutina", f"{len(set(aceptadas))} archivo(s) de paquetes oficiales o cachés comprobadas: aceptados en la referencia", key=f"fim:rutina:{int(core.now() // 86400)}", paths=sorted(set(aceptadas))[:20])
+            self.alerter.emit("info", "fim", "rutina", f"{len(set(aceptadas))} cambio(s) de rutina o exceptuados (paquetes oficiales, cachés comprobadas o carpetas de trabajo): aceptados en la referencia", key=f"fim:rutina:{int(core.now() // 86400)}", paths=sorted(set(aceptadas))[:20])
         return results
 
     def _absorber(self, base: dict, new: dict, paths: list[str]) -> None:

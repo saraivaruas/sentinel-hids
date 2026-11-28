@@ -34,6 +34,17 @@ aceptar_oficiales = yes
 ; 0 = como antes, cada hora). Lo crítico y los ataques en curso se avisan siempre.
 repetir_cada_horas = 168
 
+[excepciones]
+; Vacío de fábrica: tú decides. Se editan en el panel (Excepciones) o con  sudo sentinel config excepciones.programas=...
+; Programas de confianza (nombre) y las carpetas donde viven. Solo callan sus puertos locales o efímeros y el aviso de reinicio.
+; Ejemplo para Claude:  programas = claude,claude-desktop
+;   carpetas_programas = /home/*/.config/Claude/*,/home/*/.npm-global/*,/usr/lib/claude-desktop/*
+programas =
+carpetas_programas =
+; Carpetas de proyectos que editas (p. ej. /var/www/mi-sitio). Sus cambios se aceptan sin avisar, salvo lo crítico y las
+; firmas de puerta trasera. No se admiten /etc, /usr, /root ni tu carpeta personal completa.
+carpetas_trabajo =
+
 [ban]
 ; auto = CrowdSec si está activo, si no ufw. Opciones: auto, crowdsec, ufw, none (solo avisar)
 backend = auto

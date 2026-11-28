@@ -4,7 +4,7 @@ import unittest
 from unittest import mock
 
 from helpers import Env
-from sentinel import fim, hostcheck, pkgcheck
+from sentinel import excepciones, fim, hostcheck, pkgcheck
 
 
 class RutinaTests(unittest.TestCase):
@@ -101,6 +101,60 @@ class PuertosEfimerosTests(unittest.TestCase):
         self.assertNotEqual(self._n("tcp/40485", "claude", "solo local"), self._n("tcp/40485", "otro", "solo local"))
         self.assertNotEqual(self._n("tcp/8000", "php", "solo local"), self._n("tcp/8001", "php", "solo local"))
         self.assertNotEqual(self._n("tcp/40485", "?", "solo local"), self._n("tcp/33903", "?", "solo local"))
+
+
+class ExcepcionesTests(unittest.TestCase):
+    def _env(self, extra):
+        env = Env(extra=extra)
+        self.addCleanup(env.close)
+        return env
+
+    def test_de_fabrica_no_hay_excepciones(self):
+        x = excepciones.Excepciones(self._env("").cfg)
+        self.assertEqual((x.programas, x.carpetas_programas, x.carpetas_trabajo), (set(), [], []))
+
+    def test_el_nombre_solo_no_basta(self):
+        x = excepciones.Excepciones(self._env("[excepciones]\nprogramas = claude\ncarpetas_programas = /home/*/.config/Claude/*").cfg)
+        self.assertTrue(x.programa_de_confianza("claude", "/home/ana/.config/Claude/claude-code/1/claude"))
+        self.assertFalse(x.programa_de_confianza("claude", "/tmp/claude"))
+        self.assertFalse(x.programa_de_confianza("otro", "/home/ana/.config/Claude/otro"))
+
+    def test_no_se_pueden_exceptuar_carpetas_del_sistema_ni_la_personal_entera(self):
+        for mala in ("/", "/etc", "/etc/ssh", "/usr/local/bin", "/home/ana", "/home/*/", "/var/lib/x", "relativa", "/var/../etc/x"):
+            self.assertFalse(excepciones.carpetas_trabajo_validas(mala), mala)
+        self.assertTrue(excepciones.carpetas_trabajo_validas("/var/www/mi-sitio,/home/ana/proyectos"))
+        self.assertFalse(excepciones.carpetas_programas_validas("/tmp/*"))
+        self.assertTrue(excepciones.carpetas_programas_validas(excepciones.EJEMPLO_CLAUDE["carpetas_programas"]))
+
+    def _puertos(self, confiable, scope):
+        env = self._env("[excepciones]\nprogramas = claude\ncarpetas_programas = /opt/herramientas/*")
+        h = hostcheck.HostCheck(env.cfg, env.alerter, env.allow)
+        vacio = {"listeners": {}, "usb": [], "modules": [], "accounts": {"users": [], "uid0": [], "empty": []}}
+        con = dict(vacio, listeners={"tcp/40000": {"proc": "claude", "scope": scope, "port": 40000, "pid": 1}})
+        from sentinel import core
+        core.atomic_write_json(h.path, vacio)
+        with mock.patch.object(h, "snapshot", lambda deep=False: con), mock.patch.object(hostcheck, "proc_scan", lambda *a: []), \
+             mock.patch.object(hostcheck, "input_readers", lambda *a: []), mock.patch.object(hostcheck, "suspicious_connections", lambda *a: []), \
+             mock.patch.object(excepciones.Excepciones, "pid_de_confianza", lambda self, n, p: confiable):
+            return [e.kind for e in h.run()]
+
+    def test_puerto_local_de_confianza_no_avisa_pero_el_expuesto_si(self):
+        self.assertNotIn("puerto_nuevo", self._puertos(True, "solo local"))
+        self.assertIn("puerto_nuevo", self._puertos(False, "solo local"))
+        self.assertIn("puerto_nuevo", self._puertos(True, "todas las interfaces"))
+
+    def test_carpeta_de_trabajo_calla_cambios_pero_no_una_puerta_trasera(self):
+        env = Env()
+        self.addCleanup(env.close)
+        env.cfg.read_string("[excepciones]\ncarpetas_trabajo = " + env.tree + "/proyecto")
+        env.cfg.set("fim", "www", env.tree)
+        v = fim.Fim(env.cfg, env.alerter, env.allow)
+        v.init()
+        normal = env.write("proyecto/a.php", "<?php echo 1;\n")
+        mala = env.write("proyecto/b.php", "<?php system($_GET['c']);\n")
+        fuera = env.write("fuera.txt", "x")
+        rutas = [r["path"] for r in v.scan()]
+        self.assertNotIn(normal, rutas); self.assertIn(mala, rutas); self.assertIn(fuera, rutas)
 
 
 if __name__ == "__main__":

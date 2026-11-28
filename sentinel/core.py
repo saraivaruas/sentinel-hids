@@ -286,6 +286,11 @@ EDITABLE = {
     ("equipo", "horas"): lambda v: bool(re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d(,([01]\d|2[0-3]):[0-5]\d){0,5}", v)),
     ("identidad", "activo"): lambda v: v in ("yes", "no"),
     ("identidad", "cada_horas"): lambda v: v.isdigit() and 1 <= int(v) <= 168,
+    ("excepciones", "programas"): lambda v: __import__("sentinel.excepciones", fromlist=["x"]).lista_programas_valida(v),
+    ("excepciones", "carpetas_programas"): lambda v: __import__("sentinel.excepciones", fromlist=["x"]).carpetas_programas_validas(v),
+    ("excepciones", "carpetas_trabajo"): lambda v: __import__("sentinel.excepciones", fromlist=["x"]).carpetas_trabajo_validas(v),
+    ("ruido", "aceptar_oficiales"): lambda v: v in ("yes", "no"),
+    ("ruido", "repetir_cada_horas"): lambda v: v.isdigit() and int(v) <= 720,
     ("alerts", "heartbeat_url"): lambda v: v == "" or __import__("sentinel.heartbeat", fromlist=["valid"]).valid(v),
 }
 
