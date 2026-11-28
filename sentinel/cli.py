@@ -962,6 +962,13 @@ def cmd_historial(a) -> int:
     return 1 if errores else 0
 
 
+def cmd_mcp(a) -> int:
+    from . import conector
+    if a.como_conectar:
+        print(conector.ayuda()); return 0
+    return conector.servir(ocultar=not a.sin_ocultar)
+
+
 def cmd_resumen(a) -> int:
     """Resumen corto y de solo lectura del estado de este equipo (lo consulta el panel de otro servidor por SSH)."""
     import socket
@@ -1060,6 +1067,7 @@ def main(argv=None) -> int:
     sub.add_parser("iniciar", help="vuelve a encender Sentinel").set_defaults(fn=cmd_iniciar)
     s = sub.add_parser("aprender", help="modo aprendizaje: acepta como normales los puertos, USB y módulos nuevos durante N días (0 = terminar)"); s.add_argument("dias", type=int, nargs="?", default=3); s.set_defaults(fn=cmd_aprender)
     s = sub.add_parser("resolver", help="marca un evento como resuelto (deja de contar en el resumen y los informes)"); s.add_argument("clave"); s.add_argument("epoch", type=float); s.set_defaults(fn=cmd_resolver)
+    s = sub.add_parser("mcp", help="conector para Claude (solo lectura); --como-conectar explica cómo agregarlo"); s.add_argument("--como-conectar", action="store_true"); s.add_argument("--sin-ocultar", action="store_true", help="entrega IPs, usuarios y rutas tal cual"); s.set_defaults(fn=cmd_mcp)
     s = sub.add_parser("resumen", help="resumen de solo lectura de este equipo (para el panel de otro servidor)"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_resumen)
     sub.add_parser("tray", help="ícono de estado en la barra del sistema (se inicia solo al abrir la sesión)").set_defaults(fn=cmd_tray)
     s = sub.add_parser("toast", help="muestra un aviso en la esquina de la pantalla (lo usa Sentinel)"); s.add_argument("mensaje"); s.add_argument("--sev", default="medium", choices=list(core.SEV)); s.add_argument("--seg", type=int, default=8); s.add_argument("--titulo", default="Sentinel"); s.set_defaults(fn=cmd_toast)
