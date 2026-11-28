@@ -4,6 +4,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+### Nuevo
+- **Excepciones configurables (vacías de fábrica):** programas de confianza (nombre **y** carpeta de su ejecutable) cuyos puertos locales o efímeros y avisos de reinicio no se registran, y carpetas de trabajo cuyos cambios se aceptan sin avisar, salvo lo crítico y las firmas de puerta trasera. No admiten `/etc`, `/usr`, `/root` ni la carpeta personal completa. Sección `[excepciones]`. 5 pruebas nuevas.
+
 ### Corregido
 - **Puertos que cambian solos:** los puertos TCP altos que solo escuchan en este equipo y los UDP efímeros (aunque cambie la red o el contenedor) se avisan una vez por programa, no uno por cada número nuevo. Lo que escucha en todas las interfaces se sigue distinguiendo. 2 pruebas nuevas.
 - **Lo que sigue igual ya no se anota cada hora:** un archivo cambiado, un puerto, un USB o un módulo que no varía se registra una vez por semana (`[ruido] repetir_cada_horas = 168`; `0` vuelve a lo anterior). Si el archivo vuelve a cambiar se avisa de inmediato; lo crítico y los ataques en curso no se silencian. 3 pruebas nuevas.
