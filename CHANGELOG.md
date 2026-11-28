@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Nuevo
+- **Actualización automática:** un temporizador (`sentinel-update.timer`, cada 6 h) instala la versión nueva solo si la publicación viene firmada con la clave que trae el equipo. Encendida de fábrica; se apaga con `[update] auto = no` o desde el panel. Los equipos con una versión anterior necesitan actualizar una vez a mano para recibirla. En Snap actualiza la tienda. 2 pruebas nuevas.
 - **Borrar el historial (`sudo sentinel historial borrar`; `sentinel historial` muestra qué borraría):** vacía los eventos y elimina avisos ya vistos, expedientes de atacantes e informes. Pide confirmación y PIN. Conserva configuración, PIN, referencias y bloqueos vigentes. 1 prueba nueva.
 - **Modo trabajo (`sudo sentinel trabajo iniciar --horas 4` y `terminar`):** mientras haces cambios (instalar, configurar, programar con un asistente) se aceptan en la referencia y quedan anotados, sin alertar. Pide el PIN, dura 12 h como máximo y caduca solo. Lo crítico, los SUID, las puertas traseras, los archivos de Sentinel y los ataques siguen avisando. 3 pruebas nuevas.
 - `sentinel excepciones` muestra las excepciones; `sudo sentinel excepciones claude` agrega Claude como programa de confianza (con PIN).
