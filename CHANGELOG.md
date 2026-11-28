@@ -4,6 +4,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+## [2.12.1] - 2026-11-28
+
 ### Nuevo
 - El resumen que se consulta por SSH de otro servidor incluye sus últimas señales de acceso o intrusión (hasta 10 en 24 h), no solo el conteo; el conector para Claude las muestra. Requiere la 2.12.1 en el otro equipo. 1 prueba nueva.
 - **Conector para Claude (`sentinel mcp`), para vigilar que nadie controle tus equipos sin permiso:** sesiones abiertas, accesos remotos escuchando, señales de intrusión, eventos, atacantes y estado de tus servidores. Solo lee; las acciones las propone como comando y las ejecutas tú. Oculta datos personales. Ver README. 8 pruebas nuevas.
