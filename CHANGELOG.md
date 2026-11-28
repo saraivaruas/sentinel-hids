@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Corregido
+- **macOS y actualización automática:** todavía no existe en Mac (no trae la herramienta para comprobar la firma). El comando lo dice y el panel deja la opción desactivada; se actualiza con el botón «Actualizar» o `sudo sentinel update --instalar`. 1 prueba nueva.
 - **Excepciones en macOS:** los programas de confianza no funcionaban (se buscaban en `/proc`), «Agregar Claude» ponía rutas de Linux y se podía declarar como carpeta de trabajo una carpeta personal completa de `/Users`. 2 pruebas nuevas.
 - **Falsa alerta crítica al guardar ajustes:** con PIN configurado, `sentinel config` y `sentinel excepciones claude` reiniciaban el monitor sin marcar la parada como autorizada y salía «Alguien intentó detener Sentinel sin el PIN». 1 prueba nueva.
 
