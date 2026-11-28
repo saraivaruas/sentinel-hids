@@ -133,6 +133,8 @@ ban_on_scan = yes
 [update]
 ; buscar versiones nuevas en GitHub (solo consulta; instalar siempre lo decides tú). check = no para no consultar nada
 check = yes
+; instalar solas las versiones nuevas firmadas (cada 6 horas). auto = no para decidirlo tú
+auto = yes
 repo = saraivaruas/sentinel-hids
 ; auto = exigir la firma (SHA256SUMS.asc) si este equipo trae la clave pública de Sentinel; yes = siempre; no = solo la huella SHA-256
 require_signature = auto
@@ -291,6 +293,7 @@ EDITABLE = {
     ("excepciones", "carpetas_trabajo"): lambda v: __import__("sentinel.excepciones", fromlist=["x"]).carpetas_trabajo_validas(v),
     ("ruido", "aceptar_oficiales"): lambda v: v in ("yes", "no"),
     ("ruido", "repetir_cada_horas"): lambda v: v.isdigit() and int(v) <= 720,
+    ("update", "auto"): lambda v: v in ("yes", "no"),
     ("alerts", "heartbeat_url"): lambda v: v == "" or __import__("sentinel.heartbeat", fromlist=["valid"]).valid(v),
 }
 

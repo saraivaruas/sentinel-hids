@@ -1,0 +1,11 @@
+[Unit]
+Description=Sentinel: instalar la versión nueva (solo publicaciones firmadas)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=PYTHONPATH=/opt/sentinel
+ExecStart=/usr/bin/python3 -B -m sentinel update --auto
+TimeoutStartSec=20min
+Nice=10

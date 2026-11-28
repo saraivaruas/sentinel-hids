@@ -174,6 +174,28 @@ def install(cfg=None, log=print) -> tuple[bool, str]:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def automatica(cfg=None, log=print) -> tuple[bool, str]:
+    """Lo que ejecuta el temporizador: instala sola la versión nueva, y solo si viene firmada con la clave de este equipo.
+
+    Se apaga con [update] auto = no (o check = no). Dentro de un Snap no hace nada: la tienda ya actualiza."""
+    cfg = cfg or core.load_config()
+    if os.environ.get("SNAP") or not (cfg.getboolean("update", "check", fallback=True) and cfg.getboolean("update", "auto", fallback=True)):
+        return True, "La actualización automática está apagada en este equipo."
+    from . import pin, sigcheck
+    if not os.path.exists(sigcheck.key_path()):
+        return False, "Este equipo no tiene la clave de firma de Sentinel: no se instala nada sin que lo pidas tú."
+    info = check(cfg, force=True)
+    if not info.get("available"):
+        return not info.get("error"), f"Sin versión nueva que instalar (tienes la {info['current']})."
+    cfg.set("update", "require_signature", "yes")
+    if pin.required():
+        pin.authorize_stop()                  # la publicación firmada es la autorización para reiniciar el servicio al instalarla
+    ok, msg = install(cfg, log)
+    if not ok:
+        pin.revoke_stop()
+    return ok, msg
+
+
 ERRORES = {"sin_publicaciones": "todavía no hay versiones publicadas", "sin_conexion": "no hay conexión con GitHub"}
 
 

@@ -36,7 +36,7 @@ def cmd_status(a) -> int:
     ov = ui.Data().overview()                          # el mismo veredicto que el panel (los avisos ya revisados no cuentan)
     veredicto = {"protegido": col("PROTEGIDO", "ok"), "atencion": col("REQUIERE ATENCIÓN", "high")}.get(ov["level"], col(str(ov["level"]).upper(), "aviso"))
     print(f"Sentinel {core.VERSION} — {veredicto}: {ov['why']}")
-    for n in ("sentinel-monitor", "sentinel-honeypot", "sentinel-scan.timer", "sentinel-report.timer", "sentinel-equipo.timer"):
+    for n in ("sentinel-monitor", "sentinel-honeypot", "sentinel-scan.timer", "sentinel-report.timer", "sentinel-equipo.timer", "sentinel-update.timer"):
         if plataforma.ES_MAC and n == "sentinel-honeypot" and not os.path.exists(servicio.ruta("honeypot")):
             continue                                   # señuelos sin activar
         st = servicio.estado(n)
@@ -211,6 +211,14 @@ def cmd_packets(a) -> int:
 
 
 def cmd_update(a) -> int:
+    if a.auto:
+        if not core.is_root():
+            print("Necesita administrador.", file=sys.stderr); return 1
+        ok, msg = update.automatica()
+        print(("✔ " if ok else "✖ ") + msg)
+        if ok and msg.startswith("Sentinel actualizado"):
+            core.Alerter(core.load_config()).emit("low", "update", "instalada", msg + " (actualización automática)", key=f"update:auto:{msg}")
+        return 0 if ok else 1
     if a.instalar and pin.required() and core.is_root():
         pin.authorize_stop()                      # ya demostró el PIN: el reinicio del servicio durante la actualización es legítimo
     cfg = core.load_config()
@@ -831,7 +839,7 @@ def cmd_detener(a) -> int:
     if not core.is_root():
         print("Necesita administrador: ejecuta  sudo sentinel detener", file=sys.stderr); return 1
     pin.authorize_stop()
-    units = ["sentinel-monitor.service", "sentinel-honeypot.service", "sentinel-scan.timer", "sentinel-report.timer", "sentinel-equipo.timer"]
+    units = ["sentinel-monitor.service", "sentinel-honeypot.service", "sentinel-scan.timer", "sentinel-report.timer", "sentinel-equipo.timer", "sentinel-update.timer"]
     if plataforma.ES_MAC:
         errores = servicio.detener()
         rc, out = (1 if errores else 0), "\n".join(errores)
@@ -849,7 +857,7 @@ def cmd_iniciar(a) -> int:
         errores = servicio.iniciar()
         rc, out = (1 if errores else 0), "\n".join(errores)
     else:
-        rc, out = core.run(["systemctl", "start", "sentinel-monitor.service", "sentinel-scan.timer", "sentinel-report.timer", "sentinel-equipo.timer"], 60)
+        rc, out = core.run(["systemctl", "start", "sentinel-monitor.service", "sentinel-scan.timer", "sentinel-report.timer", "sentinel-equipo.timer", "sentinel-update.timer"], 60)
     print("Sentinel iniciado." if rc == 0 else out.strip()); return 0 if rc == 0 else 1
 
 
@@ -1022,7 +1030,7 @@ def main(argv=None) -> int:
     s = sub.add_parser("trabajo", help="modo trabajo: acepta sin alertar los cambios que haces tú (caduca solo)"); s.add_argument("accion", nargs="?", default="estado", choices=["estado", "iniciar", "terminar"]); s.add_argument("--horas", type=int, default=4); s.set_defaults(fn=cmd_trabajo)
     s = sub.add_parser("excepciones", help="programas de confianza y carpetas de trabajo (ver, o agregar el ejemplo de Claude)"); s.add_argument("accion", nargs="?", default="ver", choices=["ver", "claude"]); s.set_defaults(fn=cmd_excepciones)
     s = sub.add_parser("historial", help="ver o borrar el historial (eventos, atacantes e informes)"); s.add_argument("accion", nargs="?", default="ver", choices=["ver", "borrar"]); s.add_argument("--si", action="store_true", help="no preguntar"); s.set_defaults(fn=cmd_historial)
-    s = sub.add_parser("update", help="busca una versión nueva y, si quieres, la instala"); s.add_argument("--instalar", action="store_true", help="descargar, verificar e instalar (necesita sudo)"); s.set_defaults(fn=cmd_update)
+    s = sub.add_parser("update", help="busca una versión nueva y, si quieres, la instala"); s.add_argument("--instalar", action="store_true", help="descargar, verificar e instalar (necesita sudo)"); s.add_argument("--auto", action="store_true", help="lo usa el temporizador: instala solo versiones firmadas, si [update] auto = yes"); s.set_defaults(fn=cmd_update)
     sub.add_parser("packets", help="qué es un paquete y los últimos paquetes sospechosos").set_defaults(fn=cmd_packets)
     s = sub.add_parser("audit", help="revisa la postura de seguridad del equipo"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_audit)
     s = sub.add_parser("report", help="genera el informe HTML"); s.add_argument("--dias", type=int, default=7); s.add_argument("--lynis", action="store_true"); s.set_defaults(fn=cmd_report)

@@ -203,5 +203,35 @@ class UiUpdateTests(unittest.TestCase):
             self.assertIn(frag, html)
 
 
+class AutomaticaTests(unittest.TestCase):
+    def setUp(self):
+        from helpers import Env
+        self.env = Env()
+        self.addCleanup(self.env.close)
+        self.clave = os.path.join(self.env.dir, "clave.asc")
+        self.hechos = []
+
+    def _correr(self, extra="", clave=True, disponible=True):
+        from sentinel import core, update
+        if clave:
+            open(self.clave, "w").write("x")
+        cfg = core.load_config()
+        cfg.read_string(extra or "[update]\n")
+        with mock.patch.dict(os.environ, {"SENTINEL_RELEASE_KEY": self.clave, "SNAP": ""}), \
+             mock.patch.object(update, "check", lambda *a, **k: {"current": "1.0.0", "available": disponible, "error": None}), \
+             mock.patch.object(update, "install", lambda c, log=print: (self.hechos.append(c.get("update", "require_signature")) or (True, "Sentinel actualizado a la versión 9.9.9."))):
+            return update.automatica(cfg)
+
+    def test_instala_sola_exigiendo_la_firma(self):
+        self.assertTrue(self._correr()[0])
+        self.assertEqual(self.hechos, ["yes"])
+
+    def test_apagada_sin_clave_o_sin_novedad_no_instala(self):
+        self._correr("[update]\nauto = no\n"); self._correr("[update]\ncheck = no\n"); self._correr(disponible=False)
+        os.path.exists(self.clave) and os.remove(self.clave)
+        self.assertFalse(self._correr(clave=False)[0])
+        self.assertEqual(self.hechos, [])
+
+
 if __name__ == "__main__":
     unittest.main()

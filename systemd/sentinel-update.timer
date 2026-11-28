@@ -1,0 +1,10 @@
+[Unit]
+Description=Sentinel: buscar e instalar versiones nuevas
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=6h
+RandomizedDelaySec=45min
+
+[Install]
+WantedBy=timers.target

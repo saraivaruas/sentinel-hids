@@ -45,6 +45,10 @@ carpetas_programas =
 ; firmas de puerta trasera. No se admiten /etc, /usr, /root ni tu carpeta personal completa.
 carpetas_trabajo =
 
+[update]
+; Instalar solas las versiones nuevas firmadas (se revisa cada 6 horas). auto = no para decidirlo tú.
+auto = yes
+
 [ban]
 ; auto = CrowdSec si está activo, si no ufw. Opciones: auto, crowdsec, ufw, none (solo avisar)
 backend = auto
