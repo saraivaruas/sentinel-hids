@@ -4,7 +4,7 @@ import unittest
 from unittest import mock
 
 from helpers import Env
-from sentinel import excepciones, fim, hostcheck, pkgcheck
+from sentinel import excepciones, fim, hostcheck, pkgcheck, trabajo
 
 
 class RutinaTests(unittest.TestCase):
@@ -155,6 +155,43 @@ class ExcepcionesTests(unittest.TestCase):
         fuera = env.write("fuera.txt", "x")
         rutas = [r["path"] for r in v.scan()]
         self.assertNotIn(normal, rutas); self.assertIn(mala, rutas); self.assertIn(fuera, rutas)
+
+
+class TrabajoTests(unittest.TestCase):
+    def setUp(self):
+        self.env = Env()
+        self.addCleanup(self.env.close)
+        self.v = fim.Fim(self.env.cfg, self.env.alerter, self.env.allow)
+
+    def test_durante_el_trabajo_los_cambios_se_aceptan_y_quedan_anotados(self):
+        self.v.init()
+        trabajo.iniciar(2)
+        p = self.env.write("config.ini", "a=1")
+        self.assertEqual(self.v.scan(), [])
+        trabajo.terminar()
+        self.assertEqual(self.v.scan(), [])
+        notas = [e for e in self.env.events() if e["kind"] == "trabajo"]
+        self.assertIn(p, notas[0]["data"]["paths"])
+
+    def test_lo_critico_y_los_permisos_suid_siguen_avisando(self):
+        self.v.init()
+        trabajo.iniciar(2)
+        suid = self.env.write("herramienta", "x", mode=0o4755)
+        critico = self.env.write(".ssh/authorized_keys", "ssh-ed25519 AAAA")
+        with mock.patch.object(fim, "classify", lambda p, w: "critical" if p == critico else "medium"):
+            rutas = [r["path"] for r in self.v.scan()]
+        self.assertIn(suid, rutas); self.assertIn(critico, rutas)
+
+    def test_caduca_solo_y_no_admite_duraciones_largas(self):
+        for mala in (0, 13, -1):
+            with self.assertRaises(ValueError):
+                trabajo.iniciar(mala)
+        t = [1_000_000.0]
+        with mock.patch("time.time", lambda: t[0]):
+            trabajo.iniciar(1)
+            self.assertTrue(trabajo.activo())
+            t[0] += 3601
+            self.assertIsNone(trabajo.activo())
 
 
 if __name__ == "__main__":

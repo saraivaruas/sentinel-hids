@@ -8,7 +8,7 @@ import re
 import stat
 import time
 
-from . import core, excepciones, plataforma
+from . import core, excepciones, plataforma, trabajo
 
 LISTEN_RE = re.compile(r'users:\(\("([^"]+)",pid=(\d+)')
 
@@ -416,7 +416,7 @@ class HostCheck:
             core.atomic_write_json(self.path, {"created": core.iso(), **self.snapshot(deep=True)})
             emit("info", "host", "referencia", "Referencia del equipo creada (puertos, USB, módulos, cuentas, SUID)", key="host:ref")
             base = core.read_json(self.path)
-        if learning_until():
+        if learning_until() or trabajo.activo():
             # Modo aprendizaje: lo nuevo (puertos, USB, módulos) se acepta como normal en lugar de avisar, para equipos recién instalados o con programas nuevos.
             nuevos = {k: v for k, v in cur["listeners"].items() if k not in base["listeners"]}
             usb_n = sorted(set(cur["usb"]) - set(base.get("usb", [])))
@@ -424,7 +424,7 @@ class HostCheck:
             if nuevos or usb_n or mod_n:
                 base["listeners"].update(nuevos); base["usb"] = sorted(set(base.get("usb", [])) | set(cur["usb"])); base["modules"] = sorted(set(base.get("modules", [])) | set(cur["modules"]))
                 core.atomic_write_json(self.path, base)
-                emit("info", "host", "aprendido", f"Modo aprendizaje: se aceptaron {len(nuevos)} puerto(s), {len(usb_n)} USB y {len(mod_n)} módulo(s) como normales", key=f"host:learn:{int(core.now() // 600)}")
+                emit("info", "host", "aprendido", f"{'Modo aprendizaje' if learning_until() else 'Modo trabajo'}: se aceptaron {len(nuevos)} puerto(s), {len(usb_n)} USB y {len(mod_n)} módulo(s) como normales", key=f"host:learn:{int(core.now() // 600)}")
         # puertos
         confianza = excepciones.Excepciones(self.cfg)
         known = {norm_listener(k, v) for k, v in base["listeners"].items()}

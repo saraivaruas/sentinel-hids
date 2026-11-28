@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from . import audit, core, discrecion, endurecer, equipo, excepciones, explain, fim, geoip, honeypot, hostcheck, ia, identidad, incidents, mailer, pin, plataforma, report, requisitos, servicio, update
+from . import audit, core, discrecion, endurecer, equipo, excepciones, explain, fim, geoip, honeypot, hostcheck, ia, identidad, incidents, mailer, pin, plataforma, report, requisitos, servicio, trabajo, update
 from .monitor import Monitor
 
 C = {"critical": "\033[1;41;97m", "high": "\033[1;31m", "medium": "\033[33m", "low": "\033[36m", "info": "\033[2m", "ok": "\033[32m", "aviso": "\033[33m", "fallo": "\033[1;31m"}
@@ -758,7 +758,7 @@ def _protected(a) -> bool:
     n = a.fn.__name__
     if n in ("cmd_allow", "cmd_config", "cmd_baseline", "cmd_detener", "cmd_aprender", "cmd_resolver"):
         return True
-    if (n == "cmd_excepciones" and a.accion == "claude"):
+    if (n == "cmd_trabajo" and a.accion == "iniciar") or (n == "cmd_excepciones" and a.accion == "claude"):
         return True
     return ((n == "cmd_endurecer" and a.accion in ("aplicar", "revertir")) or (n == "cmd_discrecion" and a.accion in ("aplicar", "revertir")) or (n == "cmd_identidad" and (a.accion in ("restaurar", "activar", "desactivar", "retirar", "devolver") or (a.accion == "rotar" and not a.programado))) or (n == "cmd_smtp" and a.accion in ("configurar", "importar", "quitar")) or (n == "cmd_ia" and a.accion in ("configurar", "quitar")) or (n == "cmd_equipo" and (a.aceptar or a.horario)) or (n == "cmd_bans" and a.action == "unban") or (n == "cmd_senuelos" and a.accion == "desactivar") or (n == "cmd_update" and a.instalar)
             or (n == "cmd_firewall" and (a.accion in ("aplicar", "config") or (a.accion == "restaurar" and not a.pendiente)))
@@ -881,6 +881,29 @@ def _cambio_propio_de_config() -> None:
         endurecer._marcar_cambio_propio([core.conf_path()])
 
 
+def cmd_trabajo(a) -> int:
+    if a.accion == "estado":
+        t = trabajo.activo()
+        print(f"Modo trabajo activo hasta las {time.strftime('%H:%M del %d-%m', time.localtime(t['hasta']))}." if t else "Modo trabajo apagado."); return 0
+    if not core.is_root():
+        print(f"Necesita administrador: ejecuta  sudo sentinel trabajo {a.accion}", file=sys.stderr); return 1
+    cfg, al, allow, _ = build()
+    if a.accion == "iniciar":
+        try:
+            t = trabajo.iniciar(a.horas)
+        except (ValueError, OSError) as e:
+            print("No se inició:", e, file=sys.stderr); return 1
+        al.emit("low", "trabajo", "inicio", f"Modo trabajo iniciado por {a.horas} h: los cambios normales se aceptan sin alertar; lo crítico sigue avisando", key=f"trabajo:ini:{int(core.now())}")
+        print(f"Modo trabajo hasta las {time.strftime('%H:%M', time.localtime(t['hasta']))}. Al terminar tus cambios:  sudo sentinel trabajo terminar"); return 0
+    if not trabajo.activo():
+        trabajo.terminar(); print("El modo trabajo ya estaba apagado."); return 0
+    fim.Fim(cfg, al, allow).scan()                     # recoge lo que falte antes de cerrar
+    hostcheck.HostCheck(cfg, al, allow).run()
+    trabajo.terminar()
+    al.emit("low", "trabajo", "fin", "Modo trabajo terminado: desde ahora los cambios vuelven a avisar", key=f"trabajo:fin:{int(core.now())}")
+    print("Modo trabajo terminado."); return 0
+
+
 def cmd_excepciones(a) -> int:
     cfg = core.load_config()
     if a.accion == "claude":
@@ -967,6 +990,7 @@ def main(argv=None) -> int:
     s = sub.add_parser("bans", help="lista, agrega o quita bloqueos"); s.add_argument("action", nargs="?", default="list", choices=["list", "ban", "unban"]); s.add_argument("ip", nargs="?"); s.add_argument("--horas", type=int, default=24); s.add_argument("--motivo", default=""); s.set_defaults(fn=cmd_bans)
     s = sub.add_parser("attackers", help="lista los atacantes registrados con su riesgo"); s.add_argument("--q", default=""); s.add_argument("-n", type=int, default=30); s.set_defaults(fn=cmd_attackers)
     s = sub.add_parser("attacker", help="expediente de una IP, explicado de forma sencilla"); s.add_argument("ip"); s.add_argument("--tecnico", action="store_true", help="datos sin explicaciones"); s.set_defaults(fn=cmd_attacker)
+    s = sub.add_parser("trabajo", help="modo trabajo: acepta sin alertar los cambios que haces tú (caduca solo)"); s.add_argument("accion", nargs="?", default="estado", choices=["estado", "iniciar", "terminar"]); s.add_argument("--horas", type=int, default=4); s.set_defaults(fn=cmd_trabajo)
     s = sub.add_parser("excepciones", help="programas de confianza y carpetas de trabajo (ver, o agregar el ejemplo de Claude)"); s.add_argument("accion", nargs="?", default="ver", choices=["ver", "claude"]); s.set_defaults(fn=cmd_excepciones)
     s = sub.add_parser("update", help="busca una versión nueva y, si quieres, la instala"); s.add_argument("--instalar", action="store_true", help="descargar, verificar e instalar (necesita sudo)"); s.set_defaults(fn=cmd_update)
     sub.add_parser("packets", help="qué es un paquete y los últimos paquetes sospechosos").set_defaults(fn=cmd_packets)

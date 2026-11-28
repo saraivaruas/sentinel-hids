@@ -11,7 +11,7 @@ import re
 import stat
 import time
 
-from . import core, excepciones, malware, pkgcheck
+from . import core, excepciones, malware, pkgcheck, trabajo
 
 CRITICAL = [r"^/etc/(passwd|shadow|gshadow|group|sudoers)(\.|$)", r"^/etc/sudoers\.d/", r"/\.ssh/authorized_keys2?$", r"^/etc/ld\.so\.preload$", r"^/etc/pam\.d/", r"^/root/\.ssh/"]
 HIGH = [r"^/etc/ssh/", r"^/usr/local/(s)?bin/", r"^/etc/systemd/system/", r"^/etc/cron", r"^/etc/rc\.local$", r"^/opt/sentinel", r"^/etc/profile", r"^/etc/environment$",
@@ -330,6 +330,7 @@ class Fim:
         results = []
         confianza = excepciones.Excepciones(self.cfg)
         aceptar_rutina = self.cfg.getboolean("ruido", "aceptar_oficiales", fallback=True)
+        en_trabajo = trabajo.activo()
         pendientes: list[tuple[dict, str, str, list, bool]] = []
         for f in found:
             if self.allow.path_ignored(f["path"]):
@@ -349,6 +350,8 @@ class Fim:
             rutina = aceptar_rutina and not sigs and es_rutina(f["path"], f["kind"], f["sev"], pristine, pkg)
             if not sigs and f["sev"] != "critical" and f["kind"] != "setuid" and confianza.en_carpeta_de_trabajo(f["path"]):
                 rutina = True
+            if en_trabajo and not sigs and f["sev"] != "critical" and f["kind"] != "setuid" and not es_de_sentinel(f["path"]):
+                rutina = True
             pendientes.append((f, sev, detail, sigs, rutina))
         # un archivo solo se acepta si TODOS sus cambios son de rutina (si además cambió de dueño o permisos, se avisa)
         no_rutina = {f["path"] for f, _, _, _, rutina in pendientes if not rutina}
@@ -361,7 +364,11 @@ class Fim:
             clave = f.get("sha") or hashlib.sha256(f["detail"].encode()).hexdigest()[:12]
             self.alerter.emit(sev, "fim", f["kind"], f"{f['path']}: {detail}", key=f"fim:{f['kind']}:{f['path']}:{clave}", path=f["path"], detail=detail, signatures=sigs)
         if aceptadas:
-            self._absorber(base, new, sorted(set(aceptadas)))
+            lista = sorted(set(aceptadas))
+            self._absorber(base, new, lista)
+            if en_trabajo:       # cada tanda queda anotada con sus rutas: es el registro de lo que cambió durante el trabajo
+                self.alerter.emit("info", "fim", "trabajo", f"Modo trabajo: {len(lista)} cambio(s) aceptados sin alertar", key=f"fim:trabajo:{core.now()}", paths=lista[:100])
+                return results
             self.alerter.emit("info", "fim", "rutina", f"{len(set(aceptadas))} cambio(s) de rutina o exceptuados (paquetes oficiales, cachés comprobadas o carpetas de trabajo): aceptados en la referencia", key=f"fim:rutina:{int(core.now() // 86400)}", paths=sorted(set(aceptadas))[:20])
         return results
 
