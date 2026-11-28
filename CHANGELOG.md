@@ -4,6 +4,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+### Corregido
+- Dos pruebas de la actualización automática fallaban en la CI de Mac porque suponían Linux (el programa se comportaba bien); ahora fijan el sistema que prueban.
+
 ## [2.12.1] - 2026-11-28
 
 ### Nuevo
