@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Corregido
+- **Lo que sigue igual ya no se anota cada hora:** un archivo cambiado, un puerto, un USB o un módulo que no varía se registra una vez por semana (`[ruido] repetir_cada_horas = 168`; `0` vuelve a lo anterior). Si el archivo vuelve a cambiar se avisa de inmediato; lo crítico y los ataques en curso no se silencian. 3 pruebas nuevas.
 - **Menos ruido tras actualizar:** los archivos que coinciden con su paquete oficial, las cachés `__pycache__` de Sentinel que corresponden a su código fuente (se comprueban, no se excluyen) y los archivos que la versión nueva ya no trae se aceptan en la referencia con un solo aviso informativo; antes se repetían en cada revisión como alertas altas. Un archivo alterado, o que además cambie de dueño o permisos, sigue avisando. Se apaga con `[ruido] aceptar_oficiales = no`. 7 pruebas nuevas.
 - **La tarea de Flatpak de la CI vuelve a construir:** fallaba con «Invalid cross-device link» cada vez que Flathub publicaba un entorno más nuevo que el de su imagen, porque intentaba actualizarlo dentro de las capas de la imagen; ahora esa carpeta va en un volumen.
 - **Sentinel ya no se alerta a sí mismo al activar o apagar el cambio de MAC e IP** (ni al retirar lo antiguo o apagar Avahi): marca esos archivos como cambios propios antes de tocarlos; antes la vigilancia en vivo los veía primero y salían como alerta alta. Detectado al activarlo en un equipo real. 1 prueba nueva.
