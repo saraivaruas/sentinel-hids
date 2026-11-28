@@ -111,7 +111,7 @@
     if (v === "ajustes") { loadSettings(); loadIdentidad(); loadDiscrecion(); }
     if (v === "excepciones") loadExcepciones();
     if (v === "correo") loadCorreo();
-    if (v === "ia") loadIA();
+    if (v === "ia") { loadIA(); loadClaude(); }
     if (v === "inicio") loadInicio();
     if (v === "endurecer") loadEndurecer();
     if (v === "requisitos") loadRequisitos();
@@ -476,6 +476,27 @@
     if (!(await confirmDlg("Deshacer la última tanda", "Se restauran los archivos como estaban antes de aplicar.", "Deshacer"))) return;
     await runAction("endurecer_revertir", {}, e.currentTarget); loadEndurecer();
   });
+  // ---------- Conectar con Claude (usa tu usuario: no pide clave de administrador)
+  async function loadClaude() {
+    const d = await api("/api/claude"), cont = $("#cl-apps"); clear(cont);
+    const algun = d.apps.some((a) => a.conectado), b = $("#cl-st");
+    b.textContent = algun ? "conectado" : "sin conectar"; b.className = "badge sev-" + (algun ? "low" : "info");
+    d.apps.forEach((a) => {
+      const fila = el("div", "fix-row");
+      const btn = el("button", a.conectado ? "btn" : "btn primary", (a.conectado ? "Desconectar " : "Conectar ") + a.nombre);
+      btn.type = "button"; btn.disabled = d.administrador || (!a.disponible && !a.conectado);
+      btn.addEventListener("click", async () => {
+        if (!a.conectado && !(await confirmDlg("Conectar " + a.nombre, "Claude podrá leer el estado y los registros de Sentinel de este equipo cuando se lo preguntes. No podrá cambiar nada.", "Conectar"))) return;
+        btn.disabled = true;
+        const r = await api("/api/claude", { app: a.id, op: a.conectado ? "desconectar" : "conectar" });
+        toast((r.ok ? "✔ " : "✖ ") + r.out, !r.ok); loadClaude();
+      });
+      fila.appendChild(btn);
+      if (!a.disponible) fila.appendChild(el("span", "hint", "No encontrado en este equipo"));
+      cont.appendChild(fila);
+    });
+    if (d.administrador) cont.appendChild(el("p", "hint", "El panel está abierto como administrador: ábrelo con tu usuario para conectar tu Claude."));
+  }
   async function loadIA() {
     const r = await api("/api/ia");
     $("#ia-modo").value = r.modo; $("#ia-lmod").value = r.local_modelo || ""; $("#ia-lurl").value = r.local_url || "http://127.0.0.1:11434"; $("#ia-prov").value = r.proveedor; $("#ia-amod").value = r.api_modelo || ""; $("#ia-aurl").value = r.api_url || "";

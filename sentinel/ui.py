@@ -599,6 +599,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._json({"servers": remote.poll_all(), "max": remote.MAX_SERVERS})
         if u.path == "/api/settings":
             return self._json(d.settings())
+        if u.path == "/api/claude":
+            from . import conectar
+            return self._json(conectar.estado())
         if u.path == "/api/excepciones":
             return self._json(d.excepciones())
         if u.path == "/api/discrecion":
@@ -663,6 +666,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 ok, msg = remote.remove(str(body.get("target", ""))[:160]), "Servidor quitado."
             else:
                 return self._json({"ok": False, "out": "Operación desconocida"}, 400)
+            return self._json({"ok": ok, "out": msg})
+        if self.path == "/api/claude":
+            from . import conectar
+            if solo_lectura() or body.get("op") not in ("conectar", "desconectar"):
+                return self._json({"ok": False, "out": "Operación no disponible"}, 400)
+            ok, msg = conectar.cambiar(str(body.get("app", "")), body["op"] == "conectar")      # como el propio usuario, sin administrador
             return self._json({"ok": ok, "out": msg})
         if self.path == "/api/ia/explicar":
             from . import normal
