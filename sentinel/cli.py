@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from . import audit, core, discrecion, endurecer, equipo, excepciones, explain, fim, geoip, honeypot, hostcheck, ia, identidad, incidents, mailer, pin, plataforma, report, requisitos, servicio, trabajo, update
+from . import audit, core, discrecion, endurecer, equipo, excepciones, explain, fim, geoip, historial, honeypot, hostcheck, ia, identidad, incidents, mailer, pin, plataforma, report, requisitos, servicio, trabajo, update
 from .monitor import Monitor
 
 C = {"critical": "\033[1;41;97m", "high": "\033[1;31m", "medium": "\033[33m", "low": "\033[36m", "info": "\033[2m", "ok": "\033[32m", "aviso": "\033[33m", "fallo": "\033[1;31m"}
@@ -758,7 +758,7 @@ def _protected(a) -> bool:
     n = a.fn.__name__
     if n in ("cmd_allow", "cmd_config", "cmd_baseline", "cmd_detener", "cmd_aprender", "cmd_resolver"):
         return True
-    if (n == "cmd_trabajo" and a.accion == "iniciar") or (n == "cmd_excepciones" and a.accion == "claude"):
+    if (n == "cmd_trabajo" and a.accion == "iniciar") or (n == "cmd_excepciones" and a.accion == "claude") or (n == "cmd_historial" and a.accion == "borrar"):
         return True
     return ((n == "cmd_endurecer" and a.accion in ("aplicar", "revertir")) or (n == "cmd_discrecion" and a.accion in ("aplicar", "revertir")) or (n == "cmd_identidad" and (a.accion in ("restaurar", "activar", "desactivar", "retirar", "devolver") or (a.accion == "rotar" and not a.programado))) or (n == "cmd_smtp" and a.accion in ("configurar", "importar", "quitar")) or (n == "cmd_ia" and a.accion in ("configurar", "quitar")) or (n == "cmd_equipo" and (a.aceptar or a.horario)) or (n == "cmd_bans" and a.action == "unban") or (n == "cmd_senuelos" and a.accion == "desactivar") or (n == "cmd_update" and a.instalar)
             or (n == "cmd_firewall" and (a.accion in ("aplicar", "config") or (a.accion == "restaurar" and not a.pendiente)))
@@ -927,6 +927,35 @@ def cmd_excepciones(a) -> int:
     return 0
 
 
+def cmd_historial(a) -> int:
+    vaciar, quitar = historial.plan()
+    if a.accion == "ver":
+        print(f"Se vaciarían {len(vaciar)} registro(s) y se eliminarían {len(quitar)} archivo(s):")
+        for p in vaciar + quitar:
+            print("  " + p)
+        return 0
+    if not core.is_root():
+        print("Necesita administrador: ejecuta  sudo sentinel historial borrar", file=sys.stderr); return 1
+    if not a.si:
+        if not sys.stdin.isatty() or input("Se borrará TODO el historial (eventos, atacantes e informes). No se puede deshacer. Escribe BORRAR: ") != "BORRAR":
+            print("No se borró nada."); return 1
+    real = _hay_servicios() and core.log_dir() == "/var/log/sentinel"
+    marcha = real and servicio.estado("sentinel-monitor") == "active"
+    if marcha:                       # se detiene para que no vuelva a escribir lo que tiene en memoria
+        pin.authorize_stop()
+        core.run(["launchctl", "bootout", f"system/{servicio.PREFIJO}monitor"] if plataforma.ES_MAC else ["systemctl", "stop", "sentinel-monitor.service"], 60)
+    n, errores = historial.borrar()
+    core.Alerter(core.load_config(), quiet=True).emit("info", "monitor", "historial_borrado", "El historial se borró a petición del administrador", key=f"historial:{int(core.now())}")
+    if marcha:
+        if plataforma.ES_MAC:
+            servicio.iniciar()
+        else:
+            core.run(["systemctl", "start", "sentinel-monitor.service"], 60)
+        pin.revoke_stop()
+    print(f"Historial borrado ({n} archivo(s))." + (" No se pudo con: " + "; ".join(errores) if errores else ""))
+    return 1 if errores else 0
+
+
 def cmd_resumen(a) -> int:
     """Resumen corto y de solo lectura del estado de este equipo (lo consulta el panel de otro servidor por SSH)."""
     import socket
@@ -992,6 +1021,7 @@ def main(argv=None) -> int:
     s = sub.add_parser("attacker", help="expediente de una IP, explicado de forma sencilla"); s.add_argument("ip"); s.add_argument("--tecnico", action="store_true", help="datos sin explicaciones"); s.set_defaults(fn=cmd_attacker)
     s = sub.add_parser("trabajo", help="modo trabajo: acepta sin alertar los cambios que haces tú (caduca solo)"); s.add_argument("accion", nargs="?", default="estado", choices=["estado", "iniciar", "terminar"]); s.add_argument("--horas", type=int, default=4); s.set_defaults(fn=cmd_trabajo)
     s = sub.add_parser("excepciones", help="programas de confianza y carpetas de trabajo (ver, o agregar el ejemplo de Claude)"); s.add_argument("accion", nargs="?", default="ver", choices=["ver", "claude"]); s.set_defaults(fn=cmd_excepciones)
+    s = sub.add_parser("historial", help="ver o borrar el historial (eventos, atacantes e informes)"); s.add_argument("accion", nargs="?", default="ver", choices=["ver", "borrar"]); s.add_argument("--si", action="store_true", help="no preguntar"); s.set_defaults(fn=cmd_historial)
     s = sub.add_parser("update", help="busca una versión nueva y, si quieres, la instala"); s.add_argument("--instalar", action="store_true", help="descargar, verificar e instalar (necesita sudo)"); s.set_defaults(fn=cmd_update)
     sub.add_parser("packets", help="qué es un paquete y los últimos paquetes sospechosos").set_defaults(fn=cmd_packets)
     s = sub.add_parser("audit", help="revisa la postura de seguridad del equipo"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_audit)
