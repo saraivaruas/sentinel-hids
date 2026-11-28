@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Corregido
+- **Excepciones en macOS:** los programas de confianza no funcionaban (se buscaban en `/proc`), «Agregar Claude» ponía rutas de Linux y se podía declarar como carpeta de trabajo una carpeta personal completa de `/Users`. 2 pruebas nuevas.
 - **Falsa alerta crítica al guardar ajustes:** con PIN configurado, `sentinel config` y `sentinel excepciones claude` reiniciaban el monitor sin marcar la parada como autorizada y salía «Alguien intentó detener Sentinel sin el PIN». 1 prueba nueva.
 
 ## [2.12.0] - 2026-11-28
