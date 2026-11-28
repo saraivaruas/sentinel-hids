@@ -226,6 +226,9 @@ El estado de cada función está en la [hoja de ruta](ROADMAP.md).
 | `sentinel events --min medium --horas 48` | ver eventos |
 | `sentinel scan [--deep]` | revisar ahora (código de salida 0 limpio, 1 media, 2 alta o crítica) |
 | `sentinel baseline accept [rutas]` | aceptar un cambio legítimo como nueva referencia |
+| `sentinel trabajo iniciar [--horas 4]` / `terminar` | mientras haces cambios, se aceptan sin alertar (pide PIN, caduca solo) |
+| `sentinel excepciones [claude]` | ver programas y carpetas de confianza, o agregar Claude |
+| `sentinel historial [borrar]` | ver o borrar eventos, atacantes e informes |
 | `sentinel bans` / `sentinel bans unban IP` | ver o quitar bloqueos |
 | `sentinel allow ip 203.0.113.7` | lista blanca (`ip`, `proc`, `port`, `path`) |
 | `sentinel audit` | postura de seguridad |
@@ -278,3 +281,13 @@ Es código abierto (MIT) y las mejoras son bienvenidas, pero **todo cambio entra
 [MIT](LICENSE) © 2026 Jorge Luis Saraiva Ruas.
 
 <sub>Palabras clave: HIDS, detección de intrusiones, intrusion detection, monitoreo de integridad de archivos, file integrity monitoring, FIM, detector de webshells, honeypot, fuerza bruta SSH, escaneo de puertos, seguridad Linux, blue team, CrowdSec, ufw, firewalld, systemd, panel de seguridad.</sub>
+
+## Menos ruido y actualizaciones (desde la 2.12)
+
+Después de actualizar a la 2.12, cada equipo decide en el panel, página **Excepciones**:
+
+1. **Programas y carpetas de confianza** (vienen vacíos). El botón «Agregar Claude» configura Claude Code y Claude Desktop.
+2. **Modo trabajo**, antes de instalar o cambiar cosas en el equipo.
+3. **Actualizaciones automáticas**, encendidas de fábrica: solo instalan publicaciones firmadas (`[update] auto = no` para apagarlas).
+
+Quien tenga una versión anterior debe actualizar **una vez** (`sudo apt update && sudo apt install --only-upgrade sentinel`, o el botón «Actualizar» del panel); desde entonces llegan solas.

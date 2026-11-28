@@ -4,6 +4,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+## [2.12.0] - 2026-11-28
+
 ### Nuevo
 - **Actualización automática:** un temporizador (`sentinel-update.timer`, cada 6 h) instala la versión nueva solo si la publicación viene firmada con la clave que trae el equipo. Encendida de fábrica; se apaga con `[update] auto = no` o desde el panel. Los equipos con una versión anterior necesitan actualizar una vez a mano para recibirla. En Snap actualiza la tienda. 2 pruebas nuevas.
 - **Borrar el historial (`sudo sentinel historial borrar`; `sentinel historial` muestra qué borraría):** vacía los eventos y elimina avisos ya vistos, expedientes de atacantes e informes. Pide confirmación y PIN. Conserva configuración, PIN, referencias y bloqueos vigentes. 1 prueba nueva.
