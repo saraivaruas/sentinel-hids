@@ -918,7 +918,7 @@ def cmd_excepciones(a) -> int:
             print("Necesita administrador: ejecuta  sudo sentinel excepciones claude", file=sys.stderr); return 1
         _cambio_propio_de_config()
         try:
-            for clave, nuevo in excepciones.EJEMPLO_CLAUDE.items():
+            for clave, nuevo in excepciones.ejemplo_claude().items():
                 vals = core.csv(cfg.get("excepciones", clave, fallback=""))
                 vals += [x for x in core.csv(nuevo) if x not in vals]
                 core.set_setting("excepciones", clave, ",".join(vals))

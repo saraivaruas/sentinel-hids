@@ -10,14 +10,34 @@ import fnmatch
 import os
 import re
 
-from . import core
+from . import core, plataforma
 
 # lo que nunca puede declararse carpeta de trabajo (ni algo que lo contenga)
-PROHIBIDAS = ("/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/root", "/opt/sentinel", "/var/lib", "/private/etc", "/System", "/Library")
+PROHIBIDAS = ("/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/root", "/opt/sentinel", "/var/lib", "/private/etc", "/private/var", "/var/root", "/System", "/Library")
 EJEMPLO_CLAUDE = {
     "programas": "claude,claude-desktop",
     "carpetas_programas": "/home/*/.config/Claude/*,/home/*/.claude/*,/home/*/.npm-global/*,/home/*/.local/share/claude/*,/usr/lib/claude-desktop/*",
 }
+EJEMPLO_CLAUDE_MAC = {
+    "programas": "claude,Claude",
+    "carpetas_programas": "/Applications/Claude.app/*,/Users/*/Library/Application Support/Claude/*,/Users/*/.claude/*,/Users/*/.local/share/claude/*,/Users/*/.npm-global/*",
+}
+
+
+def ejemplo_claude() -> dict:
+    return EJEMPLO_CLAUDE_MAC if plataforma.ES_MAC else EJEMPLO_CLAUDE
+
+
+def exe_de(pid) -> str:
+    """Ruta del programa de un proceso ("" si no se puede saber). macOS no tiene /proc: ahí `ps` da la ruta completa."""
+    try:
+        if plataforma.tiene_proc():
+            return os.readlink(f"/proc/{int(pid)}/exe")
+        rc, out = core.run(["ps", "-ww", "-o", "comm=", "-p", str(int(pid))], 5)
+    except (OSError, ValueError):
+        return ""
+    ruta = out.strip()
+    return ruta if rc == 0 and ruta.startswith("/") else ""
 
 
 def lista_programas_valida(v: str) -> bool:
@@ -45,7 +65,7 @@ def carpetas_trabajo_validas(v: str) -> bool:
             return False
         if any(base == x or base.startswith(x + "/") or x.startswith(base + "/") for x in PROHIBIDAS):
             return False
-        if partes[0] == "home" and len(partes) < 3:      # la carpeta personal entera no: ahí están .ssh y los arranques automáticos
+        if partes[0] in ("home", "Users") and len(partes) < 3:      # la carpeta personal entera no: ahí están .ssh y los arranques automáticos
             return False
     return True
 
@@ -67,11 +87,8 @@ class Excepciones:
     def pid_de_confianza(self, nombre: str, pid) -> bool:
         if not self.programas or not pid:
             return False
-        try:
-            exe = os.readlink(f"/proc/{int(pid)}/exe")
-        except (OSError, ValueError):
-            return False
-        return self.programa_de_confianza(nombre, exe)
+        exe = exe_de(pid)
+        return bool(exe) and self.programa_de_confianza(nombre, exe)
 
     def en_carpeta_de_trabajo(self, ruta: str) -> bool:
         return any(fnmatch.fnmatch(ruta, c.rstrip("/") + "/*") or fnmatch.fnmatch(ruta, c.rstrip("/")) for c in self.carpetas_trabajo)

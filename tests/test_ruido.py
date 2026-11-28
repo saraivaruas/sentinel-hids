@@ -196,6 +196,26 @@ class TrabajoTests(unittest.TestCase):
             self.assertIsNone(trabajo.activo())
 
 
+class ExcepcionesMacTests(unittest.TestCase):
+    def test_en_mac_la_carpeta_personal_entera_tampoco_vale(self):
+        for mala in ("/Users/ana", "/Users/*", "/private/var/db", "/Library/LaunchDaemons"):
+            self.assertFalse(excepciones.carpetas_trabajo_validas(mala), mala)
+        self.assertTrue(excepciones.carpetas_trabajo_validas("/Users/ana/proyectos"))
+        self.assertTrue(excepciones.carpetas_programas_validas(excepciones.EJEMPLO_CLAUDE_MAC["carpetas_programas"]))
+
+    def test_sin_proc_la_ruta_del_programa_sale_de_ps(self):
+        env = Env(extra="[excepciones]\nprogramas = claude\ncarpetas_programas = /Users/*/.claude/*")
+        self.addCleanup(env.close)
+        x = excepciones.Excepciones(env.cfg)
+        with mock.patch.object(excepciones.plataforma, "tiene_proc", lambda: False):
+            with mock.patch.object(core, "run", lambda c, t=0: (0, "/Users/ana/.claude/local/claude\n")):
+                self.assertTrue(x.pid_de_confianza("claude", 10))
+            with mock.patch.object(core, "run", lambda c, t=0: (0, "/private/tmp/claude\n")):
+                self.assertFalse(x.pid_de_confianza("claude", 10))
+            with mock.patch.object(core, "run", lambda c, t=0: (1, "")):
+                self.assertFalse(x.pid_de_confianza("claude", 10))
+
+
 class ReinicioAutorizadoTests(unittest.TestCase):
     def test_guardar_ajustes_o_excepciones_reinicia_sin_parecer_un_ataque(self):
         env = Env()
