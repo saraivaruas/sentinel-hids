@@ -4,6 +4,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+### Corregido
+- **Falsa alerta crítica al guardar ajustes:** con PIN configurado, `sentinel config` y `sentinel excepciones claude` reiniciaban el monitor sin marcar la parada como autorizada y salía «Alguien intentó detener Sentinel sin el PIN». 1 prueba nueva.
+
 ## [2.12.0] - 2026-11-28
 
 ### Nuevo
