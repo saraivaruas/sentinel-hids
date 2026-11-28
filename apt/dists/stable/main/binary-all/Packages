@@ -1,19 +1,19 @@
 Package: sentinel
 Architecture: all
-Version: 2.12.1
+Version: 2.12.2
 Priority: optional
 Section: admin
 Maintainer: Jorge Luis Saraiva Ruas <28052181+saraivaruas@users.noreply.github.com>
-Installed-Size: 1132
+Installed-Size: 1144
 Depends: python3 (>= 3.8), systemd, procps, iproute2, util-linux, coreutils
 Recommends: inotify-tools, libnotify-bin, python3-gi, gir1.2-gtk-3.0, gir1.2-ayatanaappindicator3-0.1, policykit-1 | polkitd, logrotate, ufw | firewalld | iptables
 Suggests: clamav, yara, crowdsec, crowdsec-firewall-bouncer-iptables, lynis, mailutils
-Filename: pool/main/sentinel_2.12.1_all.deb
-Size: 200204
-MD5sum: 7317eb183000c1dfeb7e469bcbff479f
-SHA1: b3a942208756bce6c33f7f96ec1182401d333183
-SHA256: 12ba84e5a59db898656d70efe89548950ffb233a86423696923a3ad5d255d9ea
-SHA512: 6647df3d548437bf04bdce7127d2966001cee6fa3c5ac01e0e05709a3927c478a1075b33c1423f69b0a1093c2b2aaa7603baa8d7f85d93700f767d327f1e558d
+Filename: pool/main/sentinel_2.12.2_all.deb
+Size: 202728
+MD5sum: 0f312c94945d0f2e8f4f07ec3e1e5c14
+SHA1: 06946dc09895042152b16bede262991faef8133f
+SHA256: 6624fbaa37279707d55086a32e8986ca924e21e82f4335e71306b272b9a13568
+SHA512: 6670b0727935e740d6d07bd637bce956ba7a26b3197d29e6befc143e9562cd74d8fe2e5f2bd2eb6f4e1e8ad4a06aab3f80e1cff00553ac04adcf49c4e93b3e25
 Description: Sentinel: detector de intrusiones y cambios para Linux
  Vigila la integridad de archivos críticos, detecta puertas traseras web,
  fuerza bruta, escaneos de puertos y procesos sospechosos, tiene puertos
