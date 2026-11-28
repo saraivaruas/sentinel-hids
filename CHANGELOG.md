@@ -4,6 +4,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+### Nuevo
+- **Botón «Conectar con Claude»** en el panel (Asistente de IA): agrega o quita el conector en Claude Code y Claude Desktop del usuario, sin permisos de administrador y sin tocar otros conectores. 5 pruebas nuevas.
+
 ### Corregido
 - Dos pruebas de la actualización automática fallaban en la CI de Mac porque suponían Linux (el programa se comportaba bien); ahora fijan el sistema que prueban.
 

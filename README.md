@@ -294,7 +294,7 @@ Quien tenga una versión anterior debe actualizar **una vez** (`sudo apt update 
 
 ## Conector para Claude: que nadie controle tus equipos sin permiso
 
-En cada equipo con Sentinel donde uses Claude:
+En el panel (`sentinel ui`) → **Asistente de IA** → **Conectar con Claude** hay un botón para Claude Code y otro para Claude Desktop. También por comando, en cada equipo con Sentinel donde uses Claude:
 
 ```bash
 claude mcp add --scope user sentinel -- sentinel mcp
