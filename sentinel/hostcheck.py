@@ -369,10 +369,14 @@ EPHEMERAL = 32768
 
 def norm_listener(k: str, v: dict) -> tuple:
     """Clave para comparar puertos: los puertos UDP altos (efímeros) cambian solos en cada arranque (syncthing, chrome, timesyncd…),
-    así que se comparan por programa y alcance, no por número."""
+    así que se comparan por programa y alcance, no por número. Lo mismo con los puertos TCP altos que solo escuchan en este
+    equipo, y la dirección local del UDP efímero (cambia con cada red o contenedor)."""
     proto = k.split("/")[0]
+    scope = v.get("scope", "")
     if proto == "udp" and v.get("port", 0) >= EPHEMERAL:
-        return ("udp-efimero", v.get("proc", ""), v.get("scope", ""))
+        return ("udp-efimero", v.get("proc", ""), scope if scope in ("todas las interfaces", "solo local") else "una dirección")
+    if proto == "tcp" and v.get("port", 0) >= EPHEMERAL and scope == "solo local" and v.get("proc", "?") != "?":
+        return ("tcp-local-efimero", v.get("proc", ""), scope)
     return (k, v.get("proc", ""), v.get("scope", ""))
 
 
@@ -432,7 +436,9 @@ class HostCheck:
             if b is None:
                 local = v["scope"] == "solo local"
                 sev = "low" if local else "high" if v["scope"] == "todas las interfaces" else "medium"     # solo local = nadie de afuera lo alcanza
-                emit(sev, "host", "puerto_nuevo", f"Nuevo puerto en escucha {k} ({v['proc']}, {v['scope']})", key=f"host:port:{k}:{v['proc']}", port=v["port"], proto=k.split("/")[0], proc=v["proc"])
+                norma = norm_listener(k, v)
+                clave = f"host:port:{k}:{v['proc']}" if norma[0] == k else "host:port:" + ":".join(norma)     # un solo aviso por programa para los puertos que cambian solos
+                emit(sev, "host", "puerto_nuevo", f"Nuevo puerto en escucha {k} ({v['proc']}, {v['scope']})", key=clave, port=v["port"], proto=k.split("/")[0], proc=v["proc"])
             elif b["scope"] != "todas las interfaces" and v["scope"] == "todas las interfaces":
                 emit("high", "host", "puerto_expuesto", f"El puerto {k} ({v['proc']}) pasó de local a todas las interfaces", key=f"host:expo:{k}", port=v["port"], proto=k.split("/")[0], proc=v["proc"])
         # cuentas

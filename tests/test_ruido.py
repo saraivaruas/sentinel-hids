@@ -4,7 +4,7 @@ import unittest
 from unittest import mock
 
 from helpers import Env
-from sentinel import fim, pkgcheck
+from sentinel import fim, hostcheck, pkgcheck
 
 
 class RutinaTests(unittest.TestCase):
@@ -86,6 +86,21 @@ class RepeticionTests(unittest.TestCase):
 
     def test_con_cero_horas_vuelve_a_lo_de_antes(self):
         self.assertIsNotNone(self._emitir_dos_veces("[ruido]\nrepetir_cada_horas = 0", sev="high", source="fim", kind="modified")[1])
+
+
+class PuertosEfimerosTests(unittest.TestCase):
+    def _n(self, k, proc, scope):
+        return hostcheck.norm_listener(k, {"proc": proc, "scope": scope, "port": int(k.split("/")[1])})
+
+    def test_puertos_altos_locales_del_mismo_programa_son_el_mismo(self):
+        self.assertEqual(self._n("tcp/40485", "claude", "solo local"), self._n("tcp/33903", "claude", "solo local"))
+        self.assertEqual(self._n("udp/46525", "chrome", "172.22.0.1"), self._n("udp/52168", "chrome", "10.0.0.5"))
+
+    def test_lo_alcanzable_desde_fuera_se_sigue_distinguiendo(self):
+        self.assertNotEqual(self._n("tcp/40485", "claude", "todas las interfaces"), self._n("tcp/33903", "claude", "todas las interfaces"))
+        self.assertNotEqual(self._n("tcp/40485", "claude", "solo local"), self._n("tcp/40485", "otro", "solo local"))
+        self.assertNotEqual(self._n("tcp/8000", "php", "solo local"), self._n("tcp/8001", "php", "solo local"))
+        self.assertNotEqual(self._n("tcp/40485", "?", "solo local"), self._n("tcp/33903", "?", "solo local"))
 
 
 if __name__ == "__main__":
