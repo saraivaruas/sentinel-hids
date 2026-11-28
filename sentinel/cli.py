@@ -611,6 +611,7 @@ def cmd_allow(a) -> int:
     if not os.path.exists(path):
         print(f"No existe {path}; copia etc/sentinel.conf.example", file=sys.stderr)
         return 1
+    _cambio_propio_de_config()
     key = {"ip": "ips", "proc": "procs", "port": "ports", "path": "paths"}[a.tipo]
     txt = open(path, encoding="utf-8").read()
     m = re.search(rf"^({key}\s*=)(.*)$", txt, re.M)
@@ -696,6 +697,7 @@ def cmd_firewall(a) -> int:
 
 def cmd_config(a) -> int:
     changed = 0
+    _cambio_propio_de_config()
     for pair in a.pares:
         key, _, value = pair.partition("=")
         sec, _, k = key.partition(".")
@@ -869,6 +871,12 @@ def cmd_aprender(a) -> int:
     core.atomic_write_json(p, {"until": core.now() + a.dias * 86400, "since": core.iso()}, 0o640, share=True)
     print(f"Modo aprendizaje por {a.dias} día(s): los puertos, USB y módulos nuevos se aceptan como normales sin avisar. Los ataques, los archivos y las cuentas siguen avisando igual.")
     return 0
+
+
+def _cambio_propio_de_config() -> None:
+    """La configuración la cambia Sentinel mismo (con PIN): que el vigilante no lo trate como una intrusión."""
+    if core.is_root():
+        endurecer._marcar_cambio_propio([core.conf_path()])
 
 
 def cmd_resumen(a) -> int:
