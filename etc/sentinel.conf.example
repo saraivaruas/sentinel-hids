@@ -33,6 +33,9 @@ aceptar_oficiales = yes
 ; Un cambio de archivo, puerto, USB o módulo que sigue igual no se vuelve a anotar durante estas horas (168 = una semana;
 ; 0 = como antes, cada hora). Lo crítico y los ataques en curso se avisan siempre.
 repetir_cada_horas = 168
+; Si más de estos archivos de una misma carpeta cambian igual en pocos minutos (un chown -R, una copia), se anota un solo
+; resumen. Lo alto, lo crítico y las puertas traseras se avisan siempre uno por uno. 0 = avisar cada archivo.
+agrupar_desde = 20
 
 [excepciones]
 ; Vacío de fábrica: tú decides. Se editan en el panel (Excepciones) o con  sudo sentinel config excepciones.programas=...

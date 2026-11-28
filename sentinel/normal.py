@@ -20,7 +20,7 @@ def args_for(e: dict) -> list[str] | None:
         if kind in ("usb_nuevo", "modulo_nuevo"):
             return ["baseline", "host"]
         return None
-    if e.get("source") == "fim" and kind in ("added", "modified", "removed", "link", "perm", "type"):
+    if e.get("source") == "fim" and kind in ("added", "modified", "removed", "link", "perm", "type", "owner", "rafaga"):
         if data.get("signatures") or e.get("sev") == "critical":
             return None                       # una posible puerta trasera no se «acepta» con un botón
         path = data.get("path")

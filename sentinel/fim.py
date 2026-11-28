@@ -279,6 +279,12 @@ def es_rutina(path: str, kind: str, sev: str, pristine: bool, paquete: bool) -> 
     return False
 
 
+def carpeta_de_rafaga(path: str) -> str:
+    """Carpeta bajo la que se juntan los avisos repetidos: como mucho cuatro niveles (p. ej. /var/www/html/mi-sitio)."""
+    partes = path.split("/")
+    return "/".join(partes[:min(5, len(partes) - 1)]) or "/"
+
+
 class Fim:
     def __init__(self, cfg, alerter: core.Alerter, allow: core.Allow):
         self.cfg, self.alerter, self.allow = cfg, alerter, allow
@@ -356,11 +362,14 @@ class Fim:
         # un archivo solo se acepta si TODOS sus cambios son de rutina (si además cambió de dueño o permisos, se avisa)
         no_rutina = {f["path"] for f, _, _, _, rutina in pendientes if not rutina}
         aceptadas = []
+        avisos = []
         for f, sev, detail, sigs, rutina in pendientes:
             if rutina and f["path"] not in no_rutina:
                 aceptadas.append(f["path"])
                 continue
             results.append(dict(f, sev=sev, detail=detail))
+            avisos.append((f, sev, detail, sigs))
+        for f, sev, detail, sigs in self._juntar(avisos):
             clave = f.get("sha") or hashlib.sha256(f["detail"].encode()).hexdigest()[:12]
             self.alerter.emit(sev, "fim", f["kind"], f"{f['path']}: {detail}", key=f"fim:{f['kind']}:{f['path']}:{clave}", path=f["path"], detail=detail, signatures=sigs)
         if aceptadas:
@@ -371,6 +380,45 @@ class Fim:
                 return results
             self.alerter.emit("info", "fim", "rutina", f"{len(set(aceptadas))} cambio(s) de rutina o exceptuados (paquetes oficiales, cachés comprobadas o carpetas de trabajo): aceptados en la referencia", key=f"fim:rutina:{int(core.now() // 86400)}", paths=sorted(set(aceptadas))[:20])
         return results
+
+    def _juntar(self, avisos: list) -> list:
+        """Muchos archivos con el mismo cambio en la misma carpeta (un chown -R, una copia, una compilación) son un solo hecho:
+        se anota un resumen en vez de miles de avisos. Devuelve los que sí se avisan uno por uno. Nunca junta lo alto, lo
+        crítico ni las puertas traseras."""
+        tope = self.cfg.getint("ruido", "agrupar_desde", fallback=20)
+        if tope <= 0:
+            return avisos
+        grupos: dict[tuple, list] = {}
+        sueltos = []
+        for a in avisos:
+            f, sev, _, sigs = a
+            if sigs or core.SEV[sev] >= core.SEV["high"]:
+                sueltos.append(a)
+                continue
+            cambio = f["detail"] if f["kind"] in ("owner", "perm") else f["kind"]
+            grupos.setdefault((f["kind"], cambio, carpeta_de_rafaga(f["path"])), []).append(a)
+        if not grupos:
+            return sueltos
+        ruta = os.path.join(core.state_dir(), "rafagas.json")      # la vigilancia en vivo llega por tandas: se recuerda la cuenta unos minutos
+        ahora = core.now()
+        memoria = {k: v for k, v in (core.read_json(ruta, {}) or {}).items() if v.get("hasta", 0) > ahora}
+        for (kind, cambio, carpeta), lista in grupos.items():
+            ident = hashlib.sha256(f"{kind}|{cambio}|{carpeta}".encode()).hexdigest()[:16]
+            previos = memoria.get(ident, {}).get("n", 0)
+            memoria[ident] = {"n": previos + len(lista), "hasta": ahora + 600}
+            if previos + len(lista) <= tope:
+                sueltos += lista
+                continue
+            sev = max((a[1] for a in lista), key=lambda s: core.SEV[s])
+            nombre = {"owner": "cambiaron de dueño", "perm": "cambiaron de permisos", "added": "son nuevos", "modified": "cambiaron", "removed": "se eliminaron"}.get(kind, "cambiaron")
+            extra = f" ({cambio})" if kind in ("owner", "perm") else ""
+            self.alerter.emit(sev, "fim", "rafaga", f"{carpeta}: muchos archivos {nombre}{extra}. Se anota una sola vez; si fuiste tú, márcalo como normal.",
+                              key=f"fim:rafaga:{ident}", path=carpeta, cambio=kind, paths=[a[0]["path"] for a in lista[:10]])
+        try:
+            core.atomic_write_json(ruta, memoria)
+        except OSError:
+            pass
+        return sueltos
 
     def _absorber(self, base: dict, new: dict, paths: list[str]) -> None:
         """Pasa a la referencia el estado actual de esas rutas (sin tocar las demás)."""

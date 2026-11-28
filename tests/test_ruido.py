@@ -231,5 +231,52 @@ class ReinicioAutorizadoTests(unittest.TestCase):
         self.assertEqual(pasos, ["autorizar", "reiniciar"] * 2)
 
 
+class RafagaTests(unittest.TestCase):
+    def setUp(self):
+        self.env = Env()
+        self.addCleanup(self.env.close)
+        self.v = fim.Fim(self.env.cfg, self.env.alerter, self.env.allow)
+
+    def _avisos(self):
+        return [e for e in self.env.events() if e["source"] == "fim"]
+
+    def test_un_cambio_masivo_deja_un_solo_resumen_y_no_se_repite(self):
+        rutas = [self.env.write(f"sitio/img/{i}.png", "x") for i in range(60)]
+        self.v.init()
+        for p in rutas:
+            os.chmod(p, 0o600)
+        self.assertEqual(len(self.v.scan()), 60)
+        self.assertEqual([e["kind"] for e in self._avisos()], ["rafaga"])
+        self.v.scan()
+        self.assertEqual(len(self._avisos()), 1)
+
+    def test_llegando_por_tandas_no_pasa_del_tope(self):
+        rutas = [self.env.write(f"sitio/{i}.txt", "x") for i in range(80)]
+        self.v.init()
+        for i in range(0, 80, 10):
+            tanda = rutas[i:i + 10]
+            for p in tanda:
+                os.chmod(p, 0o600)
+            self.v.scan(paths=tanda)
+        clases = [e["kind"] for e in self._avisos()]
+        self.assertEqual(clases.count("rafaga"), 1)
+        self.assertLessEqual(len(clases), 21)
+
+    def test_pocos_cambios_y_lo_grave_se_avisan_uno_por_uno(self):
+        rutas = [self.env.write(f"sitio/{i}.txt", "x") for i in range(30)]
+        self.v.init()
+        for p in rutas:
+            os.chmod(p, 0o600)
+        with mock.patch.object(fim, "classify", lambda p, w: "critical"):
+            self.v.scan()
+        self.assertNotIn("rafaga", [e["kind"] for e in self._avisos()])
+
+    def test_marcar_normal_acepta_la_carpeta(self):
+        from sentinel import normal
+        e = {"source": "fim", "kind": "rafaga", "sev": "medium", "data": {"path": "/var/www/html/sitio"}}
+        self.assertEqual(normal.args_for(e), ["baseline", "accept", "/var/www/html/sitio"])
+        self.assertEqual(fim.carpeta_de_rafaga("/var/www/html/sitio/a/b/c.png"), "/var/www/html/sitio")
+
+
 if __name__ == "__main__":
     unittest.main()
