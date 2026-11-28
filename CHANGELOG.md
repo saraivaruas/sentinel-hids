@@ -8,6 +8,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **Botón «Conectar con Claude»** en el panel (Asistente de IA): agrega o quita el conector en Claude Code y Claude Desktop del usuario, sin permisos de administrador y sin tocar otros conectores. 5 pruebas nuevas.
 
 ### Corregido
+- **Avalancha de avisos por cambios masivos:** cuando muchos archivos de una carpeta cambian igual (un `chown -R`, una copia, una compilación) se anota un solo resumen, con «Esto es normal» para toda la carpeta. Antes salía un aviso por archivo (más de 100.000 en un caso real). Lo alto, lo crítico y las puertas traseras siguen uno por uno. `[ruido] agrupar_desde = 20`. 4 pruebas nuevas.
 - Dos pruebas de la actualización automática fallaban en la CI de Mac porque suponían Linux (el programa se comportaba bien); ahora fijan el sistema que prueban.
 
 ## [2.12.1] - 2026-11-28
