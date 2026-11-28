@@ -210,6 +210,9 @@ class AutomaticaTests(unittest.TestCase):
         self.addCleanup(self.env.close)
         self.clave = os.path.join(self.env.dir, "clave.asc")
         self.hechos = []
+        from sentinel import plataforma
+        p = mock.patch.object(plataforma, "ES_MAC", False)          # prueban el comportamiento de Linux, también en la CI de Mac
+        p.start(); self.addCleanup(p.stop)
 
     def _correr(self, extra="", clave=True, disponible=True):
         from sentinel import core, update
