@@ -291,3 +291,22 @@ Después de actualizar a la 2.12, cada equipo decide en el panel, página **Exce
 3. **Actualizaciones automáticas**, encendidas de fábrica: solo instalan publicaciones firmadas (`[update] auto = no` para apagarlas).
 
 Quien tenga una versión anterior debe actualizar **una vez** (`sudo apt update && sudo apt install --only-upgrade sentinel`, o el botón «Actualizar» del panel); desde entonces llegan solas.
+
+## Conector para Claude: que nadie controle tus equipos sin permiso
+
+En cada equipo con Sentinel donde uses Claude:
+
+```bash
+claude mcp add --scope user sentinel -- sentinel mcp
+```
+
+(`sentinel mcp --como-conectar` explica también Claude Desktop.) Después puedes preguntar: «¿alguien puede estar controlando mi equipo?».
+
+Claude puede ver las sesiones abiertas, los accesos remotos que están escuchando (SSH, escritorio remoto, AnyDesk…), las señales de intrusión, los eventos, los atacantes y el estado de los servidores agregados en el panel.
+
+Límites, a propósito:
+- **Solo lee.** No sirve para manejar equipos ni cambia nada. Si hace falta actuar, propone un comando (de una lista cerrada) que ejecutas tú, con tu clave y tu PIN.
+- No abre puertos: Claude arranca el conector en tu propio equipo. A los demás servidores se entra por SSH con tus llaves y un único comando de lectura.
+- IPs, usuarios, nombre del equipo, rutas personales y claves se ocultan antes de entregarlos (`--sin-ocultar` para verlos). Lo que Claude lee viaja a su proveedor.
+- Claude no vigila solo: revisa cuando se lo pides. La vigilancia continua y los avisos siguen siendo de Sentinel.
+

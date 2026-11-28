@@ -4,6 +4,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+### Nuevo
+- **Conector para Claude (`sentinel mcp`), para vigilar que nadie controle tus equipos sin permiso:** sesiones abiertas, accesos remotos escuchando, señales de intrusión, eventos, atacantes y estado de tus servidores. Solo lee; las acciones las propone como comando y las ejecutas tú. Oculta datos personales. Ver README. 8 pruebas nuevas.
+
 ### Corregido
 - **macOS y actualización automática:** todavía no existe en Mac (no trae la herramienta para comprobar la firma). El comando lo dice y el panel deja la opción desactivada; se actualiza con el botón «Actualizar» o `sudo sentinel update --instalar`. 1 prueba nueva.
 - **Excepciones en macOS:** los programas de confianza no funcionaban (se buscaban en `/proc`), «Agregar Claude» ponía rutas de Linux y se podía declarar como carpeta de trabajo una carpeta personal completa de `/Users`. 2 pruebas nuevas.
