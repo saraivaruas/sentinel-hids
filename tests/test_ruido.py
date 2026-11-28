@@ -64,5 +64,29 @@ class RutinaTests(unittest.TestCase):
             self.assertIn("perm", [r["kind"] for r in self.fim.scan() if r["path"] == self.src])
 
 
+class RepeticionTests(unittest.TestCase):
+    def _emitir_dos_veces(self, extra="", **kw):
+        env = Env(extra=extra)
+        self.addCleanup(env.close)
+        t = [1_000_000.0]
+        with mock.patch("time.time", lambda: t[0]):
+            primero = env.alerter.emit(kw["sev"], kw["source"], kw["kind"], "algo", key="k")
+            t[0] += 2 * 3600
+            segundo = env.alerter.emit(kw["sev"], kw["source"], kw["kind"], "algo", key="k")
+        return primero, segundo
+
+    def test_lo_que_sigue_igual_no_se_repite_a_las_horas(self):
+        for source, kind in (("fim", "modified"), ("host", "usb_nuevo"), ("host", "puerto_nuevo")):
+            a, b = self._emitir_dos_veces(sev="high", source=source, kind=kind)
+            self.assertIsNotNone(a, kind); self.assertIsNone(b, kind)
+
+    def test_lo_critico_y_los_ataques_se_siguen_avisando(self):
+        for sev, source, kind in (("critical", "fim", "modified"), ("high", "host", "conexion_sospechosa"), ("high", "auth", "fuerza_bruta")):
+            self.assertIsNotNone(self._emitir_dos_veces(sev=sev, source=source, kind=kind)[1], kind)
+
+    def test_con_cero_horas_vuelve_a_lo_de_antes(self):
+        self.assertIsNotNone(self._emitir_dos_veces("[ruido]\nrepetir_cada_horas = 0", sev="high", source="fim", kind="modified")[1])
+
+
 if __name__ == "__main__":
     unittest.main()

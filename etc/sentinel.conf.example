@@ -30,6 +30,9 @@ paths =
 ; Los archivos que coinciden con su paquete oficial (apt) y las cachés de Python comprobadas de Sentinel se aceptan en la
 ; referencia sin avisar. aceptar_oficiales = no para que se sigan registrando.
 aceptar_oficiales = yes
+; Un cambio de archivo, puerto, USB o módulo que sigue igual no se vuelve a anotar durante estas horas (168 = una semana;
+; 0 = como antes, cada hora). Lo crítico y los ataques en curso se avisan siempre.
+repetir_cada_horas = 168
 
 [ban]
 ; auto = CrowdSec si está activo, si no ufw. Opciones: auto, crowdsec, ufw, none (solo avisar)

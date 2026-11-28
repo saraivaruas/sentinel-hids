@@ -451,6 +451,10 @@ class Allow:
         return any(fnmatch.fnmatch(path, p) for p in self.paths)
 
 
+# detecciones del equipo que describen un estado que permanece (no una actividad en curso)
+ESTADOS_FIJOS = {"puerto_nuevo", "usb_nuevo", "modulo_nuevo", "reinicio_pendiente", "suid_nuevo"}
+
+
 class Alerter:
     """Registra cada evento (JSONL), lo manda al journal y, según su gravedad, al escritorio, al correo o a ntfy. Evita repetir el mismo aviso."""
 
@@ -476,6 +480,9 @@ class Alerter:
     def _emit(self, sev: str, source: str, kind: str, msg: str, key: str | None, data: dict) -> Event | None:
         ev = Event(sev, source, kind, msg, key or f"{source}:{kind}:{msg}", data)
         win = self.cfg.getint("general", "dedupe_seconds", fallback=3600)
+        if source == "fim" or (source == "host" and kind in ESTADOS_FIJOS):
+            # algo que sigue igual (un archivo cambiado, un puerto, un USB) se anota una vez y no se repite cada hora
+            win = max(win, self.cfg.getint("ruido", "repetir_cada_horas", fallback=168) * 3600)
         prev = self.dedupe.get(ev.key)
         if prev and ev.epoch - prev[0] < win and SEV[sev] < SEV["critical"]:
             prev[1] += 1
