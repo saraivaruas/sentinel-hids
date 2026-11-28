@@ -170,5 +170,18 @@ class UiTests(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(os.stat(ui.token_path()).st_mode), 0o600); self.assertGreaterEqual(len(self.token), 40)
 
 
+class ExcepcionesPanelTests(unittest.TestCase):
+    def test_acciones_nuevas_con_valores_validados(self):
+        from sentinel import ui
+        self.assertEqual(ui.build_action({"name": "trabajo_iniciar", "horas": "2"}), ["trabajo", "iniciar", "--horas", "2"])
+        self.assertEqual(ui.build_action({"name": "historial_borrar"}), ["historial", "borrar", "--si"])
+        self.assertEqual(ui.build_action({"name": "excepcion_claude"}), ["excepciones", "claude"])
+        for mala in ({"name": "trabajo_iniciar", "horas": "99"}, {"name": "ajustes", "pares": {"excepciones.carpetas_trabajo": "/etc"}},
+                     {"name": "ajustes", "pares": {"excepciones.carpetas_programas": "/tmp/*"}}, {"name": "ajustes", "pares": {"update.repo": "otro/repo"}}):
+            with self.assertRaises(ValueError):
+                ui.build_action(mala)
+        self.assertEqual(ui.build_action({"name": "ajustes", "pares": {"update.auto": "no"}}), ["config", "update.auto=no"])
+
+
 if __name__ == "__main__":
     unittest.main()

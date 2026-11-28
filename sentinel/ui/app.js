@@ -51,7 +51,7 @@
       d.showModal();
     });
   }
-  const NEEDS_PIN = new Set(["resolver", "normal", "aprender", "ajustes", "allow", "unban", "update", "baseline_accept", "fw_aplicar", "fw_config", "fw_config_varios", "pin_establecer", "pin_quitar", "smtp_guardar", "smtp_quitar", "equipo_horario", "ia_guardar", "ia_quitar", "endurecer_aplicar", "endurecer_revertir", "identidad_activar", "identidad_desactivar", "identidad_rotar", "identidad_restaurar", "discrecion_aplicar", "discrecion_revertir"]);
+  const NEEDS_PIN = new Set(["resolver", "normal", "aprender", "ajustes", "allow", "unban", "update", "baseline_accept", "fw_aplicar", "fw_config", "fw_config_varios", "pin_establecer", "pin_quitar", "smtp_guardar", "smtp_quitar", "equipo_horario", "ia_guardar", "ia_quitar", "endurecer_aplicar", "endurecer_revertir", "identidad_activar", "identidad_desactivar", "identidad_rotar", "identidad_restaurar", "discrecion_aplicar", "discrecion_revertir", "trabajo_iniciar", "trabajo_terminar", "excepcion_claude", "historial_borrar"]);
   let pinCache = { v: "", until: 0 };
   function askPin() {
     return new Promise((res) => {
@@ -97,6 +97,7 @@
   const TITLES = { inicio: ["Primeros pasos", "Deja Sentinel a tu medida en pocos minutos"], resumen: ["Resumen", "Estado de la protección de este equipo"], eventos: ["Eventos", "Todo lo que Sentinel ha detectado"], bloqueos: ["Bloqueos", "Atacantes bloqueados y lista blanca"], postura: ["Postura de seguridad", "Qué tan bien configurado está el equipo"],
     atacantes: ["Atacantes", "Quién intentó entrar, de dónde viene y qué hizo"], paquetes: ["Paquetes", "Qué son y cuáles son peligrosos, explicado fácil"],
     requisitos: ["Requisitos", "Qué necesita Sentinel y qué tiene tu equipo"], correo: ["Correo e informes", "Cómo te llegan los avisos y el informe del equipo"], endurecer: ["Endurecimiento", "Cierra puertas de ataque comunes, con copia y reversión"], ia: ["Asistente de IA", "Explica cada detección en lenguaje sencillo (solo explica, no actúa)"],
+    excepciones: ["Excepciones", "Menos ruido: lo que haces tú no tiene por qué alarmar"],
     ajustes: ["Ajustes", "Señuelos, privacidad de red, avisos y notificaciones"], servidores: ["Servidores", "El estado de Sentinel en tus otros servidores"], "fw-puertos": ["Firewall · Puertos", "Qué está abierto desde afuera y qué se cerraría"], "fw-reglas": ["Firewall · Reglas y ajustes", "Reglas actuales y puertos que quieres mantener abiertos"] };
   function go(v) {
     if (!TITLES[v]) v = "resumen";
@@ -108,6 +109,7 @@
     if (narrow()) setSidebar(false);
     if (v.startsWith("fw-")) loadFirewall();
     if (v === "ajustes") { loadSettings(); loadIdentidad(); loadDiscrecion(); }
+    if (v === "excepciones") loadExcepciones();
     if (v === "correo") loadCorreo();
     if (v === "ia") loadIA();
     if (v === "inicio") loadInicio();
@@ -528,6 +530,31 @@
     $("#st-hp-ports").textContent = s.honeypot.ports.join(", "); $("#st-hp-btn").textContent = on ? "Apagar señuelos" : "Activar señuelos"; $("#st-hp-btn").dataset.on = on ? "1" : "";
     $("#st-note").textContent = s.toast_available ? "" : "Falta GTK para el aviso de esquina (paquete python3-gi): se usará la notificación del sistema.";
   }
+
+  // ---------- Excepciones: modo trabajo, programas y carpetas de confianza, ruido e historial
+  async function loadExcepciones() {
+    const d = await api("/api/excepciones"), t = d.trabajo;
+    const b = $("#ex-trab-st"); b.textContent = t.activo ? "activo hasta " + when(t.hasta) : "apagado"; b.className = "badge sev-" + (t.activo ? "medium" : "info");
+    $("#ex-trab-btn").textContent = t.activo ? "Terminar ahora" : "Iniciar"; $("#ex-trab-btn").dataset.on = t.activo ? "1" : ""; $("#ex-horas").disabled = t.activo;
+    $("#ex-prog").value = d.programas; $("#ex-dirp").value = d.carpetas_programas; $("#ex-dirt").value = d.carpetas_trabajo;
+    const sel = $("#ex-rep"); if (![...sel.options].some((o) => o.value === d.repetir)) { const o = el("option", "", "Cada " + d.repetir + " h"); o.value = d.repetir; sel.appendChild(o); }
+    sel.value = d.repetir; $("#ex-ofi").value = d.oficiales; $("#ex-auto").value = d.auto;
+  }
+  $("#ex-trab-btn").addEventListener("click", async (e) => { const btn = e.currentTarget, on = !!btn.dataset.on; await runAction(on ? "trabajo_terminar" : "trabajo_iniciar", on ? {} : { horas: $("#ex-horas").value }, btn); loadExcepciones(); });
+  $("#ex-claude").addEventListener("click", async (e) => { await runAction("excepcion_claude", {}, e.currentTarget); loadExcepciones(); });
+  $("#ex-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await runAction("ajustes", { pares: { "excepciones.programas": $("#ex-prog").value.trim(), "excepciones.carpetas_programas": $("#ex-dirp").value.trim(), "excepciones.carpetas_trabajo": $("#ex-dirt").value.trim() } }, e.submitter); loadExcepciones();
+  });
+  $("#ex-ruido").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    await runAction("ajustes", { pares: { "ruido.repetir_cada_horas": $("#ex-rep").value, "ruido.aceptar_oficiales": $("#ex-ofi").value, "update.auto": $("#ex-auto").value } }, e.submitter); loadExcepciones();
+  });
+  $("#ex-borrar").addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    if (!(await confirmDlg("Borrar todo el historial", "Se eliminan los eventos, los expedientes de atacantes y los informes. No se puede deshacer.", "Borrar"))) return;
+    await runAction("historial_borrar", {}, btn);
+  });
 
   // ---------- Privacidad de red: cambio de MAC e IP (apagado hasta que el usuario lo active)
   async function loadIdentidad() {

@@ -23,6 +23,7 @@
       <button class="nav" data-view="postura"><svg viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.400 8 8 9 4.600-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg><span>Postura</span></button>
       <button class="nav" data-view="servidores"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="1.500"/><rect x="3" y="14" width="18" height="6" rx="1.500"/><path d="M7 7h.01M7 17h.01"/></svg><span>Servidores</span><i class="count" id="nav-srv" hidden></i></button>
       <button class="nav" data-view="ajustes"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M5.600 18.400l2.100-2.100M16.300 7.700l2.100-2.100"/></svg><span>Ajustes</span></button>
+      <button class="nav" data-view="excepciones"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0"/><path d="M8 12h8"/></svg><span>Excepciones</span><i class="count" id="nav-trab" hidden></i></button>
       <button class="nav" data-view="requisitos"><svg viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></svg><span>Requisitos</span></button>
       <button class="nav" data-view="correo"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg><span>Correo e informes</span></button>
       <button class="nav" data-view="endurecer"><svg viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 4.5 3.2 7.8 8 9 4.8-1.2 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg><span>Endurecimiento</span></button>
@@ -271,6 +272,41 @@
             <div class="fix-row"><button class="btn primary" type="submit">Guardar y probar</button><button class="btn" type="button" id="ia-test">Probar</button><button class="btn" type="button" id="ia-del">Apagar y borrar clave</button></div>
           </form>
           <p class="hint">Cambiar esto pide tu clave de administrador (y el PIN de Sentinel, si lo tienes). Luego, en «Eventos», cada evento tiene el botón «Explicar con IA».</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="view" id="view-excepciones" hidden>
+      <div class="grid2">
+        <article class="card">
+          <div class="card-h"><h3>Modo trabajo</h3><span class="badge" id="ex-trab-st">—</span></div>
+          <p class="hint">Actívalo antes de hacer cambios en el equipo (instalar, configurar o programar con un asistente). Mientras dure, los cambios se aceptan y quedan anotados <b>sin alertar</b>. Siguen avisando las cuentas, claves de acceso y sudo, los permisos de administrador nuevos, las puertas traseras y los ataques. Se apaga solo.</p>
+          <div class="form"><label>Duración<select id="ex-horas"><option value="1">1 hora</option><option value="2">2 horas</option><option value="4" selected>4 horas</option><option value="8">8 horas</option><option value="12">12 horas</option></select></label></div>
+          <div class="fix-row"><button class="btn primary" type="button" id="ex-trab-btn">Iniciar</button></div>
+        </article>
+        <article class="card">
+          <div class="card-h"><h3>Programas y carpetas de confianza</h3></div>
+          <p class="hint">De un programa de confianza no se anotan los puertos que solo se usan dentro de este equipo ni los avisos de reinicio. Tiene que coincidir el nombre <b>y</b> la carpeta donde está. De una carpeta de trabajo no se avisan los cambios de archivos (salvo lo crítico y las puertas traseras). Separa con comas.</p>
+          <form id="ex-form" class="form">
+            <label>Programas<input id="ex-prog" autocomplete="off" placeholder="claude,claude-desktop"></label>
+            <label>Carpetas donde están esos programas<input id="ex-dirp" autocomplete="off" placeholder="/home/*/.config/Claude/*"></label>
+            <label>Carpetas de trabajo<input id="ex-dirt" autocomplete="off" placeholder="/var/www/mi-sitio"></label>
+            <div class="fix-row"><button class="btn primary" type="submit">Guardar</button><button class="btn" type="button" id="ex-claude">Agregar Claude</button></div>
+          </form>
+        </article>
+        <article class="card">
+          <div class="card-h"><h3>Ruido y actualizaciones</h3></div>
+          <form id="ex-ruido" class="form">
+            <label>Repetir un aviso que sigue igual<select id="ex-rep"><option value="0">Cada hora (como antes)</option><option value="24">Una vez al día</option><option value="168">Una vez por semana</option><option value="720">Una vez al mes</option></select></label>
+            <label>Archivos de paquetes oficiales<select id="ex-ofi"><option value="yes">Aceptarlos sin avisar</option><option value="no">Anotarlos</option></select></label>
+            <label>Versiones nuevas de Sentinel<select id="ex-auto"><option value="yes">Instalarlas solas (firmadas)</option><option value="no">Preguntarme</option></select></label>
+            <div class="fix-row"><button class="btn primary" type="submit">Guardar</button></div>
+          </form>
+        </article>
+        <article class="card">
+          <div class="card-h"><h3>Borrar el historial</h3></div>
+          <p class="hint">Elimina todos los eventos, los expedientes de atacantes y los informes guardados. No se puede deshacer. Se conservan la configuración, el PIN, las referencias y los bloqueos vigentes.</p>
+          <div class="fix-row"><button class="btn" type="button" id="ex-borrar">Borrar todo el historial</button></div>
         </article>
       </div>
     </section>

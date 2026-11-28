@@ -22,7 +22,7 @@ import time
 import urllib.parse
 import webbrowser
 
-from . import pin
+from . import pin, trabajo
 from . import plataforma, servicio
 from . import audit, core, endurecer, equipo, explain, geoip, ia, incidents, requisitos, update
 
@@ -188,6 +188,16 @@ class Data:
                 "equipo": {"enviar": cfg.getboolean("equipo", "enviar_correo", fallback=True), "horas": equipo.horas_validas(cfg.get("equipo", "horas", fallback=equipo.HORAS_POR_DEFECTO)) or equipo.HORAS_POR_DEFECTO.split(","),
                            "siguiente": sig if sig and sig != "n/a" else "", "temporizador_activo": activo, "ultimo_informe": ultimo}}
 
+    def excepciones(self) -> dict:
+        cfg = core.load_config()          # se relee: el usuario acaba de guardar
+        t = trabajo.activo()
+        v = lambda s, k, d="": cfg.get(s, k, fallback=d)
+        return {"programas": v("excepciones", "programas"), "carpetas_programas": v("excepciones", "carpetas_programas"),
+                "carpetas_trabajo": v("excepciones", "carpetas_trabajo"), "repetir": v("ruido", "repetir_cada_horas", "168"),
+                "oficiales": "yes" if cfg.getboolean("ruido", "aceptar_oficiales", fallback=True) else "no",
+                "auto": "yes" if cfg.getboolean("update", "auto", fallback=True) else "no",
+                "trabajo": {"activo": bool(t), "hasta": t["hasta"] if t else 0}}
+
     def identidad(self) -> dict:
         """Apartado «Privacidad de red» de Ajustes: MAC, IP y si el cambio programado está encendido (solo lectura)."""
         from . import identidad
@@ -305,6 +315,17 @@ def build_action(body: dict) -> list[str]:
             raise ValueError("horas entre 1 y 720")
         motivo = re.sub(r"[^\w .,:()/-]", "", str(body.get("motivo", "bloqueo manual")))[:80] or "bloqueo manual"
         return ["bans", "ban", ip, "--horas", str(horas), "--motivo", motivo]
+    if name == "trabajo_iniciar":
+        horas = str(body.get("horas", "4"))
+        if not (horas.isdecimal() and 1 <= int(horas) <= trabajo.MAX_HORAS):
+            raise ValueError(f"la duración va de 1 a {trabajo.MAX_HORAS} horas")
+        return ["trabajo", "iniciar", "--horas", str(int(horas))]
+    if name == "trabajo_terminar":
+        return ["trabajo", "terminar"]
+    if name == "excepcion_claude":
+        return ["excepciones", "claude"]
+    if name == "historial_borrar":
+        return ["historial", "borrar", "--si"]                     # el panel ya pidió la confirmación
     if name == "ajustes":
         pares = body.get("pares")
         if not isinstance(pares, dict) or not pares or len(pares) > 12:
@@ -578,6 +599,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._json({"servers": remote.poll_all(), "max": remote.MAX_SERVERS})
         if u.path == "/api/settings":
             return self._json(d.settings())
+        if u.path == "/api/excepciones":
+            return self._json(d.excepciones())
         if u.path == "/api/discrecion":
             return self._json(d.discrecion())
         if u.path == "/api/identidad":
