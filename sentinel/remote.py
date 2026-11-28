@@ -83,7 +83,7 @@ def poll(server: dict, ttl: float = 30.0) -> dict:
         r = subprocess.run(ssh_command(t), capture_output=True, text=True, timeout=15, check=False, stdin=subprocess.DEVNULL)
         if r.returncode == 0:
             data = json.loads(r.stdout.strip().splitlines()[-1])
-            res.update(ok=True, data={k: data.get(k) for k in ("hostname", "version", "level", "why", "alive", "heartbeat_age", "counts24", "bans", "firewall")})
+            res.update(ok=True, data={k: data.get(k) for k in ("hostname", "version", "level", "why", "alive", "heartbeat_age", "counts24", "bans", "firewall", "senales")})
         else:
             err = (r.stderr or "").strip().splitlines()
             res["error"] = ("No se pudo entrar por SSH: " + err[-1][:160]) if err else f"El comando terminó con código {r.returncode}"

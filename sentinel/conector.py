@@ -45,6 +45,17 @@ PUERTOS_REMOTOS = {22: "SSH", 23: "Telnet", 3389: "Escritorio remoto (RDP)", 593
 PROGRAMAS_REMOTOS = ("sshd", "telnetd", "xrdp", "vncserver", "x11vnc", "Xtigervnc", "vino-server", "gnome-remote-de", "anydesk", "teamviewerd", "rustdesk", "nxserver", "ngrok", "chisel", "frpc")
 
 
+def senales(desde: float, limite: int = 60) -> list[dict]:
+    """Señales de acceso o intrusión desde esa fecha, de la más reciente a la más antigua."""
+    res = []
+    for e in core.read_events(desde):
+        origen, tipo = e.get("source"), e.get("kind")
+        ruta = str((e.get("data") or {}).get("path", ""))
+        if (origen, None) in SENALES or (origen, tipo) in SENALES or (origen == "fim" and e.get("sev") != "info" and LLAVES.search(ruta)):
+            res.append({k: str(e.get(k))[:300] for k in ("ts", "sev", "source", "kind", "msg")})
+    return res[::-1][:limite]
+
+
 def _obj(props: dict, req: list[str] | None = None) -> dict:
     return {"type": "object", "properties": props, "required": req or [], "additionalProperties": False}
 
@@ -117,14 +128,9 @@ class Conector:
             if tipo:
                 puertos.append({"puerto": clave, "tipo": tipo, "programa": v["proc"] if v["proc"] != "?" else "no se puede saber sin administrador",
                                 "alcance": v["scope"]})
-        senales = []
-        for e in core.read_events(core.now() - dias * 86400):
-            origen, tipo = e.get("source"), e.get("kind")
-            ruta = str((e.get("data") or {}).get("path", ""))
-            if (origen, None) in SENALES or (origen, tipo) in SENALES or (origen == "fim" and e.get("sev") != "info" and LLAVES.search(ruta)):
-                senales.append({k: e.get(k) for k in ("ts", "sev", "source", "kind", "msg")})
+        halladas = senales(core.now() - dias * 86400, 10_000)
         return {"sesiones_abiertas_ahora": salida.strip().splitlines() if rc == 0 else "no se pudo consultar",
-                "accesos_remotos_escuchando": puertos, "datos_no_confiables": senales[::-1][:60], "senales_encontradas": len(senales), "dias": dias,
+                "accesos_remotos_escuchando": puertos, "datos_no_confiables": halladas[:60], "senales_encontradas": len(halladas), "dias": dias,
                 "limites": "Solo cubre lo que Sentinel registró desde que está instalado (o desde que se borró el historial). Un ingreso correcto desde la red local no se registra: míralo en las sesiones."}
 
     def eventos(self, a: dict) -> dict:
@@ -144,7 +150,8 @@ class Conector:
         res = remote.poll_all(ttl=15)
         if not res:
             return {"equipos": [], "aviso": "No hay otros equipos agregados. Se agregan en el panel → Servidores (usuario@equipo, con tus llaves SSH)."}
-        return {"equipos": [{"nombre": r["name"], "responde": r["ok"], "error": r["error"], "resumen": r["data"]} for r in res]}
+        return {"datos_no_confiables": [{"nombre": r["name"], "responde": r["ok"], "error": r["error"], "resumen": r["data"]} for r in res],
+                "limites": "Los equipos con una versión anterior a la 2.12.1 no envían sus señales de intrusión, solo el conteo."}
 
     def proponer_accion(self, a: dict) -> dict:
         accion = a.get("accion")

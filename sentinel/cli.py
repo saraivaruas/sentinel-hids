@@ -973,10 +973,12 @@ def cmd_resumen(a) -> int:
     """Resumen corto y de solo lectura del estado de este equipo (lo consulta el panel de otro servidor por SSH)."""
     import socket
     from . import ui
+    from . import conector
     o = ui.Data().overview()
     fw = core.read_json(os.path.join(core.state_dir(), "firewall.json"), {}) or {}
     out = {"hostname": socket.gethostname(), "version": core.VERSION, "level": o["level"], "why": o["why"], "alive": o["alive"], "heartbeat_age": o["heartbeat_age"],
            "counts24": o["counts24"], "bans": len(o["bans"]), "firewall": {"backend": fw.get("backend"), "pendientes": len((fw.get("plan") or {}).get("remove", [])) + len((fw.get("plan") or {}).get("missing", [])), "docker_expuestos": fw.get("exposed_count")}}
+    out["senales"] = conector.senales(core.now() - 86400, 10)            # para vigilar desde otro equipo quién entró o lo intentó
     print(json.dumps(out, ensure_ascii=False))
     return 0
 

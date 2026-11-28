@@ -1,3 +1,4 @@
+import contextlib
 import io
 import json
 import os
@@ -5,7 +6,7 @@ import unittest
 from unittest import mock
 
 from helpers import Env
-from sentinel import conector, core, hostcheck, remote, ui
+from sentinel import cli, conector, core, hostcheck, remote, ui
 
 
 class ConectorTests(unittest.TestCase):
@@ -89,6 +90,13 @@ class ConectorTests(unittest.TestCase):
         self.assertEqual({e["kind"] for e in d["datos_no_confiables"]}, {"fuerza_bruta", "intento_detener", "modified"})
         self.assertNotIn("198.51.100.9", t)
         self.assertEqual(len(d["sesiones_abiertas_ahora"]), 1)
+
+    def test_el_resumen_para_otro_equipo_incluye_las_senales(self):
+        salida = io.StringIO()
+        with mock.patch.object(ui.Data, "services", lambda self: {}), contextlib.redirect_stdout(salida):
+            self.assertEqual(cli.main(["resumen", "--json"]), 0)
+        d = json.loads(salida.getvalue().splitlines()[-1])
+        self.assertEqual([e["kind"] for e in d["senales"]], ["fuerza_bruta"])
 
     def test_otros_equipos(self):
         with mock.patch.object(remote, "poll_all", lambda ttl=0: [{"name": "web", "target": "a@h", "ok": False, "error": "El servidor no respondió a tiempo", "data": None}]):
