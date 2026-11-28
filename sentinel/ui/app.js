@@ -538,7 +538,7 @@
     $("#ex-trab-btn").textContent = t.activo ? "Terminar ahora" : "Iniciar"; $("#ex-trab-btn").dataset.on = t.activo ? "1" : ""; $("#ex-horas").disabled = t.activo;
     $("#ex-prog").value = d.programas; $("#ex-dirp").value = d.carpetas_programas; $("#ex-dirt").value = d.carpetas_trabajo;
     const sel = $("#ex-rep"); if (![...sel.options].some((o) => o.value === d.repetir)) { const o = el("option", "", "Cada " + d.repetir + " h"); o.value = d.repetir; sel.appendChild(o); }
-    sel.value = d.repetir; $("#ex-ofi").value = d.oficiales; $("#ex-auto").value = d.auto;
+    sel.value = d.repetir; $("#ex-ofi").value = d.oficiales; $("#ex-auto").value = d.auto_disponible ? d.auto : "no"; $("#ex-auto").disabled = !d.auto_disponible; $("#ex-auto").title = d.auto_disponible ? "" : "En macOS todavía no hay actualización automática";
   }
   $("#ex-trab-btn").addEventListener("click", async (e) => { const btn = e.currentTarget, on = !!btn.dataset.on; await runAction(on ? "trabajo_terminar" : "trabajo_iniciar", on ? {} : { horas: $("#ex-horas").value }, btn); loadExcepciones(); });
   $("#ex-claude").addEventListener("click", async (e) => { await runAction("excepcion_claude", {}, e.currentTarget); loadExcepciones(); });

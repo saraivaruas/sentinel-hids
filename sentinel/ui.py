@@ -195,7 +195,7 @@ class Data:
         return {"programas": v("excepciones", "programas"), "carpetas_programas": v("excepciones", "carpetas_programas"),
                 "carpetas_trabajo": v("excepciones", "carpetas_trabajo"), "repetir": v("ruido", "repetir_cada_horas", "168"),
                 "oficiales": "yes" if cfg.getboolean("ruido", "aceptar_oficiales", fallback=True) else "no",
-                "auto": "yes" if cfg.getboolean("update", "auto", fallback=True) else "no",
+                "auto": "yes" if cfg.getboolean("update", "auto", fallback=True) else "no", "auto_disponible": not plataforma.ES_MAC,
                 "trabajo": {"activo": bool(t), "hasta": t["hasta"] if t else 0}}
 
     def identidad(self) -> dict:

@@ -181,6 +181,8 @@ def automatica(cfg=None, log=print) -> tuple[bool, str]:
     cfg = cfg or core.load_config()
     if os.environ.get("SNAP") or not (cfg.getboolean("update", "check", fallback=True) and cfg.getboolean("update", "auto", fallback=True)):
         return True, "La actualización automática está apagada en este equipo."
+    if plataforma.ES_MAC:
+        return True, "En macOS todavía no hay actualización automática: usa el botón «Actualizar» del panel o «sudo sentinel update --instalar»."
     from . import pin, sigcheck
     if not os.path.exists(sigcheck.key_path()):
         return False, "Este equipo no tiene la clave de firma de Sentinel: no se instala nada sin que lo pidas tú."

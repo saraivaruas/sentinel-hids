@@ -226,6 +226,12 @@ class AutomaticaTests(unittest.TestCase):
         self.assertTrue(self._correr()[0])
         self.assertEqual(self.hechos, ["yes"])
 
+    def test_en_mac_no_se_instala_sola(self):
+        from sentinel import plataforma
+        with mock.patch.object(plataforma, "ES_MAC", True):
+            ok, msg = self._correr()
+        self.assertTrue(ok); self.assertIn("macOS", msg); self.assertEqual(self.hechos, [])
+
     def test_apagada_sin_clave_o_sin_novedad_no_instala(self):
         self._correr("[update]\nauto = no\n"); self._correr("[update]\ncheck = no\n"); self._correr(disponible=False)
         os.path.exists(self.clave) and os.remove(self.clave)
