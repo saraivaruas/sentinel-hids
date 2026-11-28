@@ -26,6 +26,11 @@ ports =
 ; Rutas que el vigilante de archivos ignora (admite comodines)
 paths =
 
+[ruido]
+; Los archivos que coinciden con su paquete oficial (apt) y las cachés de Python comprobadas de Sentinel se aceptan en la
+; referencia sin avisar. aceptar_oficiales = no para que se sigan registrando.
+aceptar_oficiales = yes
+
 [ban]
 ; auto = CrowdSec si está activo, si no ufw. Opciones: auto, crowdsec, ufw, none (solo avisar)
 backend = auto

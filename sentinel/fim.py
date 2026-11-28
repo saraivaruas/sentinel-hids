@@ -4,6 +4,8 @@ from __future__ import annotations
 import fnmatch
 import glob
 import hashlib
+import importlib.util
+import marshal
 import os
 import re
 import stat
@@ -230,6 +232,53 @@ def reclassify(path: str, kind: str, sev: str, detail: str, pkg: bool, sigs: lis
     return sev, detail
 
 
+def cache_verificada(path: str, dueno: int = 0) -> bool:
+    """¿Esta caché de Python (.pyc) de Sentinel es exactamente la compilación de su .py? Entonces no hay nada que avisar.
+
+    No se excluye la carpeta __pycache__: un .pyc alterado se ejecutaría como administrador, así que solo se acepta el que
+    coincide con su código fuente. Solo se abre si es del administrador (marshal no debe leer datos de cualquiera)."""
+    carpeta, nombre = os.path.split(path)
+    m = re.fullmatch(r"(\w+)\.cpython-\d+\.pyc", nombre)
+    if not m or os.path.basename(carpeta) != "__pycache__" or not es_de_sentinel(path):
+        return False
+    fuente = os.path.join(os.path.dirname(carpeta), m.group(1) + ".py")
+    try:
+        st = os.lstat(path)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != dueno or st.st_mode & 0o022 or st.st_size > 8_000_000:
+            return False
+        with open(path, "rb") as fh:
+            datos = fh.read()
+        if datos[:4] != importlib.util.MAGIC_NUMBER:
+            return False
+        with open(fuente, "rb") as fh:
+            codigo = compile(fh.read(), fuente, "exec", dont_inherit=True, optimize=0)
+        return marshal.loads(datos[16:]) == codigo
+    except (OSError, ValueError, EOFError, TypeError, SyntaxError):
+        return False
+
+
+def es_rutina(path: str, kind: str, sev: str, pristine: bool, paquete: bool) -> bool:
+    """¿Es un cambio normal que se puede aceptar en la referencia sin avisar? Solo cuando se puede comprobar:
+    el archivo es el que publica su paquete, es la caché verificada de Sentinel, o es lo que dejó una actualización de Sentinel."""
+    if sev == "critical":
+        return False
+    if kind in ("added", "modified"):
+        if pristine or cache_verificada(path):
+            return True
+        if kind == "added" and es_de_sentinel(path):
+            if os.path.basename(path) == "__pycache__" and os.path.isdir(path):
+                return True
+            # el enlace que crea «systemctl enable» hacia un servicio que trae el paquete
+            return paquete and os.path.islink(path) and pkgcheck.is_pristine(os.path.realpath(path))
+        return False
+    if kind == "removed" and es_de_sentinel(path):
+        if "/__pycache__/" in path and path.endswith(".pyc") or path.endswith("/__pycache__"):
+            return True
+        # un archivo que la versión instalada ya no trae
+        return pkgcheck.paquete_instalado("/opt/sentinel/bin/sentinel") and path.startswith("/opt/sentinel/") and not pkgcheck.pertenece(path)
+    return False
+
+
 class Fim:
     def __init__(self, cfg, alerter: core.Alerter, allow: core.Allow):
         self.cfg, self.alerter, self.allow = cfg, alerter, allow
@@ -279,6 +328,8 @@ class Fim:
         propios = core.read_json(os.path.join(core.state_dir(), "self_changes.json"), {}) or {}
         mios = set(propios.get("paths", [])) if core.now() - propios.get("at", 0) < 900 else set()      # lo que Sentinel cambió al endurecer (últimos 15 min)
         results = []
+        aceptar_rutina = self.cfg.getboolean("ruido", "aceptar_oficiales", fallback=True)
+        pendientes: list[tuple[dict, str, str, list, bool]] = []
         for f in found:
             if self.allow.path_ignored(f["path"]):
                 continue
@@ -294,10 +345,36 @@ class Fim:
             sev, detail = reclassify(f["path"], f["kind"], sev, detail, pkg, sigs, pristine)
             if f["path"] in mios and not sigs:
                 sev, detail = "info", detail + " (cambio hecho por Sentinel)"
-            f2 = dict(f, sev=sev, detail=detail)
-            results.append(f2)
-            self.alerter.emit(sev, "fim", f["kind"], f"{f['path']}: {detail}", key=f"fim:{f['kind']}:{f['path']}:{f.get('sha', '')}", path=f["path"], detail=detail, signatures=sigs)
+            rutina = aceptar_rutina and not sigs and es_rutina(f["path"], f["kind"], f["sev"], pristine, pkg)
+            pendientes.append((f, sev, detail, sigs, rutina))
+        # un archivo solo se acepta si TODOS sus cambios son de rutina (si además cambió de dueño o permisos, se avisa)
+        no_rutina = {f["path"] for f, _, _, _, rutina in pendientes if not rutina}
+        aceptadas = []
+        for f, sev, detail, sigs, rutina in pendientes:
+            if rutina and f["path"] not in no_rutina:
+                aceptadas.append(f["path"])
+                continue
+            results.append(dict(f, sev=sev, detail=detail))
+            clave = f.get("sha") or hashlib.sha256(f["detail"].encode()).hexdigest()[:12]
+            self.alerter.emit(sev, "fim", f["kind"], f"{f['path']}: {detail}", key=f"fim:{f['kind']}:{f['path']}:{clave}", path=f["path"], detail=detail, signatures=sigs)
+        if aceptadas:
+            self._absorber(base, new, sorted(set(aceptadas)))
+            self.alerter.emit("info", "fim", "rutina", f"{len(set(aceptadas))} archivo(s) de paquetes oficiales o cachés comprobadas: aceptados en la referencia", key=f"fim:rutina:{int(core.now() // 86400)}", paths=sorted(set(aceptadas))[:20])
         return results
+
+    def _absorber(self, base: dict, new: dict, paths: list[str]) -> None:
+        """Pasa a la referencia el estado actual de esas rutas (sin tocar las demás)."""
+        files = base["files"]
+        for p in paths:
+            if p in new:
+                files[p] = new[p]
+            else:
+                files.pop(p, None)
+        try:
+            core.atomic_write_json(self.path, dict(base, files=files, epoch=core.now(), updated=core.iso()))
+            self._meta(base.get("created", core.iso()), len(files))
+        except OSError:
+            pass
 
     def accept(self, paths: list[str] | None = None) -> int:
         """Acepta el estado actual como nueva referencia (todo o solo algunas rutas)."""

@@ -57,6 +57,17 @@ def candidates(path: str) -> list[str]:
     return out
 
 
+def pertenece(path: str, info_dir: str = INFO_DIR) -> bool:
+    """¿Algún paquete instalado declara este archivo?"""
+    idx = index(info_dir)
+    return any(c in idx for c in candidates(path))
+
+
+def paquete_instalado(testigo: str, info_dir: str = INFO_DIR) -> bool:
+    """¿Está instalado como paquete lo que trae el archivo testigo? (Con la instalación desde el código no hay lista oficial.)"""
+    return pertenece(testigo, info_dir)
+
+
 def is_pristine(path: str, info_dir: str = INFO_DIR) -> bool:
     if not path.startswith(ROOTS):
         return False
