@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from . import audit, core, discrecion, endurecer, equipo, explain, fim, geoip, honeypot, hostcheck, ia, identidad, incidents, mailer, pin, plataforma, report, requisitos, servicio, update
+from . import audit, core, discrecion, endurecer, equipo, excepciones, explain, fim, geoip, honeypot, hostcheck, ia, identidad, incidents, mailer, pin, plataforma, report, requisitos, servicio, update
 from .monitor import Monitor
 
 C = {"critical": "\033[1;41;97m", "high": "\033[1;31m", "medium": "\033[33m", "low": "\033[36m", "info": "\033[2m", "ok": "\033[32m", "aviso": "\033[33m", "fallo": "\033[1;31m"}
@@ -758,6 +758,8 @@ def _protected(a) -> bool:
     n = a.fn.__name__
     if n in ("cmd_allow", "cmd_config", "cmd_baseline", "cmd_detener", "cmd_aprender", "cmd_resolver"):
         return True
+    if (n == "cmd_excepciones" and a.accion == "claude"):
+        return True
     return ((n == "cmd_endurecer" and a.accion in ("aplicar", "revertir")) or (n == "cmd_discrecion" and a.accion in ("aplicar", "revertir")) or (n == "cmd_identidad" and (a.accion in ("restaurar", "activar", "desactivar", "retirar", "devolver") or (a.accion == "rotar" and not a.programado))) or (n == "cmd_smtp" and a.accion in ("configurar", "importar", "quitar")) or (n == "cmd_ia" and a.accion in ("configurar", "quitar")) or (n == "cmd_equipo" and (a.aceptar or a.horario)) or (n == "cmd_bans" and a.action == "unban") or (n == "cmd_senuelos" and a.accion == "desactivar") or (n == "cmd_update" and a.instalar)
             or (n == "cmd_firewall" and (a.accion in ("aplicar", "config") or (a.accion == "restaurar" and not a.pendiente)))
             or (n == "cmd_pin" and a.accion in ("establecer", "quitar")))
@@ -879,6 +881,29 @@ def _cambio_propio_de_config() -> None:
         endurecer._marcar_cambio_propio([core.conf_path()])
 
 
+def cmd_excepciones(a) -> int:
+    cfg = core.load_config()
+    if a.accion == "claude":
+        if not core.is_root():
+            print("Necesita administrador: ejecuta  sudo sentinel excepciones claude", file=sys.stderr); return 1
+        _cambio_propio_de_config()
+        try:
+            for clave, nuevo in excepciones.EJEMPLO_CLAUDE.items():
+                vals = core.csv(cfg.get("excepciones", clave, fallback=""))
+                vals += [x for x in core.csv(nuevo) if x not in vals]
+                core.set_setting("excepciones", clave, ",".join(vals))
+        except (ValueError, OSError) as e:
+            print("No se guardó:", e, file=sys.stderr); return 1
+        if _hay_servicios() and core.conf_path() == "/etc/sentinel/sentinel.conf":
+            servicio.reiniciar_monitor()
+        print("Claude quedó como programa de confianza: sus puertos locales y avisos de reinicio ya no se registran."); return 0
+    x = excepciones.Excepciones(cfg)
+    print("Programas de confianza:", ", ".join(sorted(x.programas)) or "ninguno")
+    print("  en las carpetas:     ", ", ".join(x.carpetas_programas) or "ninguna")
+    print("Carpetas de trabajo:    ", ", ".join(x.carpetas_trabajo) or "ninguna")
+    return 0
+
+
 def cmd_resumen(a) -> int:
     """Resumen corto y de solo lectura del estado de este equipo (lo consulta el panel de otro servidor por SSH)."""
     import socket
@@ -942,6 +967,7 @@ def main(argv=None) -> int:
     s = sub.add_parser("bans", help="lista, agrega o quita bloqueos"); s.add_argument("action", nargs="?", default="list", choices=["list", "ban", "unban"]); s.add_argument("ip", nargs="?"); s.add_argument("--horas", type=int, default=24); s.add_argument("--motivo", default=""); s.set_defaults(fn=cmd_bans)
     s = sub.add_parser("attackers", help="lista los atacantes registrados con su riesgo"); s.add_argument("--q", default=""); s.add_argument("-n", type=int, default=30); s.set_defaults(fn=cmd_attackers)
     s = sub.add_parser("attacker", help="expediente de una IP, explicado de forma sencilla"); s.add_argument("ip"); s.add_argument("--tecnico", action="store_true", help="datos sin explicaciones"); s.set_defaults(fn=cmd_attacker)
+    s = sub.add_parser("excepciones", help="programas de confianza y carpetas de trabajo (ver, o agregar el ejemplo de Claude)"); s.add_argument("accion", nargs="?", default="ver", choices=["ver", "claude"]); s.set_defaults(fn=cmd_excepciones)
     s = sub.add_parser("update", help="busca una versión nueva y, si quieres, la instala"); s.add_argument("--instalar", action="store_true", help="descargar, verificar e instalar (necesita sudo)"); s.set_defaults(fn=cmd_update)
     sub.add_parser("packets", help="qué es un paquete y los últimos paquetes sospechosos").set_defaults(fn=cmd_packets)
     s = sub.add_parser("audit", help="revisa la postura de seguridad del equipo"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_audit)
