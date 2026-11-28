@@ -4,6 +4,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+## [2.12.2] - 2026-11-28
+
 ### Nuevo
 - **Botón «Conectar con Claude»** en el panel (Asistente de IA): agrega o quita el conector en Claude Code y Claude Desktop del usuario, sin permisos de administrador y sin tocar otros conectores. 5 pruebas nuevas.
 
