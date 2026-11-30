@@ -45,6 +45,15 @@ foto > /tmp/antes.txt; spctl --status
 comprobar "ninguna medida tuvo que deshacerse sola" sh -c '! grep -q "se deshizo sola" /tmp/aplicar.txt'
 comprobar "el cortafuegos de macOS queda encendido" sh -c "$FW --getglobalstate | grep -q 'is enabled'"
 /usr/local/bin/sentinel endurecer plan --perfil recomendado
+# SSH: lo que dice Sentinel tiene que coincidir con lo que usa el sshd real de este macOS
+grep -nE '^[[:space:]]*(Include|PermitRootLogin|X11Forwarding|PermitEmptyPasswords)' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/* 2>/dev/null
+comprobar "sshd usa de verdad lo que puso Sentinel" sh -c '/usr/sbin/sshd -T | grep -qix "permitrootlogin no" && /usr/sbin/sshd -T | grep -qix "x11forwarding no"'
+/usr/local/bin/sentinel endurecer plan --perfil recomendado --json > /tmp/plan.json
+comprobar "el plan da SSH por aplicado" /usr/bin/python3 -I -c 'import json, sys; sys.exit(0 if {m["id"]: m["estado"] for m in json.load(open("/tmp/plan.json"))}["ssh-basico"] == "aplicada" else 1)'
+comprobar "ninguna medida quedó escrita sin efecto" sh -c '! grep -q "sigue pendiente" /tmp/aplicar.txt'
+sudo -u "$SUDO_USER" -H /usr/local/bin/sentinel endurecer plan --perfil recomendado | tee /tmp/plan-usuario.txt
+comprobar "sin administrador no queda nada sin comprobar" sh -c 'grep -q "Endurecimiento:" /tmp/plan-usuario.txt && ! grep -q "SIN COMPROBAR" /tmp/plan-usuario.txt'
+comprobar "queda anotado lo que vio el administrador" test -s /var/lib/sentinel/endurecer_estado.json
 comprobar "revertir funciona" /usr/local/bin/sentinel endurecer revertir
 foto > /tmp/despues.txt; spctl --status
 comprobar "todo vuelve a como estaba" diff /tmp/antes.txt /tmp/despues.txt
