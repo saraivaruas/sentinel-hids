@@ -14,6 +14,7 @@ Versión para que la página «Endurecimiento» muestre el estado real de cada e
 - **Endurecimiento, «Auditoría» pendiente aunque estuviera aplicada:** el panel corre con tu usuario y no puede abrir `/etc/audit`. Ahora el vigilante anota cada 15 minutos (y al aplicar o deshacer) lo que ve como administrador. Si no hay una anotación reciente, la medida sale como **«sin comprobar»**, no como pendiente. 6 pruebas nuevas.
 - **Endurecimiento, «Red» pendiente con un filtro más estricto:** `rp_filter = 1` (estricto) filtra más que el `2` recomendado, pero se marcaba como pendiente y aplicar lo habría aflojado. Ahora cuenta como correcto y se respeta. 2 pruebas nuevas.
 - **Endurecimiento, pendiente sin explicación:** si otro archivo, leído después del de Sentinel, vuelve a cambiar un ajuste (`/etc/sysctl.conf`, otro `.conf` de `sysctl.d`) o SSH usa un valor anterior, la medida ahora dice **qué archivo y qué línea** la anulan. Tras aplicar se vuelve a comprobar y, si sigue pendiente, se avisa en vez de anunciarla como aplicada. 6 pruebas nuevas.
+- **Endurecimiento en macOS:** el vigilante también anota el estado de las medidas, para que en un Mac nada quede «sin comprobar» por falta de permisos. 2 pruebas nuevas.
 
 ## [2.12.3] - 2026-11-29
 
