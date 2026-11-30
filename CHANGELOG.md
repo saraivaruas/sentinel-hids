@@ -4,6 +4,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+## [2.12.3] - 2026-11-29
+
+### Corregido
+- **Falso aviso de «lee el teclado/ratón» al arrancar:** systemd, mientras prepara un servicio (copias llamadas `(chgrp)`, `(urnalctl)`…), conserva unos instantes dispositivos de entrada. Se omite solo si el programa en ejecución es el propio systemd; el nombre entre paréntesis no basta. 2 pruebas nuevas.
+
 ## [2.12.2] - 2026-11-28
 
 ### Nuevo
