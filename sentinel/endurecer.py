@@ -170,20 +170,59 @@ def _ssh_llaves(ctx: Contexto) -> bool:
     return False
 
 
-def _ssh_texto(ctx: Contexto) -> str:
-    return ctx.leer("/etc/ssh/sshd_config") + "\n" + "".join(ctx.leer(f[len(ctx.raiz):] if ctx.raiz != "/" else f) for f in sorted(glob.glob(ctx.ruta("/etc/ssh/sshd_config.d/*.conf"))))
+SSH_INCLUDE_MAX = 16      # el mismo tope de «Include» anidados que sshd
 
 
-def _ssh_valor(txt: str, clave: str) -> str:
-    v = re.findall(rf"^\s*{clave}\s+(\S+)", txt, re.I | re.M)
-    return v[0].lower() if v else ""
+def _ssh_archivos(ctx: Contexto, patron: str) -> list[str]:
+    """Los archivos que abre un «Include», en el orden en que los lee sshd (una ruta relativa parte de /etc/ssh)."""
+    if not patron.startswith("/"):
+        patron = "/etc/ssh/" + patron
+    base = "" if ctx.raiz == "/" else ctx.raiz.rstrip("/")
+    return [f[len(base):] for f in sorted(glob.glob(ctx.ruta(patron)))]
+
+
+def _ssh_lineas(ctx: Contexto, ruta: str, nivel: int = 0):
+    """Opciones generales tal como las lee sshd: (clave, valor, archivo, línea).
+
+    Como gana el primer valor, cada «Include» se abre justo donde está escrito. Lo que va dentro de un bloque «Match» no cuenta: solo vale en algunos casos."""
+    en_match = False
+    for n, linea in enumerate(ctx.leer(ruta).splitlines(), 1):
+        m = re.match(r"\s*([A-Za-z0-9]+)(?:\s*=\s*|\s+)(.*)", linea)          # un comentario empieza por «#» y no coincide
+        if not m:
+            continue
+        clave = m.group(1).lower()
+        args = [a.strip('"') for a in re.findall(r'"[^"]*"|\S+', re.sub(r"\s#.*", "", m.group(2)))]
+        if not args:
+            continue
+        if clave == "match":
+            en_match = args[0].lower() != "all"
+        elif en_match:
+            continue
+        elif clave != "include":
+            yield clave, args[0].lower(), ruta, n
+        elif nivel < SSH_INCLUDE_MAX:
+            for patron in args:
+                for f in _ssh_archivos(ctx, patron):
+                    yield from _ssh_lineas(ctx, f, nivel + 1)
+
+
+def _ssh_vigentes(ctx: Contexto) -> dict:
+    """{clave en minúsculas: (valor, archivo, línea)} que usa sshd: la primera aparición de cada opción."""
+    vigentes: dict = {}
+    for clave, valor, ruta, n in _ssh_lineas(ctx, "/etc/ssh/sshd_config"):
+        vigentes.setdefault(clave, (valor, ruta, n))
+    return vigentes
+
+
+def _ssh_valor(vigentes: dict, clave: str) -> str:
+    return vigentes.get(clave.lower(), ("",))[0]
 
 
 def _ssh_basico_estado(ctx: Contexto):
     if not _sshd_hay(ctx):
         return NO_APLICA, "no hay servidor SSH instalado"
-    t = _ssh_texto(ctx)
-    falta = [k for k, v in (("PermitRootLogin", "no"), ("X11Forwarding", "no"), ("PermitEmptyPasswords", "no")) if _ssh_valor(t, k) != v]
+    v_ssh = _ssh_vigentes(ctx)
+    falta = [k for k, v in (("PermitRootLogin", "no"), ("X11Forwarding", "no"), ("PermitEmptyPasswords", "no")) if _ssh_valor(v_ssh, k) != v]
     return (PENDIENTE, "falta definir: " + ", ".join(falta)) if falta else (APLICADA, "SSH ya endurecido")
 
 
@@ -199,7 +238,7 @@ def _sshd_comprobar(ctx: Contexto):
 def _ssh_llaves_estado(ctx: Contexto):
     if not _sshd_hay(ctx):
         return NO_APLICA, "no hay servidor SSH instalado"
-    if _ssh_valor(_ssh_texto(ctx), "PasswordAuthentication") == "no":
+    if _ssh_valor(_ssh_vigentes(ctx), "PasswordAuthentication") == "no":
         return APLICADA, "SSH ya exige llave"
     if not _ssh_llaves(ctx):
         return BLOQUEADA, "NO se aplica: ningún usuario tiene una llave SSH autorizada y te quedarías sin poder entrar. Crea una con «ssh-copy-id» primero"

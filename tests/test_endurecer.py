@@ -162,6 +162,40 @@ class SshTests(Base):
         self.escribir("/etc/ssh/sshd_config", "PermitRootLogin no\nX11Forwarding no\nPermitEmptyPasswords no\n")
         self.assertEqual(self.estado("ssh-basico").codigo, en.APLICADA)
 
+    def test_manda_el_include_si_va_antes_en_el_archivo_principal(self):
+        """Caso real de Ubuntu: «Include» arriba y «X11Forwarding yes» más abajo. sshd usa el primer valor, el del archivo incluido."""
+        self.servidor()
+        self.escribir("/etc/ssh/sshd_config", "Include /etc/ssh/sshd_config.d/*.conf\nX11Forwarding yes\nPasswordAuthentication yes\n")
+        en.aplicar(en.plan("basico", ["ssh-basico"], ctx=self.ctx()), self.ctx())
+        self.assertEqual(self.estado("ssh-basico").codigo, en.APLICADA)
+        self.escribir("/etc/ssh/sshd_config.d/91-solo-llaves.conf", "PasswordAuthentication no\n")
+        self.assertEqual(self.estado("ssh-solo-llaves").codigo, en.APLICADA)
+
+    def test_si_el_principal_define_antes_que_el_include_gana_el_principal(self):
+        self.servidor()
+        self.escribir("/etc/ssh/sshd_config", "X11Forwarding yes\nInclude sshd_config.d/*.conf\n")          # ruta relativa a /etc/ssh
+        self.escribir("/etc/ssh/sshd_config.d/90-sentinel-endurecer.conf", "PermitRootLogin no\nX11Forwarding no\nPermitEmptyPasswords no\n")
+        i = self.estado("ssh-basico")
+        self.assertEqual(i.codigo, en.PENDIENTE); self.assertEqual(i.detalle, "falta definir: X11Forwarding")
+
+    def test_sin_include_los_archivos_sueltos_no_cuentan(self):
+        self.servidor()
+        self.escribir("/etc/ssh/sshd_config.d/90-sentinel-endurecer.conf", "PermitRootLogin no\nX11Forwarding no\nPermitEmptyPasswords no\n")
+        self.assertEqual(self.estado("ssh-basico").codigo, en.PENDIENTE)
+
+    def test_lo_que_va_dentro_de_match_no_cuenta_y_se_admiten_igual_y_comillas(self):
+        self.servidor()
+        self.escribir("/etc/ssh/sshd_config", 'PermitRootLogin=no\n  PermitEmptyPasswords "no"   # comentario\n# X11Forwarding no\nMatch User ana\n    X11Forwarding no\n')
+        i = self.estado("ssh-basico")
+        self.assertEqual(i.codigo, en.PENDIENTE); self.assertEqual(i.detalle, "falta definir: X11Forwarding")
+        self.escribir("/etc/ssh/sshd_config", "Match User ana\n    X11Forwarding yes\nMatch all\nPermitRootLogin no\nX11Forwarding no\nPermitEmptyPasswords no\n")
+        self.assertEqual(self.estado("ssh-basico").codigo, en.APLICADA)
+
+    def test_un_include_que_se_llama_a_si_mismo_no_cuelga_el_plan(self):
+        self.servidor()
+        self.escribir("/etc/ssh/sshd_config", "Include /etc/ssh/sshd_config\n")
+        self.assertEqual(self.estado("ssh-basico").codigo, en.PENDIENTE)
+
 
 class VigilanteTests(unittest.TestCase):
     def test_la_marca_incluye_la_ruta_real_de_los_enlaces(self):
