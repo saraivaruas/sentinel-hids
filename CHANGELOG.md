@@ -4,6 +4,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+### Corregido
+- **Endurecimiento, SSH «pendiente» para siempre:** la medida leía el archivo principal antes que los incluidos. En Ubuntu, con `Include` arriba y `X11Forwarding yes` más abajo, seguía pendiente aunque SSH ya usara `no`. Ahora la configuración se lee en el mismo orden que `sshd` (gana el primer valor y los bloques `Match` no cuentan). Si el `Include` falta, los archivos sueltos ya no se dan por buenos. 5 pruebas nuevas.
+
 ## [2.12.3] - 2026-11-29
 
 Versión publicada para que los equipos reciban la corrección.
