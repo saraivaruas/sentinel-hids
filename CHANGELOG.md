@@ -8,6 +8,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **Endurecimiento, SSH «pendiente» para siempre:** la medida leía el archivo principal antes que los incluidos. En Ubuntu, con `Include` arriba y `X11Forwarding yes` más abajo, seguía pendiente aunque SSH ya usara `no`. Ahora la configuración se lee en el mismo orden que `sshd` (gana el primer valor y los bloques `Match` no cuentan). Si el `Include` falta, los archivos sueltos ya no se dan por buenos. 5 pruebas nuevas.
 - La prueba de endurecimiento en macOS usaba un `sshd_config` vacío; ahora incluye `sshd_config.d`, como en un Mac real.
 - **Endurecimiento, «Auditoría» pendiente aunque estuviera aplicada:** el panel corre con tu usuario y no puede abrir `/etc/audit`. Ahora el vigilante anota cada 15 minutos (y al aplicar o deshacer) lo que ve como administrador. Si no hay una anotación reciente, la medida sale como **«sin comprobar»**, no como pendiente. 6 pruebas nuevas.
+- **Endurecimiento, «Red» pendiente con un filtro más estricto:** `rp_filter = 1` (estricto) filtra más que el `2` recomendado, pero se marcaba como pendiente y aplicar lo habría aflojado. Ahora cuenta como correcto y se respeta. 2 pruebas nuevas.
 
 ## [2.12.3] - 2026-11-29
 
