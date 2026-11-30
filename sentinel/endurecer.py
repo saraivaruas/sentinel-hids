@@ -102,20 +102,55 @@ class Medida:
 
 
 # ---------------------------------------------------------------------------- sysctl
-def _sysctl_estado(valores: dict, tolerar: dict | None = None):
+SYSCTL_CARPETAS = ("/etc/sysctl.d", "/run/sysctl.d", "/usr/local/lib/sysctl.d", "/usr/lib/sysctl.d", "/lib/sysctl.d")
+
+
+def _sysctl_archivos(ctx: Contexto) -> list[str]:
+    """En el orden en que los aplica `sysctl --system`: por nombre (si se repite, manda la primera carpeta) y /etc/sysctl.conf al final."""
+    por_nombre: dict = {}
+    for d in SYSCTL_CARPETAS:
+        for f in glob.glob(ctx.ruta(d + "/*.conf")):
+            por_nombre.setdefault(os.path.basename(f), d + "/" + os.path.basename(f))
+    return [por_nombre[n] for n in sorted(por_nombre)] + ["/etc/sysctl.conf"]
+
+
+def _sysctl_anulan(ctx: Contexto, aceptables: dict, propio: str) -> str:
+    """Qué archivo, leído después del de Sentinel (`propio`), deja mal alguno de estos parámetros. «» si ninguno: entonces aplicar la medida basta.
+
+    `aceptables`: {clave: valores que valen} de los parámetros que ahora no están como se quiere."""
+    ultima: dict = {}
+    for ruta in _sysctl_archivos(ctx):
+        for n, linea in enumerate(ctx.leer(ruta).splitlines(), 1):
+            m = re.match(r"\s*-?([\w./-]+)\s*=\s*(.*?)\s*$", linea)
+            if m and m.group(1).replace("/", ".") in aceptables:
+                ultima[m.group(1).replace("/", ".")] = (m.group(2), ruta, n)
+    sitios: dict = {}
+    for clave, (valor, ruta, n) in ultima.items():
+        if valor not in aceptables[clave] and (ruta == "/etc/sysctl.conf" or os.path.basename(ruta) > propio):
+            sitios.setdefault(ruta, []).append(n)
+    if not sitios:
+        return ""
+    donde = "; ".join(f"{r} ({'línea' if len(ls) == 1 else 'líneas'} {', '.join(map(str, sorted(ls)))})" for r, ls in sorted(sitios.items()))
+    return f" · Lo anula {donde}: comenta ahí ese ajuste (Sentinel no edita archivos del sistema)"
+
+
+def _sysctl_estado(valores: dict, archivo: str, tolerar: dict | None = None):
     tolerar = tolerar or {}
 
     def estado(ctx: Contexto):
-        mal = []
+        mal, aceptables = [], {}
         for k, v in valores.items():
             actual = ctx.sysctl(k)
             if not actual:
                 continue                                  # el kernel no lo tiene: no aplica
             if actual != v and actual not in tolerar.get(k, ()):
                 mal.append(f"{k}={actual} (recomendado {v})")
+                aceptables[k] = (v, *tolerar.get(k, ()))
         if not any(ctx.sysctl(k) for k in valores):
             return NO_APLICA, "este kernel no tiene esos parámetros"
-        return (PENDIENTE, "; ".join(mal[:4]) + (" …" if len(mal) > 4 else "")) if mal else (APLICADA, "ya está así")
+        if not mal:
+            return APLICADA, "ya está así"
+        return PENDIENTE, "; ".join(mal[:4]) + (" …" if len(mal) > 4 else "") + _sysctl_anulan(ctx, aceptables, archivo)
     return estado
 
 
@@ -162,8 +197,12 @@ def _modulos_cambios(ctx: Contexto):
 
 # ---------------------------------------------------------------------------- volcados de memoria
 def _core_estado(ctx: Contexto):
-    ok = "hard core 0" in ctx.leer("/etc/security/limits.d/99-sentinel-endurecer.conf") and ctx.sysctl("fs.suid_dumpable") in ("0", "")
-    return (APLICADA, "ya están desactivados") if ok else (PENDIENTE, "los programas pueden volcar su memoria a disco (puede incluir contraseñas)")
+    sin_suid = ctx.sysctl("fs.suid_dumpable") in ("0", "")
+    ok = "hard core 0" in ctx.leer("/etc/security/limits.d/99-sentinel-endurecer.conf") and sin_suid
+    if ok:
+        return APLICADA, "ya están desactivados"
+    anula = "" if sin_suid else _sysctl_anulan(ctx, {"fs.suid_dumpable": ("0",)}, "99-sentinel-coredump.conf")
+    return PENDIENTE, "los programas pueden volcar su memoria a disco (puede incluir contraseñas)" + anula
 
 
 def _core_cambios(ctx: Contexto):
@@ -256,13 +295,25 @@ def _ssh_valor(vigentes: dict, clave: str) -> str:
     return vigentes.get(clave.lower(), ("",))[0]
 
 
+def _ssh_anulan(ctx: Contexto, vigentes: dict, malas: list, propio: str) -> str:
+    """Si el archivo de Sentinel ya está puesto y aun así algo sigue mal: quién lo impide."""
+    if not ctx.existe(propio):
+        return ""
+    otros = [f"{k} «{vigentes[k.lower()][0]}» en {vigentes[k.lower()][1]}, línea {vigentes[k.lower()][2]}" for k in malas if k.lower() in vigentes and vigentes[k.lower()][1] != propio]
+    if otros:
+        return " · Lo anula " + "; ".join(otros) + ", que sshd lee antes que el archivo de Sentinel: comenta ahí ese ajuste (Sentinel no edita archivos del sistema)"
+    return f" · sshd no está leyendo {propio}: añade «Include /etc/ssh/sshd_config.d/*.conf» al principio de /etc/ssh/sshd_config"
+
+
 def _ssh_basico_estado(ctx: Contexto):
     if not _sshd_hay(ctx):
         return NO_APLICA, "no hay servidor SSH instalado"
     pedido = (("PermitRootLogin", "no"), ("X11Forwarding", "no"), ("PermitEmptyPasswords", "no"))
     v_ssh = _ssh_vigentes(ctx, *(k for k, _ in pedido))
     falta = [k for k, v in pedido if _ssh_valor(v_ssh, k) != v]
-    return (PENDIENTE, "falta definir: " + ", ".join(falta)) if falta else (APLICADA, "SSH ya endurecido")
+    if not falta:
+        return APLICADA, "SSH ya endurecido"
+    return PENDIENTE, "falta definir: " + ", ".join(falta) + _ssh_anulan(ctx, v_ssh, falta, "/etc/ssh/sshd_config.d/90-sentinel-endurecer.conf")
 
 
 def _ssh_basico_cambios(ctx: Contexto):
@@ -277,11 +328,13 @@ def _sshd_comprobar(ctx: Contexto):
 def _ssh_llaves_estado(ctx: Contexto):
     if not _sshd_hay(ctx):
         return NO_APLICA, "no hay servidor SSH instalado"
-    if _ssh_valor(_ssh_vigentes(ctx, "PasswordAuthentication"), "PasswordAuthentication") == "no":
+    v_ssh = _ssh_vigentes(ctx, "PasswordAuthentication")
+    if _ssh_valor(v_ssh, "PasswordAuthentication") == "no":
         return APLICADA, "SSH ya exige llave"
     if not _ssh_llaves(ctx):
         return BLOQUEADA, "NO se aplica: ningún usuario tiene una llave SSH autorizada y te quedarías sin poder entrar. Crea una con «ssh-copy-id» primero"
-    return PENDIENTE, "SSH todavía acepta contraseñas (las prueban a la fuerza todo el día)"
+    anula = _ssh_anulan(ctx, v_ssh, ["PasswordAuthentication"], "/etc/ssh/sshd_config.d/91-sentinel-solo-llaves.conf")
+    return PENDIENTE, "SSH todavía acepta contraseñas (las prueban a la fuerza todo el día)" + anula
 
 
 def _ssh_llaves_cambios(ctx: Contexto):
@@ -321,11 +374,11 @@ def _audit_cambios(ctx: Contexto):
 MEDIDAS = [
     Medida("kernel-red", "Red: ignorar redirecciones y rutas falsas", "Ajusta 12 parámetros de la red del sistema: no aceptar redirecciones ICMP ni rutas de origen, activar las «syncookies» y anotar paquetes imposibles.",
            "Evita que alguien en tu red te desvíe el tráfico (man-in-the-middle) o te tumbe con una inundación de conexiones.", "ninguno", "basico",
-           _sysctl_estado(SYSCTL_RED, ESTRICTOS_RED), _sysctl_cambios("99-sentinel-red.conf", SYSCTL_RED, "red", ESTRICTOS_RED), lambda ctx: [["sysctl", "--system"]],
+           _sysctl_estado(SYSCTL_RED, "99-sentinel-red.conf", ESTRICTOS_RED),_sysctl_cambios("99-sentinel-red.conf", SYSCTL_RED, "red", ESTRICTOS_RED), lambda ctx: [["sysctl", "--system"]],
            nota="Si el filtro de ruta inversa está apagado, se pone en modo flexible (2) para no romper VPN como Tailscale; si ya está en estricto (1), se respeta."),
     Medida("kernel-proteccion", "Kernel: ocultar direcciones internas y proteger archivos temporales", "Esconde direcciones de memoria del kernel, restringe `dmesg`, protege enlaces y archivos en carpetas compartidas y desactiva BPF para usuarios sin privilegios.",
            "Dificulta que un programa malicioso ya dentro de tu cuenta escale a administrador.", "ninguno", "basico",
-           _sysctl_estado(SYSCTL_KERNEL, TOLERAR_KERNEL), _sysctl_cambios("99-sentinel-kernel.conf", SYSCTL_KERNEL, "kernel"), lambda ctx: [["sysctl", "--system"]]),
+           _sysctl_estado(SYSCTL_KERNEL, "99-sentinel-kernel.conf", TOLERAR_KERNEL),_sysctl_cambios("99-sentinel-kernel.conf", SYSCTL_KERNEL, "kernel"), lambda ctx: [["sysctl", "--system"]]),
     Medida("modulos-raros", "Bloquear módulos del kernel que casi nadie usa", "Impide cargar 9 módulos antiguos o raros (cramfs, jffs2, dccp, sctp…).",
            "Han tenido fallos graves de seguridad y un atacante los carga a propósito para aprovecharlos.", "ninguno", "basico",
            _modulos_estado, _modulos_cambios),
@@ -424,7 +477,7 @@ def aplicar(items: list[Item], ctx: Contexto | None = None, alerter=None) -> dic
     """Aplica las medidas pendientes con copia de seguridad. Devuelve {«aplicadas»: [...], «revertidas»: [...], «omitidas»: [...], «carpeta»: ...}."""
     ctx = ctx or Contexto()
     pend = [i for i in items if i.codigo == PENDIENTE]
-    res = {"aplicadas": [], "revertidas": [], "omitidas": [(i.medida.id, i.detalle) for i in items if i.codigo != PENDIENTE and i.codigo != APLICADA], "carpeta": ""}
+    res = {"aplicadas": [], "revertidas": [], "omitidas": [(i.medida.id, i.detalle) for i in items if i.codigo != PENDIENTE and i.codigo != APLICADA], "sin_efecto": [], "carpeta": ""}
     if not pend:
         return res
     ts = time.strftime("%Y%m%d-%H%M%S")
@@ -473,8 +526,12 @@ def aplicar(items: list[Item], ctx: Contexto | None = None, alerter=None) -> dic
             _guardar_json(os.path.join(carpeta, "manifiesto.json"), manifiesto)
             continue
         res["aplicadas"].append(m.id)
+        codigo, detalle = m.estado(ctx)          # escribir el archivo no basta: se mira si de verdad quedó así
+        if codigo == PENDIENTE:
+            res["sin_efecto"].append((m.id, detalle))
         if alerter:
-            alerter.emit("info", "endurecer", "aplicada", f"Endurecimiento aplicado: {m.titulo}", key=f"hard:{m.id}:{ts}", medida=m.id)
+            texto = f"Endurecimiento escrito, pero sigue pendiente: {m.titulo} ({detalle})" if codigo == PENDIENTE else f"Endurecimiento aplicado: {m.titulo}"
+            alerter.emit("info", "endurecer", "sin_efecto" if codigo == PENDIENTE else "aplicada", texto, key=f"hard:{m.id}:{ts}", medida=m.id)
     _marcar_cambio_propio(rutas_todas)
     _anotar_sin_fallar(ctx)
     if not res["aplicadas"]:

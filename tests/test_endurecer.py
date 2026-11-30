@@ -139,6 +139,43 @@ class AplicarTests(Base):
         self.assertEqual(r["aplicadas"], ["actualizaciones-auto"]); self.assertIn('Unattended-Upgrade "1"', self.leer("/etc/apt/apt.conf.d/52sentinel-autoupdates"))
 
 
+class AnuladoTests(Base):
+    """Escribir el archivo de Sentinel no sirve si otro, leído después, vuelve a cambiar el ajuste: hay que decir cuál."""
+
+    def setUp(self):
+        super().setUp()
+        self.sysctl(net__ipv4__conf__all__accept_redirects="1")
+        self.escribir("/etc/sysctl.conf", "# propio\nnet.ipv4.conf.all.accept_redirects = 1\n")
+
+    def test_senala_el_archivo_que_se_lee_despues(self):
+        self.assertIn("Lo anula /etc/sysctl.conf (línea 2)", self.estado("kernel-red").detalle)
+        self.escribir("/etc/sysctl.conf", "# nada\n"); self.escribir("/etc/sysctl.d/99-zz.conf", "-net/ipv4/conf/all/accept_redirects=1\n")
+        self.assertIn("Lo anula /etc/sysctl.d/99-zz.conf (línea 1)", self.estado("kernel-red").detalle)
+
+    def test_no_acusa_a_un_archivo_que_el_de_sentinel_va_a_pisar(self):
+        self.escribir("/etc/sysctl.conf", ""); self.escribir("/etc/sysctl.d/10-viejo.conf", "net.ipv4.conf.all.accept_redirects = 1\n")
+        i = self.estado("kernel-red")
+        self.assertEqual(i.codigo, en.PENDIENTE); self.assertNotIn("Lo anula", i.detalle)
+
+    def test_no_acusa_si_el_ultimo_valor_leido_es_el_bueno(self):
+        self.escribir("/etc/sysctl.d/99-zz.conf", "net.ipv4.conf.all.accept_redirects = 1\n"); self.escribir("/etc/sysctl.conf", "net.ipv4.conf.all.accept_redirects = 0\n")
+        self.assertNotIn("Lo anula", self.estado("kernel-red").detalle)
+
+    def test_aplicar_avisa_de_que_sigue_pendiente_y_se_puede_deshacer(self):
+        al = mock.Mock()
+        r = en.aplicar(en.plan("basico", ["kernel-red"], ctx=self.ctx()), self.ctx(), al)
+        self.assertEqual(r["aplicadas"], ["kernel-red"]); self.assertEqual([x for x, _ in r["sin_efecto"]], ["kernel-red"])
+        self.assertIn("Lo anula /etc/sysctl.conf", r["sin_efecto"][0][1])
+        self.assertEqual(al.emit.call_args[0][2], "sin_efecto"); self.assertEqual(len(en.historial()), 1)
+
+    def test_si_quedo_bien_no_hay_aviso(self):
+        def ejecutar(cmd, timeout=30):
+            self.sysctl(net__ipv4__conf__all__accept_redirects="0")              # como si `sysctl --system` hubiera funcionado
+            return 0, ""
+        ctx = en.Contexto(self.raiz, ejecutar)
+        self.assertEqual(en.aplicar(en.plan("basico", ["kernel-red"], ctx=ctx), ctx)["sin_efecto"], [])
+
+
 class SshTests(Base):
     def test_sin_servidor_ssh_no_aplica_aunque_quede_un_sshd_config_suelto(self):
         self.escribir("/etc/ssh/sshd_config", "PasswordAuthentication no\n")                  # sobró de un sshd desinstalado
@@ -188,12 +225,14 @@ class SshTests(Base):
         self.escribir("/etc/ssh/sshd_config", "X11Forwarding yes\nInclude sshd_config.d/*.conf\n")          # ruta relativa a /etc/ssh
         self.escribir("/etc/ssh/sshd_config.d/90-sentinel-endurecer.conf", "PermitRootLogin no\nX11Forwarding no\nPermitEmptyPasswords no\n")
         i = self.estado("ssh-basico")
-        self.assertEqual(i.codigo, en.PENDIENTE); self.assertEqual(i.detalle, "falta definir: X11Forwarding")
+        self.assertEqual(i.codigo, en.PENDIENTE); self.assertIn("falta definir: X11Forwarding", i.detalle)
+        self.assertIn("Lo anula X11Forwarding «yes» en /etc/ssh/sshd_config, línea 1", i.detalle)
 
     def test_sin_include_los_archivos_sueltos_no_cuentan(self):
         self.servidor()
         self.escribir("/etc/ssh/sshd_config.d/90-sentinel-endurecer.conf", "PermitRootLogin no\nX11Forwarding no\nPermitEmptyPasswords no\n")
-        self.assertEqual(self.estado("ssh-basico").codigo, en.PENDIENTE)
+        i = self.estado("ssh-basico")
+        self.assertEqual(i.codigo, en.PENDIENTE); self.assertIn("sshd no está leyendo /etc/ssh/sshd_config.d/90-sentinel-endurecer.conf", i.detalle)
 
     def test_lo_que_va_dentro_de_match_no_cuenta_y_se_admiten_igual_y_comillas(self):
         self.servidor()
@@ -330,6 +369,13 @@ class CliTests(Base):
             rc, out = self.correr("aplicar", "--perfil", "basico", "--si", root=True)
         self.assertEqual(rc, 0); ap.assert_called_once()
         self.assertIn("aplicada: kernel-proteccion", out); self.assertIn("omitida: sin-volcados", out); self.assertIn("sudo sentinel endurecer revertir", out)
+
+    def test_aplicar_distingue_lo_que_sigue_pendiente(self):
+        self.sysctl(kernel__randomize_va_space="0")
+        res = {"aplicadas": ["kernel-red"], "revertidas": [], "omitidas": [], "sin_efecto": [("kernel-red", "Lo anula /etc/sysctl.conf (línea 2)")], "carpeta": ""}
+        with mock.patch.object(en, "aplicar", return_value=res), mock.patch.object(core, "Alerter"):
+            rc, out = self.correr("aplicar", "--si", root=True)
+        self.assertEqual(rc, 0); self.assertIn("sigue pendiente: kernel-red — Lo anula", out); self.assertNotIn("✔ aplicada: kernel-red", out)
 
     def test_una_medida_que_se_deshizo_sola_hace_fallar_el_comando(self):
         self.sysctl(kernel__randomize_va_space="0")

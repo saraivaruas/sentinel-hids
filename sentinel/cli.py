@@ -387,8 +387,9 @@ def cmd_endurecer(a) -> int:
     if not a.si and sys.stdin.isatty() and input(f"\n¿Aplicar las {cuenta[endurecer.PENDIENTE]} medidas pendientes? Se guarda una copia y se puede deshacer. [s/N]: ").strip().lower() not in ("s", "si", "sí", "y"):
         print("No se cambió nada."); return 0
     r = endurecer.aplicar(items, alerter=core.Alerter(core.load_config()))
+    sin_efecto = dict(r.get("sin_efecto", []))
     for x in r["aplicadas"]:
-        print(col(f" ✔ aplicada: {x}", "ok"))
+        print(col(f" ○ escrita, pero sigue pendiente: {x} — {sin_efecto[x]}", "aviso") if x in sin_efecto else col(f" ✔ aplicada: {x}", "ok"))
     for x, motivo in r["revertidas"]:
         print(col(f" ✖ se deshizo sola: {x} — {motivo}", "fallo"))
     for x, motivo in r["omitidas"]:
