@@ -21,7 +21,7 @@ from dataclasses import asdict, dataclass, field
 
 from . import pf, plataforma
 
-VERSION = "2.12.2"
+VERSION = "2.12.3"
 SEV = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 SEV_ES = {"info": "info", "low": "baja", "medium": "media", "high": "alta", "critical": "CRÍTICA"}
 

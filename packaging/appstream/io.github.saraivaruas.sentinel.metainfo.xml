@@ -32,6 +32,7 @@
     <screenshot><caption>Atacantes y su expediente</caption><image>https://raw.githubusercontent.com/saraivaruas/sentinel-hids/main/docs/panel-atacantes.png</image></screenshot>
   </screenshots>
   <releases>
+    <release version="2.12.3" date="2026-11-29"><description><p>Ya no avisa de lectura del teclado cuando es el propio systemd arrancando un servicio.</p></description></release>
     <release version="2.12.2" date="2026-11-28"><description><p>Botón para conectar Claude desde el panel; los cambios masivos de archivos quedan en un solo resumen.</p></description></release>
     <release version="2.12.1" date="2026-11-28"><description><p>Conector para Claude de solo lectura para vigilar accesos no autorizados; corrige una falsa alerta crítica al guardar ajustes.</p></description></release>
     <release version="2.12.0" date="2026-11-28"><description><p>Mucho menos ruido; página de Excepciones con modo trabajo; borrado del historial; actualización automática firmada.</p></description></release>
