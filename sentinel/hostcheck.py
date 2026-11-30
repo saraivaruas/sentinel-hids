@@ -307,6 +307,21 @@ def _cmd_es_de_sentinel(cmd: bytes) -> bool:
     return b"-m\x00sentinel" in cmd or b"/opt/sentinel/" in cmd or b"from sentinel.cli import main" in cmd or cmd.split(b"\x00", 1)[0].endswith(b"/sentinel")
 
 
+SYSTEMD_BINARIOS = {d + n for d in ("/usr/lib/systemd/", "/lib/systemd/") for n in ("systemd", "systemd-executor")}
+
+
+def _es_systemd_preparando(base: str, comm: str) -> bool:
+    """¿Es systemd a punto de ejecutar un servicio? La copia se llama «(chgrp)» o «(urnalctl)» y, hasta que arranca el programa,
+    conserva los dispositivos que systemd guarda para la sesión gráfica. Se exige que lo que corre sea el propio systemd: el
+    nombre entre paréntesis lo puede imitar cualquiera, el ejecutable (que solo el administrador puede cambiar) no."""
+    if not comm.startswith("("):
+        return False
+    try:
+        return os.readlink(f"{base}/exe").replace(" (deleted)", "") in SYSTEMD_BINARIOS
+    except OSError:
+        return False
+
+
 def input_readers(skip: set[str]) -> list[dict]:
     """Procesos con un dispositivo de teclado/ratón abierto que no son del sistema gráfico (posible keylogger). Solo informa; nunca detiene procesos."""
     if not plataforma.tiene_proc():
@@ -323,7 +338,7 @@ def input_readers(skip: set[str]) -> list[dict]:
                     continue
                 if tgt.startswith("/dev/input/event") or tgt == "/dev/uinput":
                     comm = open(f"/proc/{d}/comm", encoding="utf-8").read().strip()
-                    if comm not in skip:
+                    if comm not in skip and not _es_systemd_preparando(f"/proc/{d}", comm):
                         found.append({"pid": int(d), "comm": comm, "dev": tgt})
                     break
         except OSError:

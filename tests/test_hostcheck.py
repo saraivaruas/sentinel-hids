@@ -191,3 +191,21 @@ class SuidTests(unittest.TestCase):
             self.assertEqual(sorted(hostcheck._suid_en_python([d])), sorted([os.path.join(d, "bueno"), os.path.join(d, "sub", "grupo")]))
         finally:
             shutil.rmtree(d, ignore_errors=True)
+
+
+class SystemdPreparandoTests(unittest.TestCase):
+    def _proceso(self, exe):
+        d = tempfile.TemporaryDirectory(); self.addCleanup(d.cleanup)
+        os.symlink(exe, os.path.join(d.name, "exe"))
+        return d.name
+
+    def test_systemd_arrancando_un_servicio_no_es_un_espia(self):
+        for exe in ("/usr/lib/systemd/systemd", "/lib/systemd/systemd-executor"):
+            for comm in ("(chgrp)", "(urnalctl)"):
+                self.assertTrue(hostcheck._es_systemd_preparando(self._proceso(exe), comm), (exe, comm))
+
+    def test_el_nombre_entre_parentesis_no_basta(self):
+        for exe in ("/tmp/espia", "/home/ana/.local/bin/systemd", "/usr/bin/python3.10"):
+            self.assertFalse(hostcheck._es_systemd_preparando(self._proceso(exe), "(chgrp)"), exe)
+        self.assertFalse(hostcheck._es_systemd_preparando(self._proceso("/usr/lib/systemd/systemd"), "chgrp"))
+        self.assertFalse(hostcheck._es_systemd_preparando("/proc/no-existe", "(chgrp)"))
