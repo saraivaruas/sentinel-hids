@@ -59,6 +59,8 @@ class EndurecerMacTests(unittest.TestCase):
         for ruta in ("etc/ssh/sshd_config", "usr/sbin/sshd"):
             os.makedirs(os.path.dirname(os.path.join(self.raiz, ruta)), exist_ok=True)
             open(os.path.join(self.raiz, ruta), "w").close()
+        with open(os.path.join(self.raiz, "etc/ssh/sshd_config"), "w") as f:
+            f.write("Include /etc/ssh/sshd_config.d/*\n")             # como en macOS: sin esta línea sshd no leería el archivo de Sentinel
         self.sis = MacSimulado()
         p = mock.patch.object(plataforma, "ES_MAC", True); p.start(); self.addCleanup(p.stop)
         self.ctx = en.Contexto(self.raiz, self.sis)
