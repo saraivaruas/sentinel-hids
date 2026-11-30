@@ -23,10 +23,21 @@ from . import core, plataforma
 PERFILES = ("basico", "recomendado", "estricto")
 PERFIL_ES = {"basico": "básico", "recomendado": "recomendado", "estricto": "estricto"}
 APLICADA, PENDIENTE, NO_APLICA, BLOQUEADA = "aplicada", "pendiente", "no_aplica", "bloqueada"
+SIN_COMPROBAR = "sin_comprobar"          # solo un administrador puede mirarlo y no hay una comprobación reciente
+ANOTAR_CADA = 900                        # cada cuánto anota el vigilante lo que ve como administrador
+ANOTADO_VALE = 3600                      # una anotación más vieja que esto ya no se da por buena
+
+
+class SinPermiso(Exception):
+    """El estado de una medida depende de un archivo que quien pregunta no puede leer."""
 
 
 def base_dir() -> str:
     return os.path.join(core.state_dir(), "endurecer")
+
+
+def anotado_path() -> str:
+    return os.path.join(core.state_dir(), "endurecer_estado.json")
 
 
 class Contexto:
@@ -43,6 +54,16 @@ class Contexto:
         try:
             with open(self.ruta(p), encoding="utf-8", errors="replace") as f:
                 return f.read()
+        except OSError:
+            return ""
+
+    def leer_protegido(self, p: str) -> str:
+        """Como `leer`, pero distingue «no existe» de «no tengo permiso»: en el segundo caso no se puede afirmar nada."""
+        try:
+            with open(self.ruta(p), encoding="utf-8", errors="replace") as f:
+                return f.read()
+        except PermissionError as e:
+            raise SinPermiso(p) from e
         except OSError:
             return ""
 
@@ -186,7 +207,7 @@ def _ssh_lineas(ctx: Contexto, ruta: str, nivel: int = 0):
 
     Como gana el primer valor, cada «Include» se abre justo donde está escrito. Lo que va dentro de un bloque «Match» no cuenta: solo vale en algunos casos."""
     en_match = False
-    for n, linea in enumerate(ctx.leer(ruta).splitlines(), 1):
+    for n, linea in enumerate(ctx.leer_protegido(ruta).splitlines(), 1):
         m = re.match(r"\s*([A-Za-z0-9]+)(?:\s*=\s*|\s+)(.*)", linea)          # un comentario empieza por «#» y no coincide
         if not m:
             continue
@@ -206,11 +227,18 @@ def _ssh_lineas(ctx: Contexto, ruta: str, nivel: int = 0):
                     yield from _ssh_lineas(ctx, f, nivel + 1)
 
 
-def _ssh_vigentes(ctx: Contexto) -> dict:
-    """{clave en minúsculas: (valor, archivo, línea)} que usa sshd: la primera aparición de cada opción."""
+def _ssh_vigentes(ctx: Contexto, *claves: str) -> dict:
+    """{clave en minúsculas: (valor, archivo, línea)} que usa sshd: la primera aparición de cada opción pedida.
+
+    Deja de leer en cuanto las tiene todas: un archivo protegido que venga después no cambia el resultado."""
+    faltan = {c.lower() for c in claves}
     vigentes: dict = {}
     for clave, valor, ruta, n in _ssh_lineas(ctx, "/etc/ssh/sshd_config"):
-        vigentes.setdefault(clave, (valor, ruta, n))
+        if clave in faltan:
+            vigentes[clave] = (valor, ruta, n)
+            faltan.discard(clave)
+            if not faltan:
+                break
     return vigentes
 
 
@@ -221,8 +249,9 @@ def _ssh_valor(vigentes: dict, clave: str) -> str:
 def _ssh_basico_estado(ctx: Contexto):
     if not _sshd_hay(ctx):
         return NO_APLICA, "no hay servidor SSH instalado"
-    v_ssh = _ssh_vigentes(ctx)
-    falta = [k for k, v in (("PermitRootLogin", "no"), ("X11Forwarding", "no"), ("PermitEmptyPasswords", "no")) if _ssh_valor(v_ssh, k) != v]
+    pedido = (("PermitRootLogin", "no"), ("X11Forwarding", "no"), ("PermitEmptyPasswords", "no"))
+    v_ssh = _ssh_vigentes(ctx, *(k for k, _ in pedido))
+    falta = [k for k, v in pedido if _ssh_valor(v_ssh, k) != v]
     return (PENDIENTE, "falta definir: " + ", ".join(falta)) if falta else (APLICADA, "SSH ya endurecido")
 
 
@@ -238,7 +267,7 @@ def _sshd_comprobar(ctx: Contexto):
 def _ssh_llaves_estado(ctx: Contexto):
     if not _sshd_hay(ctx):
         return NO_APLICA, "no hay servidor SSH instalado"
-    if _ssh_valor(_ssh_vigentes(ctx), "PasswordAuthentication") == "no":
+    if _ssh_valor(_ssh_vigentes(ctx, "PasswordAuthentication"), "PasswordAuthentication") == "no":
         return APLICADA, "SSH ya exige llave"
     if not _ssh_llaves(ctx):
         return BLOQUEADA, "NO se aplica: ningún usuario tiene una llave SSH autorizada y te quedarías sin poder entrar. Crea una con «ssh-copy-id» primero"
@@ -271,7 +300,8 @@ AUDIT_REGLAS = """# Sentinel · endurecimiento: reglas de auditoría básicas (C
 def _audit_estado(ctx: Contexto):
     if not ctx.existe("/sbin/auditd") and not ctx.existe("/usr/sbin/auditd"):
         return BLOQUEADA, "falta instalar «auditd» (sudo apt install auditd); Sentinel no instala programas por su cuenta"
-    return (APLICADA, "ya están") if "-k identidad" in ctx.leer("/etc/audit/rules.d/90-sentinel-endurecer.rules") else (PENDIENTE, "auditd no vigila cambios en cuentas, sudo ni SSH")
+    reglas = ctx.leer_protegido("/etc/audit/rules.d/90-sentinel-endurecer.rules")          # /etc/audit solo lo abre un administrador
+    return (APLICADA, "ya están") if "-k identidad" in reglas else (PENDIENTE, "auditd no vigila cambios en cuentas, sudo ni SSH")
 
 
 def _audit_cambios(ctx: Contexto):
@@ -337,9 +367,34 @@ def plan(perfil: str = "recomendado", solo: list[str] | None = None, ctx: Contex
             continue
         if not solo and indice_perfil(m.perfil) > indice_perfil(perfil):
             continue
-        codigo, detalle = m.estado(ctx)
+        try:
+            codigo, detalle = m.estado(ctx)
+        except SinPermiso:
+            codigo, detalle = _estado_anotado(m.id)
         out.append(Item(m, codigo, detalle, m.cambios(ctx) if codigo == PENDIENTE else []))
     return out
+
+
+def anotar_estado(ctx: Contexto | None = None) -> None:
+    """Corre como administrador (vigilante, aplicar y revertir): deja anotado el estado de cada medida para que el panel, que corre con tu usuario, no tenga que adivinar."""
+    if plataforma.ES_MAC:
+        return
+    ctx = ctx or Contexto()
+    vistas = {}
+    for m in medidas():
+        try:
+            vistas[m.id] = list(m.estado(ctx))
+        except SinPermiso:
+            continue
+    core.atomic_write_json(anotado_path(), {"at": core.now(), "version": core.VERSION, "medidas": vistas}, 0o640, share=True)
+
+
+def _estado_anotado(medida_id: str) -> tuple[str, str]:
+    a = core.read_json(anotado_path()) or {}
+    visto = a.get("medidas", {}).get(medida_id)
+    if visto and a.get("version") == core.VERSION and 0 <= core.now() - a.get("at", 0) <= ANOTADO_VALE:
+        return visto[0], f"{visto[1]} (comprobado por el vigilante)"
+    return SIN_COMPROBAR, "solo un administrador puede leerlo y el vigilante no lo ha comprobado hace poco; míralo con «sudo sentinel endurecer plan»"
 
 
 def _guardar_json(path: str, obj) -> None:
@@ -411,10 +466,19 @@ def aplicar(items: list[Item], ctx: Contexto | None = None, alerter=None) -> dic
         if alerter:
             alerter.emit("info", "endurecer", "aplicada", f"Endurecimiento aplicado: {m.titulo}", key=f"hard:{m.id}:{ts}", medida=m.id)
     _marcar_cambio_propio(rutas_todas)
+    _anotar_sin_fallar(ctx)
     if not res["aplicadas"]:
         shutil.rmtree(carpeta, ignore_errors=True)
         res["carpeta"] = ""
     return res
+
+
+def _anotar_sin_fallar(ctx: Contexto) -> None:
+    """Tras cambiar algo se anota en el momento; si no se puede escribir, el vigilante lo hará más tarde."""
+    try:
+        anotar_estado(ctx)
+    except OSError:
+        pass
 
 
 def _restaurar_medida(entrada: dict, ctx: Contexto) -> None:
@@ -460,6 +524,7 @@ def revertir(carpeta: str | None = None, ctx: Contexto | None = None, alerter=No
     siguen = [(m.id, m.titulo) for m in (por_id.get(e["id"]) for e in man["medidas"] if e.get("deshacer")) if m and m.estado(ctx)[0] == APLICADA]
     ids = [i for i in ids if i not in {x for x, _ in siguen}]
     os.rename(os.path.join(base_dir(), nombre, "manifiesto.json"), os.path.join(base_dir(), nombre, "manifiesto.revertido.json"))
+    _anotar_sin_fallar(ctx)
     if alerter:
         alerter.emit("info", "endurecer", "revertida", f"Endurecimiento revertido ({nombre}): {', '.join(ids)}", key=f"hard:rev:{nombre}")
     return {"revertidas": ids, "sin_deshacer": siguen, "error": ""}

@@ -197,6 +197,66 @@ class SshTests(Base):
         self.assertEqual(self.estado("ssh-basico").codigo, en.PENDIENTE)
 
 
+class SinAcceso(en.Contexto):
+    """El panel, que corre con tu usuario: /etc/audit solo lo abre un administrador."""
+
+    def leer_protegido(self, p):
+        if p.startswith("/etc/audit/"):
+            raise en.SinPermiso(p)
+        return super().leer_protegido(p)
+
+
+class SinPermisoTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.escribir("/usr/sbin/auditd")
+
+    def como_usuario(self):
+        return en.plan("recomendado", ["auditoria-basica"], ctx=SinAcceso(self.raiz, self.ejecutar))[0]
+
+    def con_reglas(self):
+        self.escribir("/etc/audit/rules.d/90-sentinel-endurecer.rules", en.AUDIT_REGLAS)
+
+    def test_sin_permiso_y_sin_anotacion_no_se_inventa_que_esta_pendiente(self):
+        self.con_reglas()
+        i = self.como_usuario()
+        self.assertEqual(i.codigo, en.SIN_COMPROBAR); self.assertIn("sudo sentinel endurecer plan", i.detalle); self.assertEqual(i.cambios, [])
+
+    def test_usa_lo_que_anoto_el_vigilante(self):
+        self.con_reglas(); en.anotar_estado(self.ctx())
+        i = self.como_usuario()
+        self.assertEqual(i.codigo, en.APLICADA); self.assertIn("comprobado por el vigilante", i.detalle)
+        os.remove(os.path.join(self.raiz, "etc/audit/rules.d/90-sentinel-endurecer.rules")); en.anotar_estado(self.ctx())
+        i = self.como_usuario()
+        self.assertEqual(i.codigo, en.PENDIENTE); self.assertTrue(i.cambios)
+
+    def test_una_anotacion_vieja_o_de_otra_version_no_vale(self):
+        self.con_reglas(); en.anotar_estado(self.ctx())
+        with mock.patch.object(core, "now", return_value=core.now() + en.ANOTADO_VALE + 60):
+            self.assertEqual(self.como_usuario().codigo, en.SIN_COMPROBAR)
+        with mock.patch.object(core, "VERSION", "0.0.0"):
+            self.assertEqual(self.como_usuario().codigo, en.SIN_COMPROBAR)
+
+    def test_aplicar_y_revertir_anotan_en_el_momento(self):
+        r = en.aplicar(en.plan("recomendado", ["auditoria-basica"], ctx=self.ctx()), self.ctx())
+        self.assertEqual(r["aplicadas"], ["auditoria-basica"]); self.assertEqual(self.como_usuario().codigo, en.APLICADA)
+        en.revertir(ctx=self.ctx())
+        self.assertEqual(self.como_usuario().codigo, en.PENDIENTE)
+
+    def test_permiso_denegado_no_se_confunde_con_archivo_ausente(self):
+        self.assertEqual(self.ctx().leer_protegido("/etc/no-existe"), "")
+        with mock.patch("builtins.open", side_effect=PermissionError):
+            with self.assertRaises(en.SinPermiso):
+                self.ctx().leer_protegido("/etc/audit/rules.d/x.rules")
+
+    def test_la_terminal_muestra_lo_que_no_pudo_comprobar(self):
+        real = en.plan
+        out = io.StringIO()
+        with mock.patch.object(en, "plan", side_effect=lambda perfil, solo=None, ctx=None: real(perfil, solo, SinAcceso(self.raiz, self.ejecutar))), redirect_stdout(out):
+            rc = cli.main(["endurecer", "plan", "--solo", "auditoria-basica"])
+        self.assertEqual(rc, 0); self.assertIn("SIN COMPROBAR", out.getvalue()); self.assertIn("1 sin comprobar", out.getvalue())
+
+
 class VigilanteTests(unittest.TestCase):
     def test_la_marca_incluye_la_ruta_real_de_los_enlaces(self):
         """En macOS /etc es un enlace a /private/etc y el vigilante mira la ruta real."""

@@ -10,7 +10,7 @@ import subprocess
 import threading
 import time
 
-from . import authwatch, core, heartbeat, weblogs, firewall, fim, pin, honeypot, hostcheck, intel as intel_mod, packets, plataforma, update
+from . import authwatch, core, endurecer, heartbeat, weblogs, firewall, fim, pin, honeypot, hostcheck, intel as intel_mod, packets, plataforma, update
 
 
 class Monitor:
@@ -183,6 +183,12 @@ class Monitor:
                     firewall.watch(self.cfg, self.alerter)       # foto para el panel (nunca con información vieja) y aviso si alguien cambia las reglas por fuera
                 except Exception as e:
                     self.alerter.emit("low", "monitor", "error", f"No pude leer el firewall ({type(e).__name__})", key="mon:err:fw")
+            if t - getattr(self, "_endurecer", 0) >= endurecer.ANOTAR_CADA:
+                self._endurecer = t
+                try:
+                    endurecer.anotar_estado()                    # lo que solo puede leer un administrador, para la página «Endurecimiento»
+                except Exception as e:
+                    self.alerter.emit("low", "monitor", "error", f"No pude comprobar el endurecimiento ({type(e).__name__})", key="mon:err:endurecer")
             if t - last_host >= every:
                 last_host = t
                 try:

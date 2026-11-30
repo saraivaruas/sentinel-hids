@@ -449,13 +449,14 @@
   async function loadEndurecer() {
     const r = await api("/api/endurecer?perfil=" + encodeURIComponent($("#en-perfil").value)), box = $("#en-list"); clear(box);
     const ap = r.medidas.filter((m) => m.estado === "aplicada").length, pe = r.medidas.filter((m) => m.estado === "pendiente"), tot = r.medidas.filter((m) => m.estado !== "no_aplica").length;
-    const b = $("#en-st"); b.textContent = ap + " de " + tot + " aplicadas"; b.className = "badge sev-" + (pe.length ? "medium" : "low");
+    const sc = r.medidas.filter((m) => m.estado === "sin_comprobar").length;
+    const b = $("#en-st"); b.textContent = ap + " de " + tot + " aplicadas" + (sc ? " · " + sc + " sin comprobar" : ""); b.className = "badge sev-" + (pe.length || sc ? "medium" : "low");
     r.medidas.forEach((m) => {
-      const row = el("div", "rq-row"), mk = el("span", "rq-m " + (m.estado === "aplicada" ? "rq-ok" : m.estado === "pendiente" ? "rq-op" : m.estado === "bloqueada" ? "rq-no" : "rq-op"), m.estado === "aplicada" ? "✔" : m.estado === "pendiente" ? "○" : m.estado === "bloqueada" ? "✖" : "–");
+      const row = el("div", "rq-row"), mk = el("span", "rq-m " + (m.estado === "aplicada" ? "rq-ok" : m.estado === "pendiente" ? "rq-op" : m.estado === "bloqueada" ? "rq-no" : "rq-op"), m.estado === "aplicada" ? "✔" : m.estado === "pendiente" ? "○" : m.estado === "bloqueada" ? "✖" : m.estado === "sin_comprobar" ? "?" : "–");
       row.appendChild(mk);
       const d = el("div");
       if (m.estado === "pendiente") { const c = el("input", null, "", { type: "checkbox" }); c.dataset.id = m.id; c.checked = true; c.className = "en-chk"; c.setAttribute("aria-label", "Aplicar " + m.titulo); row.insertBefore(c, mk); }
-      d.appendChild(el("b", null, m.titulo + (m.estado === "aplicada" ? " (ya aplicada)" : m.estado === "bloqueada" ? " (bloqueada por seguridad)" : m.estado === "no_aplica" ? " (no aplica a este equipo)" : "")));
+      d.appendChild(el("b", null, m.titulo + (m.estado === "aplicada" ? " (ya aplicada)" : m.estado === "bloqueada" ? " (bloqueada por seguridad)" : m.estado === "no_aplica" ? " (no aplica a este equipo)" : m.estado === "sin_comprobar" ? " (sin comprobar)" : "")));
       if (m.estado !== "aplicada") {
         d.appendChild(el("small", null, "Qué hace: " + m.que_hace)); d.appendChild(el("small", null, "Para qué: " + m.por_que));
         d.appendChild(el("small", null, "Riesgo: " + m.riesgo + (m.nota ? " · " + m.nota : "") + " · Ahora: " + m.detalle));
@@ -463,7 +464,7 @@
       row.appendChild(d); box.appendChild(row);
     });
     $("#en-apl").hidden = !pe.length; $("#en-rev").hidden = !r.historial.length;
-    $("#en-note").textContent = pe.length ? "" : "No hay nada pendiente en este perfil.";
+    $("#en-note").textContent = pe.length ? "" : sc ? "No hay nada pendiente, pero " + sc + " medida(s) no se pudieron comprobar." : "No hay nada pendiente en este perfil.";
   }
   $("#en-perfil").addEventListener("change", loadEndurecer);
   $("#en-apl").addEventListener("click", async (e) => {

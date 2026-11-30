@@ -350,7 +350,7 @@ def cmd_endurecer(a) -> int:
     """Endurecimiento guiado: `plan` (solo lectura), `aplicar` (con copia y comprobación), `revertir` y `estado`."""
     solo = core.csv(a.solo) if a.solo else None
     items = endurecer.plan(a.perfil, solo)
-    cuenta = {c: sum(1 for i in items if i.codigo == c) for c in (endurecer.APLICADA, endurecer.PENDIENTE, endurecer.BLOQUEADA, endurecer.NO_APLICA)}
+    cuenta = {c: sum(1 for i in items if i.codigo == c) for c in (endurecer.APLICADA, endurecer.PENDIENTE, endurecer.BLOQUEADA, endurecer.NO_APLICA, endurecer.SIN_COMPROBAR)}
     if a.accion == "revertir":
         if not core.is_root():
             print("Necesita administrador: ejecuta  sudo sentinel endurecer revertir", file=sys.stderr); return 1
@@ -365,7 +365,7 @@ def cmd_endurecer(a) -> int:
     if a.json:
         print(json.dumps([{"id": i.medida.id, "titulo": i.medida.titulo, "estado": i.codigo, "detalle": i.detalle, "riesgo": i.medida.riesgo, "perfil": i.medida.perfil} for i in items], ensure_ascii=False, indent=1))
         return 0
-    icono = {endurecer.APLICADA: col("✔", "ok"), endurecer.PENDIENTE: col("○", "aviso"), endurecer.BLOQUEADA: col("✖", "fallo"), endurecer.NO_APLICA: col("–", "info")}
+    icono = {endurecer.APLICADA: col("✔", "ok"), endurecer.PENDIENTE: col("○", "aviso"), endurecer.BLOQUEADA: col("✖", "fallo"), endurecer.NO_APLICA: col("–", "info"), endurecer.SIN_COMPROBAR: col("?", "info")}
     print(f"ENDURECIMIENTO · perfil {endurecer.PERFIL_ES[a.perfil]}\n")
     for i in items:
         m = i.medida
@@ -375,7 +375,7 @@ def cmd_endurecer(a) -> int:
         if i.codigo != endurecer.APLICADA:
             print(f"     Ahora:     {i.detalle}")
     total = len(items) - cuenta[endurecer.NO_APLICA]
-    print(f"\nEndurecimiento: {cuenta[endurecer.APLICADA]} de {total} medidas aplicadas · {cuenta[endurecer.PENDIENTE]} pendientes · {cuenta[endurecer.BLOQUEADA]} bloqueadas por seguridad")
+    print(f"\nEndurecimiento: {cuenta[endurecer.APLICADA]} de {total} medidas aplicadas · {cuenta[endurecer.PENDIENTE]} pendientes · {cuenta[endurecer.BLOQUEADA]} bloqueadas por seguridad" + (f" · {cuenta[endurecer.SIN_COMPROBAR]} sin comprobar (usa sudo)" if cuenta[endurecer.SIN_COMPROBAR] else ""))
     if a.accion in ("plan", "estado"):
         if cuenta[endurecer.PENDIENTE]:
             print(f"Nada se ha cambiado. Para aplicar lo pendiente (con copia de seguridad y reversión):  sudo sentinel endurecer aplicar --perfil {a.perfil}")
