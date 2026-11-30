@@ -66,6 +66,18 @@ class PlanTests(Base):
         self.sysctl(kernel__kptr_restrict="1")                       # 1 también es aceptable: no se pide cambiarlo
         self.assertEqual(self.estado("kernel-proteccion").codigo, en.APLICADA)
 
+    def test_el_filtro_de_ruta_inversa_estricto_vale_y_apagado_no(self):
+        self.sysctl(net__ipv4__conf__all__rp_filter="1", net__ipv4__conf__default__rp_filter="1")       # 1 filtra más que el 2 recomendado
+        self.assertEqual(self.estado("kernel-red").codigo, en.APLICADA)
+        self.sysctl(net__ipv4__conf__all__rp_filter="0")
+        i = self.estado("kernel-red")
+        self.assertEqual(i.codigo, en.PENDIENTE); self.assertIn("rp_filter=0 (recomendado 2)", i.detalle); self.assertNotIn("default.rp_filter", i.detalle)
+
+    def test_no_se_afloja_un_filtro_estricto_al_aplicar_lo_demas(self):
+        self.sysctl(net__ipv4__tcp_syncookies="0", net__ipv4__conf__all__rp_filter="1", net__ipv4__conf__default__rp_filter="0")
+        txt = self.estado("kernel-red").cambios[0].contenido
+        self.assertIn("net.ipv4.conf.all.rp_filter = 1\n", txt); self.assertIn("net.ipv4.conf.default.rp_filter = 2\n", txt); self.assertIn("net.ipv4.tcp_syncookies = 1\n", txt)
+
     def test_los_perfiles_son_acumulativos(self):
         ids = lambda p: {i.medida.id for i in en.plan(p, ctx=self.ctx())}
         self.assertTrue(ids("basico") < ids("recomendado") < ids("estricto"))
@@ -86,7 +98,7 @@ class PlanTests(Base):
 
 class AplicarTests(Base):
     def test_aplica_guarda_manifiesto_marca_el_cambio_como_propio_y_es_idempotente(self):
-        self.sysctl(net__ipv4__tcp_syncookies="0", net__ipv4__conf__all__rp_filter="1")
+        self.sysctl(net__ipv4__tcp_syncookies="0", net__ipv4__conf__all__rp_filter="0")
         items = en.plan("basico", ["kernel-red"], ctx=self.ctx())
         r = en.aplicar(items, self.ctx())
         self.assertEqual(r["aplicadas"], ["kernel-red"]); self.assertTrue(os.path.isdir(r["carpeta"]))

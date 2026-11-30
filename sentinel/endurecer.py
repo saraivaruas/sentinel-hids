@@ -119,9 +119,17 @@ def _sysctl_estado(valores: dict, tolerar: dict | None = None):
     return estado
 
 
-def _sysctl_cambios(archivo: str, valores: dict, cabecera: str):
+def _sysctl_cambios(archivo: str, valores: dict, cabecera: str, conservar: dict | None = None):
+    """`conservar`: valores actuales que protegen más que el recomendado; se escriben tal cual para no aflojar lo que el usuario ya tiene."""
+    conservar = conservar or {}
+
     def cambios(ctx: Contexto):
-        txt = f"# Sentinel · endurecimiento: {cabecera}\n# Para quitarlo: sudo sentinel endurecer revertir\n" + "".join(f"{k} = {v}\n" for k, v in valores.items() if ctx.sysctl(k))
+        lineas = []
+        for k, v in valores.items():
+            actual = ctx.sysctl(k)
+            if actual:
+                lineas.append(f"{k} = {actual if actual in conservar.get(k, ()) else v}\n")
+        txt = f"# Sentinel · endurecimiento: {cabecera}\n# Para quitarlo: sudo sentinel endurecer revertir\n" + "".join(lineas)
         return [Cambio(f"/etc/sysctl.d/{archivo}", txt)]
     return cambios
 
@@ -129,7 +137,9 @@ def _sysctl_cambios(archivo: str, valores: dict, cabecera: str):
 SYSCTL_RED = {"net.ipv4.tcp_syncookies": "1", "net.ipv4.conf.all.accept_redirects": "0", "net.ipv4.conf.default.accept_redirects": "0", "net.ipv6.conf.all.accept_redirects": "0",
               "net.ipv4.conf.all.send_redirects": "0", "net.ipv4.conf.all.accept_source_route": "0", "net.ipv4.conf.default.accept_source_route": "0",
               "net.ipv4.conf.all.log_martians": "1", "net.ipv4.icmp_echo_ignore_broadcasts": "1", "net.ipv4.icmp_ignore_bogus_error_responses": "1",
-              "net.ipv4.conf.all.rp_filter": "2", "net.ipv4.conf.default.rp_filter": "2"}      # 2 = estricto «flexible»: no rompe VPN (Tailscale/WireGuard) ni equipos con dos redes
+              "net.ipv4.conf.all.rp_filter": "2", "net.ipv4.conf.default.rp_filter": "2"}      # 2 = modo flexible: no rompe VPN (Tailscale/WireGuard) ni equipos con dos redes
+# 1 = modo estricto: filtra más que el 2, así que vale y no se afloja
+ESTRICTOS_RED = {"net.ipv4.conf.all.rp_filter": ("1",), "net.ipv4.conf.default.rp_filter": ("1",)}
 SYSCTL_KERNEL = {"kernel.randomize_va_space": "2", "kernel.kptr_restrict": "2", "kernel.dmesg_restrict": "1", "fs.protected_hardlinks": "1", "fs.protected_symlinks": "1",
                  "fs.protected_fifos": "2", "fs.protected_regular": "2", "fs.suid_dumpable": "0", "kernel.unprivileged_bpf_disabled": "1", "net.core.bpf_jit_harden": "2"}
 TOLERAR_KERNEL = {"kernel.kptr_restrict": ("1",), "kernel.unprivileged_bpf_disabled": ("1", "2")}
@@ -311,8 +321,8 @@ def _audit_cambios(ctx: Contexto):
 MEDIDAS = [
     Medida("kernel-red", "Red: ignorar redirecciones y rutas falsas", "Ajusta 12 parámetros de la red del sistema: no aceptar redirecciones ICMP ni rutas de origen, activar las «syncookies» y anotar paquetes imposibles.",
            "Evita que alguien en tu red te desvíe el tráfico (man-in-the-middle) o te tumbe con una inundación de conexiones.", "ninguno", "basico",
-           _sysctl_estado(SYSCTL_RED), _sysctl_cambios("99-sentinel-red.conf", SYSCTL_RED, "red"), lambda ctx: [["sysctl", "--system"]],
-           nota="El filtro de ruta inversa queda en modo flexible (2) para no romper VPN como Tailscale."),
+           _sysctl_estado(SYSCTL_RED, ESTRICTOS_RED), _sysctl_cambios("99-sentinel-red.conf", SYSCTL_RED, "red", ESTRICTOS_RED), lambda ctx: [["sysctl", "--system"]],
+           nota="Si el filtro de ruta inversa está apagado, se pone en modo flexible (2) para no romper VPN como Tailscale; si ya está en estricto (1), se respeta."),
     Medida("kernel-proteccion", "Kernel: ocultar direcciones internas y proteger archivos temporales", "Esconde direcciones de memoria del kernel, restringe `dmesg`, protege enlaces y archivos en carpetas compartidas y desactiva BPF para usuarios sin privilegios.",
            "Dificulta que un programa malicioso ya dentro de tu cuenta escale a administrador.", "ninguno", "basico",
            _sysctl_estado(SYSCTL_KERNEL, TOLERAR_KERNEL), _sysctl_cambios("99-sentinel-kernel.conf", SYSCTL_KERNEL, "kernel"), lambda ctx: [["sysctl", "--system"]]),
