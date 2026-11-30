@@ -439,9 +439,9 @@ def plan(perfil: str = "recomendado", solo: list[str] | None = None, ctx: Contex
 
 
 def anotar_estado(ctx: Contexto | None = None) -> None:
-    """Corre como administrador (vigilante, aplicar y revertir): deja anotado el estado de cada medida para que el panel, que corre con tu usuario, no tenga que adivinar."""
-    if plataforma.ES_MAC:
-        return
+    """Corre como administrador (vigilante, aplicar y revertir): deja anotado el estado de cada medida para que el panel, que corre con tu usuario, no tenga que adivinar.
+
+    Solo consulta, en Linux y en macOS: no cambia ningún ajuste."""
     ctx = ctx or Contexto()
     vistas = {}
     for m in medidas():

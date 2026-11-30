@@ -116,6 +116,25 @@ class EndurecerMacTests(unittest.TestCase):
             f.write("ssh-ed25519 " + "A" * 40)
         self.assertEqual(self.estados()["ssh-solo-llaves"], en.PENDIENTE)
 
+    def test_el_vigilante_tambien_anota_en_mac_sin_cambiar_nada(self):
+        antes = self.sis.foto()
+        en.anotar_estado(self.ctx)
+        self.assertEqual(self.sis.foto(), antes)
+        vistas = core.read_json(en.anotado_path())["medidas"]
+        self.assertEqual(vistas["mac-cortafuegos"][0], en.PENDIENTE); self.assertEqual(vistas["ssh-basico"][0], en.PENDIENTE)
+        cambian = {"write", "--setglobalstate", "--setstealthmode", "--master-enable", "--master-disable"}
+        self.assertFalse([c for c in self.sis.llamadas if cambian & set(c)])
+
+    def test_si_un_archivo_de_ssh_no_se_puede_leer_vale_lo_anotado(self):
+        class SinAcceso(en.Contexto):
+            def leer_protegido(self, p):
+                raise en.SinPermiso(p)
+        sin = SinAcceso(self.raiz, self.sis)
+        self.assertEqual(en.plan("basico", ["ssh-basico"], ctx=sin)[0].codigo, en.SIN_COMPROBAR)
+        en.anotar_estado(self.ctx)
+        i = en.plan("basico", ["ssh-basico"], ctx=sin)[0]
+        self.assertEqual(i.codigo, en.PENDIENTE); self.assertIn("comprobado por el vigilante", i.detalle)
+
     def test_lo_que_no_se_reconoce_no_se_toca(self):
         s = {i.medida.id: i.codigo for i in en.plan("recomendado", ctx=en.Contexto(self.raiz, lambda c, t=30: (127, "no existe")))}
         for i in ("mac-cortafuegos", "mac-gatekeeper", "mac-sigiloso", "mac-filevault"):
