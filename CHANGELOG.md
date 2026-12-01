@@ -4,6 +4,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+### Corregido
+- **Publicación:** el archivo `.tar.gz` podía llevarse la carpeta local `.claude`. Ahora se excluye. 1 prueba nueva.
+
 ## [2.12.4] - 2026-12-01
 
 Corrige cuatro fallos graves de seguridad y hace que la página «Endurecimiento» muestre el estado real de cada equipo. Se recomienda actualizar. La ficha del programa lo anuncia.
