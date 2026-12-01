@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Corregido
+- **Bloqueos con `ufw`:** fallaban con direcciones IPv6 y, al caducar, podían borrar un `deny` puesto por el usuario. Ahora se anteponen (`ufw prepend`), si ya hay una regla tuya sobre esa dirección no se toca y solo se borra la que conserva la marca de Sentinel. 3 pruebas nuevas.
 - **Endurecimiento SSH podía dejarte sin acceso:** un `authorized_keys` solo con comentarios contaba como llave, la llave de `root` valía aunque `root` no pudiera entrar y se prohibía `root` cuando era la única forma de acceso. Ahora se exige una llave de verdad de una cuenta que pueda entrar, y cada medida se vuelve a evaluar justo antes de aplicarla. 5 pruebas nuevas.
 - **Cortafuegos, `--endurecer`:** con `ufw` no se revertía (la política por defecto no iba en la copia), en `ip6tables` cortaba IPv6 y denegaba por defecto aunque hubiera fallado algo antes. Ahora la copia incluye `/etc/default/ufw`, se permiten ICMPv6 y DHCPv6, y no se deniega si falla una regla previa o queda un puerto sin abrir. 4 pruebas nuevas.
 - **Cortafuegos, la reversión automática de una prueba podía no ocurrir:** una segunda prueba antes de confirmar daba por bueno lo no confirmado, un proceso interrumpido no llegaba a programarla y un reinicio la perdía. Ahora no se aplica nada con una prueba pendiente, la reversión se programa antes de cambiar nada (plazo mínimo, 30 s) y, si el temporizador no actúa, el vigilante vuelve a las reglas anteriores y avisa. 7 pruebas nuevas.
