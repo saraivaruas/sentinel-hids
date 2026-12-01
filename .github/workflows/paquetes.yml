@@ -8,6 +8,11 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      publicar_apt:
+        description: "Publicar también el repositorio APT (se hace solo al publicar una versión)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -171,7 +176,8 @@ jobs:
 
   repo-apt:
     name: Repositorio APT firmado
-    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    # a mano solo si se pide: publicaría a quienes usan APT el código que haya en ese momento, aunque no se haya publicado
+    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.publicar_apt)
     needs: [deb]
     runs-on: ubuntu-24.04
     permissions:
