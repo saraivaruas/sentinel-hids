@@ -71,7 +71,7 @@ jobs:
           sentinel-hids --help >/dev/null
           sentinel-hids requisitos --json | python3 -c "import json,sys; assert json.load(sys.stdin)['requisitos']"
           sentinel-hids endurecer plan --json | python3 -c "import json,sys; assert json.load(sys.stdin)"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sentinel-snap-${{ matrix.arch }}
           path: ${{ steps.build.outputs.snap }}
@@ -99,7 +99,7 @@ jobs:
           sudo snap install --dangerous --devmode "${{ steps.build.outputs.snap }}"
           sentinel-hids --help >/dev/null
           sentinel-hids requisitos --json | python3 -c "import json,sys; assert json.load(sys.stdin)['requisitos']"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sentinel-snap-beta-${{ matrix.arch }}
           path: ${{ steps.build.outputs.snap }}
@@ -149,7 +149,7 @@ jobs:
           HUELLA="$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr:/ {print $10; exit}')"
           gpg --armor --export "$HUELLA" > release-key.asc
           echo "hay=yes" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: steps.clave.outputs.hay == 'yes'
         with:
           name: clave-publica
@@ -168,7 +168,7 @@ jobs:
           path: packaging
       - name: Generar el .pkg (sin firma de Apple)
         run: ./packaging/macos/build-pkg.sh
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sentinel-pkg-macos
           path: dist/sentinel-*-macos.pkg
