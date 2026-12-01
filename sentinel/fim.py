@@ -319,7 +319,7 @@ class Fim:
 
     def codigo(self, p: str, es_dir: bool) -> bool:
         """¿Esta ruta excluida se mira igualmente porque puede esconder código en un sitio web?"""
-        espiadas = core.csv(self.cfg.get("fim", "codigo_en", fallback=CODIGO_EN))
+        espiadas = self._codigo_en()
         if not any(p.startswith(w.rstrip("/") + "/") for w in self.www) or not coincide(p, espiadas):
             return False
         if coincide(p, [x for x in self.excludes if x not in espiadas]):
@@ -335,9 +335,12 @@ class Fim:
 
     def init(self) -> int:
         snap = snapshot(self.roots(), self.excludes, self.hash_max, max_files=self.max_files, rehash=True, codigo=self.codigo)
-        core.atomic_write_json(self.path, {"created": core.iso(), "epoch": core.now(), "files": snap})
+        core.atomic_write_json(self.path, {"created": core.iso(), "epoch": core.now(), "files": snap, "codigo_en": self._codigo_en()})
         self._meta(core.iso(), len(snap))
         return len(snap)
+
+    def _codigo_en(self) -> list[str]:
+        return core.csv(self.cfg.get("fim", "codigo_en", fallback=CODIGO_EN))
 
     def _meta(self, created: str, count: int) -> None:
         """Resumen público de la referencia (la referencia completa es solo de root): lo lee el panel gráfico."""
@@ -392,6 +395,8 @@ class Fim:
             if en_trabajo and not sigs and f["sev"] != "critical" and f["kind"] != "setuid" and not es_de_sentinel(f["path"]):
                 rutina = True
             pendientes.append((f, sev, detail, sigs, rutina))
+        if not paths and "codigo_en" not in base:
+            pendientes = self._anotar_codigo_previo(base, new, pendientes)
         # un archivo solo se acepta si TODOS sus cambios son de rutina (si además cambió de dueño o permisos, se avisa)
         callados = {f["path"] for f, _, _, sigs, _ in pendientes if not sigs and f["kind"] != "setuid" and coincide(f["path"], self.excludes) and coincide(f["path"], DE_TERCEROS)
                     and not coincide(f["path"], ["*/uploads/*"]) and os.path.basename(f["path"]).lower() not in CONFIG_WEB}      # esos permiten ejecutar lo que no parece código
@@ -419,6 +424,18 @@ class Fim:
                 return results
             self.alerter.emit("info", "fim", "rutina", f"{len(set(aceptadas))} cambio(s) de rutina o exceptuados (paquetes oficiales, cachés comprobadas o carpetas de trabajo): aceptados en la referencia", key=f"fim:rutina:{int(core.now() // 86400)}", paths=sorted(set(aceptadas))[:20])
         return results
+
+    def _anotar_codigo_previo(self, base: dict, new: dict, pendientes: list) -> list:
+        """Primera revisión completa con una referencia de antes de mirar «uploads», «cache» y «vendor»: lo que ya estaba ahí y no parece
+        una puerta trasera se anota con un solo aviso (de uno en uno serían miles). Devuelve lo que sí se trata como cambio."""
+        graves = {f["path"] for f, _, _, sigs, _ in pendientes if sigs or f["kind"] == "setuid"}
+        previos = {f["path"] for f, _, _, _, _ in pendientes if f["kind"] == "added" and coincide(f["path"], self.excludes)} - graves
+        base["codigo_en"] = self._codigo_en()
+        self._absorber(base, new, sorted(previos))
+        if previos:
+            self.alerter.emit("medium", "fim", "codigo_previo", f"{len(previos)} archivo(s) de código que ya estaban en carpetas que antes no se revisaban (uploads, cache, vendor) quedaron anotados en la referencia: revisa que sean tuyos",
+                              key="fim:codigo_previo", paths=sorted(previos)[:100])
+        return [x for x in pendientes if x[0]["path"] not in previos]
 
     def _olvidar_resueltos(self, iguales: set) -> None:
         """Lo que vuelve a coincidir con la referencia (se deshizo o se aceptó) deja de contar como «ya avisado»: un cambio nuevo se avisa."""
@@ -519,6 +536,6 @@ class Fim:
             if any(p == r or p.startswith(r.rstrip("/") + "/") for r in paths):
                 del files[p]
         files.update(snapshot([p for p in paths if os.path.lexists(p)], self.excludes, self.hash_max, rehash=True, max_files=self.max_files, codigo=self.codigo))
-        core.atomic_write_json(self.path, {"created": base.get("created", core.iso()), "epoch": core.now(), "files": files, "updated": core.iso()})
+        core.atomic_write_json(self.path, dict(base, created=base.get("created", core.iso()), epoch=core.now(), files=files, updated=core.iso()))
         self._meta(base.get("created", core.iso()), len(files))
         return len(files)

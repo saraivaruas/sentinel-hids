@@ -192,6 +192,21 @@ class CodigoEnCarpetasExcluidasTests(unittest.TestCase):
         r = self.vigia.scan(paths=[malo])
         self.assertEqual([(h["path"], h["sev"]) for h in r], [(malo, "critical")])
 
+    def test_al_actualizar_lo_que_ya_estaba_se_anota_con_un_solo_aviso(self):
+        for i in range(30):
+            self.crear(f"uploads/{i}/index.php", "<?php // nada")
+        malo = self.crear("uploads/x.php", "<?php system($_GET['c']);")
+        ref = self.vigia.load(); ref.pop("codigo_en")                                     # como la dejó la versión anterior
+        ref["files"] = {p: v for p, v in ref["files"].items() if "/uploads/" not in p}
+        core.atomic_write_json(self.vigia.path, ref)
+        suelto = self.crear("normal.txt", "x"); self.vigia.accept([suelto])               # el instalador solo acepta lo suyo
+        r = self.vigia.scan()
+        self.assertEqual([(h["path"], h["sev"]) for h in r], [(malo, "critical")])
+        avisos = [e for e in self.e.events() if e["kind"] == "codigo_previo"]
+        self.assertEqual(len(avisos), 1); self.assertIn("30 archivo(s)", avisos[0]["msg"])
+        nuevo = self.crear("uploads/despues.php", "<?php // nada")                         # lo que aparezca después sí se avisa
+        self.assertIn(nuevo, [h["path"] for h in self.vigia.scan()])
+
     def test_un_htaccess_en_cache_o_vendor_si_se_avisa(self):
         rutas = sorted(self.crear(f"{c}/{n}", "AddType application/x-httpd-php .jpg") for c, n in (("cache", ".htaccess"), ("vendor", ".user.ini")))
         self.assertEqual(sorted(h["path"] for h in self.vigia.scan()), rutas)
