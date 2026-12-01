@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Corregido
+- **Procesos que evitaban el aviso:** bastaba nombrar a `sentinel` en la orden, ejecutarse desde memoria (`memfd`) o llamarse `Xorg` para leer el teclado. Ahora solo se calla de Sentinel el aviso de «conviene reiniciarlo», un programa en memoria se avisa como alto y los nombres de `input_ok` solo valen si el archivo es el programa del sistema. Pueden aparecer avisos nuevos de programas instalados en tu carpeta personal que lean el teclado (márcalos como normales). 5 pruebas nuevas.
 - **Registro web, un usuario con espacios escondía la petición:** la línea no se reconocía y el ataque no se contaba. Ahora se leen. 1 prueba nueva.
 - **Puertas traseras en `uploads`, `cache` y `vendor` sin revisar:** esas carpetas se excluían enteras. Ahora, dentro de un sitio web, se avisa de cualquier archivo de código (o `.htaccess`) en `uploads`, y en `cache` y `vendor` si parece una puerta trasera (`[fim] codigo_en`). En la primera revisión puede avisar de código que ya estaba en `uploads`. 3 pruebas nuevas.
 - **Un PHP preparado podía colgar la revisión o agotar la memoria:** miles de líneas vacías o espacios atascaban las búsquedas y un bloque comprimido se inflaba sin límite. Ahora cada archivo de 2 MB se analiza en pocos segundos y se descomprimen como mucho 6 MB. 4 pruebas nuevas.
