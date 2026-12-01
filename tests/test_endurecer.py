@@ -318,6 +318,18 @@ class SshTests(Base):
         self.escribir("/etc/ssh/sshd_config", "PasswordAuthentication no\n")
         self.assertEqual(self.estado("ssh-basico").codigo, en.BLOQUEADA)                       # sin contraseñas ya no puede
 
+    def test_las_listas_de_quien_puede_entrar_se_respetan(self):
+        self.servidor(); self.cuentas(ana="$6$abc$def"); self.escribir("/root/.ssh/authorized_keys", self.LLAVE_BUENA); self.escribir("/home/ana/.ssh/authorized_keys", self.LLAVE_BUENA)
+        self.escribir("/etc/group", "root:x:0:\nana:x:1000:\nssh:x:50:ana\n")
+        for regla in ("AllowUsers root", "AllowUsers root@10.0.0.*", "DenyUsers an*", "AllowGroups root", "DenyGroups ssh", "DenyGroups ana"):
+            self.escribir("/etc/ssh/sshd_config", regla + "\n")
+            self.assertEqual(self.estado("ssh-basico").codigo, en.BLOQUEADA, regla)
+        for regla in ("AllowUsers root\nAllowUsers ana", "AllowUsers root ana", "AllowGroups root ssh", "DenyUsers pepe"):
+            self.escribir("/etc/ssh/sshd_config", regla + "\n")
+            self.assertEqual(self.estado("ssh-basico").codigo, en.PENDIENTE, regla)
+        self.escribir("/etc/ssh/sshd_config", "AllowUsers pepe\n")
+        self.assertEqual(self.estado("ssh-solo-llaves").codigo, en.BLOQUEADA)                       # las llaves son de cuentas que no pueden entrar
+
     def test_una_carpeta_sobrante_sin_cuenta_no_cuenta(self):
         self.servidor(); self.cuentas(); self.escribir("/home/viejo/.ssh/authorized_keys", self.LLAVE_BUENA)
         self.assertEqual(self.estado("ssh-solo-llaves").codigo, en.BLOQUEADA)

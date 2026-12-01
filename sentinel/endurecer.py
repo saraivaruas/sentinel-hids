@@ -11,6 +11,7 @@ Fuentes de las medidas: CIS Benchmarks (Ubuntu/Debian), Lynis y el Kernel Self P
 """
 from __future__ import annotations
 
+import fnmatch
 import glob
 import json
 import os
@@ -348,12 +349,44 @@ def _ssh_con_clave(ctx: Contexto, nombres: list) -> bool:
     return any(len(c) > 1 and c[0] in nombres and c[1].startswith("$") for c in campos)
 
 
+def _ssh_admitidas(ctx: Contexto, cuentas: list) -> list:
+    """De esas cuentas, las que sshd deja pasar según AllowUsers, DenyUsers, AllowGroups y DenyGroups (esas listas suman todas sus líneas)."""
+    reglas: dict = {"allowusers": [], "denyusers": [], "allowgroups": [], "denygroups": []}
+    for clave, args, _, _ in _ssh_lineas(ctx, "/etc/ssh/sshd_config"):
+        if clave in reglas:
+            reglas[clave] += [a.split("@")[0] for a in args]          # «usuario@equipo»: solo se puede comprobar el usuario
+    if not any(reglas.values()):
+        return cuentas
+    grupos: dict = {}
+    if reglas["allowgroups"] or reglas["denygroups"]:
+        por_id = {}
+        for linea in ctx.leer("/etc/group").splitlines():
+            c = linea.split(":")
+            if len(c) == 4:
+                por_id[c[2]] = c[0]
+                for miembro in c[3].split(","):
+                    grupos.setdefault(miembro, set()).add(c[0])
+        for linea in ctx.leer("/etc/passwd").splitlines():
+            c = linea.split(":")
+            if len(c) == 7 and c[3] in por_id:
+                grupos.setdefault(c[0], set()).add(por_id[c[3]])
+    esta = lambda nombres, patrones: any(fnmatch.fnmatchcase(n, p) for n in nombres for p in patrones)
+
+    def admitida(nombre: str) -> bool:
+        suyos = grupos.get(nombre, ())
+        return not (esta([nombre], reglas["denyusers"]) or (reglas["allowusers"] and not esta([nombre], reglas["allowusers"]))
+                    or esta(suyos, reglas["denygroups"]) or (reglas["allowgroups"] and not esta(suyos, reglas["allowgroups"])))
+    return [c for c in cuentas if admitida(c[0])]
+
+
 def _ssh_root_es_la_unica_entrada(ctx: Contexto, root: str, claves: str) -> bool:
     """Hoy se puede entrar como root y nadie más puede: prohibirlo dejaría sin acceso. `root` y `claves`: PermitRootLogin y PasswordAuthentication vigentes."""
     root = root or "prohibit-password"
     if root in ("no", "forced-commands-only"):
         return False
-    cuentas = _ssh_cuentas(ctx)
+    if not _ssh_admitidas(ctx, [("root", "/root")]):
+        return False
+    cuentas = _ssh_admitidas(ctx, _ssh_cuentas(ctx))
     if _ssh_tiene_llave(ctx, [c for _, c in cuentas]) or (claves != "no" and _ssh_con_clave(ctx, [n for n, _ in cuentas])):
         return False
     return _ssh_tiene_llave(ctx, ["/root", "/var/root"]) or (root == "yes" and claves != "no" and _ssh_con_clave(ctx, ["root"]))
@@ -371,7 +404,7 @@ def _ssh_archivos(ctx: Contexto, patron: str) -> list[str]:
 
 
 def _ssh_lineas(ctx: Contexto, ruta: str, nivel: int = 0):
-    """Opciones generales tal como las lee sshd: (clave, valor, archivo, línea).
+    """Opciones generales tal como las lee sshd: (clave, argumentos, archivo, línea).
 
     Como gana el primer valor, cada «Include» se abre justo donde está escrito. Lo que va dentro de un bloque «Match» no cuenta: solo vale en algunos casos."""
     en_match = False
@@ -388,7 +421,7 @@ def _ssh_lineas(ctx: Contexto, ruta: str, nivel: int = 0):
         elif en_match:
             continue
         elif clave != "include":
-            yield clave, args[0].lower(), ruta, n
+            yield clave, args, ruta, n
         elif nivel < SSH_INCLUDE_MAX:
             for patron in args:
                 for f in _ssh_archivos(ctx, patron):
@@ -401,9 +434,9 @@ def _ssh_vigentes(ctx: Contexto, *claves: str) -> dict:
     Deja de leer en cuanto las tiene todas: un archivo protegido que venga después no cambia el resultado."""
     faltan = {c.lower() for c in claves}
     vigentes: dict = {}
-    for clave, valor, ruta, n in _ssh_lineas(ctx, "/etc/ssh/sshd_config"):
+    for clave, args, ruta, n in _ssh_lineas(ctx, "/etc/ssh/sshd_config"):
         if clave in faltan:
-            vigentes[clave] = (valor, ruta, n)
+            vigentes[clave] = (args[0].lower(), ruta, n)
             faltan.discard(clave)
             if not faltan:
                 break
@@ -453,7 +486,8 @@ def _ssh_llaves_estado(ctx: Contexto):
     if _ssh_valor(v_ssh, "PasswordAuthentication") == "no":
         return APLICADA, "SSH ya exige llave"
     entra_root = _ssh_valor(v_ssh, "PermitRootLogin") not in ("no", "forced-commands-only")      # la llave de root no sirve si root no puede entrar
-    if not _ssh_tiene_llave(ctx, [c for _, c in _ssh_cuentas(ctx)] + (["/root", "/var/root"] if entra_root else [])):
+    entra_root = entra_root and bool(_ssh_admitidas(ctx, [("root", "/root")]))
+    if not _ssh_tiene_llave(ctx, [c for _, c in _ssh_admitidas(ctx, _ssh_cuentas(ctx))] + (["/root", "/var/root"] if entra_root else [])):
         return BLOQUEADA, "NO se aplica: nadie que pueda entrar tiene una llave SSH autorizada y te quedarías sin poder entrar. Crea una con «ssh-copy-id» primero"
     anula = _ssh_anulan(ctx, v_ssh, ["PasswordAuthentication"], "/etc/ssh/sshd_config.d/91-sentinel-solo-llaves.conf")
     return PENDIENTE, "SSH todavía acepta contraseñas (las prueban a la fuerza todo el día)" + anula
