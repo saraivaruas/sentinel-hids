@@ -6,7 +6,7 @@ VER="$(python3 -c "import sys;sys.path.insert(0,'.');from sentinel import core;p
 (cd tests && python3 -W ignore -m unittest discover -s . >/dev/null 2>&1) || { echo "Las pruebas fallan: no se publica"; exit 1; }
 "$AQUI/packaging/build-deb.sh" >/dev/null
 rm -f "dist/sentinel-$VER.tar.gz"
-tar --exclude=dist --exclude=.git --exclude=__pycache__ --exclude=docs -czf "dist/sentinel-$VER.tar.gz" --transform "s,^\.,sentinel-$VER," .
+tar --exclude=dist --exclude=.git --exclude=.claude --exclude=__pycache__ --exclude=docs -czf "dist/sentinel-$VER.tar.gz" --transform "s,^\.,sentinel-$VER," .
 (cd dist && sha256sum "sentinel_${VER}_all.deb" "sentinel-$VER.tar.gz" > SHA256SUMS && cat SHA256SUMS)
 # firma (opcional): SENTINEL_SIGN_KEY=<huella de tu clave GPG> ./packaging/make-release.sh  → dist/SHA256SUMS.asc
 if [ -n "${SENTINEL_SIGN_KEY:-}" ]; then
