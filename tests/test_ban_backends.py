@@ -72,7 +72,7 @@ class BanBackendTests(unittest.TestCase):
         self.assertEqual(b.expire(), ["203.0.113.9"]); self.assertEqual(reglas, [])
 
     def test_ufw_no_toca_una_regla_del_usuario(self):
-        for regla in ("ufw deny from 203.0.113.9", "ufw allow from 203.0.113.9 comment 'oficina'"):
+        for regla in ("ufw deny from 203.0.113.9", "ufw allow from 203.0.113.9 comment 'oficina'", "ufw allow log from 203.0.113.9", "ufw deny log-all from 203.0.113.9"):
             b, reglas, calls = self._ufw("203.0.113.9", [regla])
             self.assertFalse(b.ban("203.0.113.9", "prueba", 3600)); b.unban("203.0.113.9")
             self.assertEqual(reglas, [regla]); self.assertEqual([c for c in calls if c[1] in ("prepend", "delete")], []); mock.patch.stopall()

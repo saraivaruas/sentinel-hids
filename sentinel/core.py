@@ -887,7 +887,7 @@ class Banner:
         if rc != 0:
             return None
         for linea in out.splitlines():
-            m = re.match(r"ufw (?:allow|deny|reject|limit)(?: in)? from (\S+)(?: to any)?( comment '(.*)')?\s*$", linea.strip())
+            m = re.match(r"ufw (?:allow|deny|reject|limit)(?: in)?(?: log(?:-all)?)? from (\S+)(?: to any)?( comment '(.*)')?\s*$", linea.strip())
             try:
                 if m and ipaddress.ip_network(m.group(1), strict=False) == ipaddress.ip_network(ip, strict=False):
                     return "sentinel" if m.group(3) == "sentinel" else "usuario"
