@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Corregido
+- **Instalador `.pkg` sin clave de firma:** podía generarse sin `release-key.asc`, y ese Mac actualizaba sin exigir firma. Ahora no se genera sin ella (salvo `SENTINEL_SIN_CLAVE=1`, para pruebas). La prueba en Mac comprueba que la clave quede instalada y que la firma se verifique. 1 prueba nueva.
 - **macOS, un equipo con la clave de firma no podía actualizarse:** macOS no trae `gpg` y toda actualización se rechazaba con «falta gpg». Ahora Sentinel comprueba la firma Ed25519 con su propio verificador (solo verifica; probado contra firmas de `gpg`, claves caducadas y revocadas, y la publicación 2.12.4). En Linux se sigue usando `gpg`. 7 pruebas nuevas.
   - Un Mac instalado con la 2.12.4 desde el `.tar.gz` no puede pasar solo a esta versión: hay que reinstalarlo una vez con `sudo ./install-mac.sh` desde la descarga.
 - **Publicación:** el archivo `.tar.gz` podía llevarse la carpeta local `.claude`. Ahora se excluye. 1 prueba nueva.
