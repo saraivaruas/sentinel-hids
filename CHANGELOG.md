@@ -16,6 +16,7 @@ Corrige los demás fallos hallados en la auditoría de la 2.12.3 y los que apare
 - Un Mac instalado con la 2.12.4 desde el `.tar.gz` necesita reinstalarse una vez a mano con `sudo ./install-mac.sh`.
 
 ### Corregido
+- Las pruebas de GitHub guardan sus archivos con `actions/upload-artifact` 7 (cambio automático de Dependabot).
 - La prueba de las carpetas anidadas solo corre en Linux: macOS limita las rutas a 1024 caracteres y fallaba al crearlas.
 - **Lanzar a mano el flujo «paquetes» publicaba el repositorio APT** con el código del momento. Ahora hay que marcar «publicar también el repositorio APT»; al publicar una versión sigue siendo automático. 1 prueba nueva.
 - **Actualizar con `install.sh` dejaba corriendo el vigilante anterior.** Ahora se reinicia, y con PIN se pregunta una sola vez. 1 prueba nueva.
