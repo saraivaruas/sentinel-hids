@@ -800,16 +800,17 @@ class Banner:
         self.cfg, self.alerter, self.allow, self.intel = cfg, alerter, allow, intel
         self.path = os.path.join(state_dir(), "bans.json")
         self.bans: dict = {}
-        self._firma: tuple | None = None
+        self._firma: bytes | None = None
         self._turno = threading.RLock()
         self._refrescar()
 
-    def _estado_disco(self) -> tuple:
+    def _estado_disco(self) -> bytes:
+        """El contenido tal cual: el número de archivo, la fecha y el tamaño pueden repetirse entre dos cambios seguidos."""
         try:
-            st = os.stat(self.path)
+            with open(self.path, "rb") as f:
+                return f.read()
         except OSError:
-            return ()
-        return st.st_ino, st.st_mtime_ns, st.st_size
+            return b""
 
     def _refrescar(self) -> None:
         """Relee la lista si otro proceso la cambió (el vigilante y «sentinel ban/unban» comparten el archivo)."""

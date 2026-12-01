@@ -1,3 +1,4 @@
+import os
 import threading
 import unittest
 from unittest import mock
@@ -135,6 +136,17 @@ class ListaCompartidaTests(unittest.TestCase):
         vigilante.ban("203.0.113.12", "d", 3600)
         self.assertNotIn("203.0.113.9", core.read_json(vigilante.path))                    # no resucita lo liberado
         self.assertEqual(self.reglas, {"203.0.113.10", "203.0.113.11", "203.0.113.12"})
+
+    def test_se_ve_un_cambio_aunque_el_archivo_conserve_fecha_y_tamano(self):
+        a, b = self.banner(), self.banner()
+        a.ban("203.0.113.9", "a", 3600)
+        antes = os.stat(a.path)
+        with open(a.path, "r+", encoding="utf-8") as f:                            # mismo archivo, mismo tamaño
+            texto = f.read(); f.seek(0); f.write(texto.replace("203.0.113.9", "203.0.113.8"))
+        os.utime(a.path, ns=(antes.st_atime_ns, antes.st_mtime_ns))
+        for lista in (a, b):
+            lista.ban("203.0.113.10", "x", 3600)
+        self.assertEqual(sorted(core.read_json(a.path)), ["203.0.113.10", "203.0.113.8"])
 
     def test_cambios_simultaneos_desde_varios_hilos(self):
         listas = [self.banner() for _ in range(4)]
