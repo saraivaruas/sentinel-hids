@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Corregido
+- **Registro web, un usuario con espacios escondía la petición:** la línea no se reconocía y el ataque no se contaba. Ahora se leen. 1 prueba nueva.
 - **Puertas traseras en `uploads`, `cache` y `vendor` sin revisar:** esas carpetas se excluían enteras. Ahora, dentro de un sitio web, se avisa de cualquier archivo de código (o `.htaccess`) en `uploads`, y en `cache` y `vendor` si parece una puerta trasera (`[fim] codigo_en`). En la primera revisión puede avisar de código que ya estaba en `uploads`. 3 pruebas nuevas.
 - **Un PHP preparado podía colgar la revisión o agotar la memoria:** miles de líneas vacías o espacios atascaban las búsquedas y un bloque comprimido se inflaba sin límite. Ahora cada archivo de 2 MB se analiza en pocos segundos y se descomprimen como mucho 6 MB. 4 pruebas nuevas.
 - **La llave del panel se podía capturar:** si otro programa ocupaba el puerto, `sentinel ui` le abría el navegador con la llave, y esta iba además en la lista de procesos. Ahora se exige que el puerto demuestre ser tu panel, el navegador recibe un permiso de un solo uso y la cookie solo vale para el panel en marcha (tras cerrarlo hay que volver a abrirlo con `sentinel ui`). 4 pruebas nuevas.
