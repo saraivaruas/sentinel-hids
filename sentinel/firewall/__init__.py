@@ -339,21 +339,28 @@ def apply(cfg=None, harden: bool = False, state_dir: str | None = None, conf_dir
         if rc != 0:
             forget_pending()
             return log + [f"No se aplicó nada: no pude programar la reversión automática ({o.strip()[-160:]})."]
+    sin_abrir = []
     for port in p["missing"]:
         rc, out = be.allow(port, "udp" if port in conf["allow_udp"] and port not in conf["allow_tcp"] else "tcp", limit=conf["ssh_limit"] and port in ssh["ports"])
         log.append(f"abrir {port}: {'ok' if rc == 0 else out.strip()}")
+        sin_abrir += [port] if rc != 0 else []
     for port, src in p["missing_from"]:
         rc, out = be.allow(port, "tcp", src)
         log.append(f"abrir {port} solo desde {src}: {'ok' if rc == 0 else out.strip()}")
+        sin_abrir += [port] if rc != 0 else []
     for r, rc, out in be.delete_all(p["remove"]):
         log.append(f"cerrar {r['label']}: {'ok' if rc == 0 else out.strip()}")
-    if harden:
-        log += be.harden()
     after, _ = be.rules()
     still = {p for r in after if r["action"] in ("ALLOW", "LIMIT") for p in ports_of(r)}
     for port in (ssh["ports"] if conf["keep_ssh"] else []):
         if port not in still:
-            be.allow(port); log.append(f"SSH {port}/tcp se había perdido: restaurado")
+            rc, out = be.allow(port); log.append(f"SSH {port}/tcp se había perdido: {'restaurado' if rc == 0 else 'NO se pudo restaurar: ' + out.strip()}")
+            sin_abrir += [port] if rc != 0 else []
+    if harden:          # solo con todo lo necesario abierto: denegar por defecto con un puerto sin abrir dejaría fuera
+        if sin_abrir:
+            log.append(f"No se deniega por defecto: no se pudo abrir {', '.join(map(str, sorted(set(sin_abrir))))}.")
+        else:
+            log += be.harden()
     sv = be.save() if not probar else ""
     if sv:
         log.append(sv)

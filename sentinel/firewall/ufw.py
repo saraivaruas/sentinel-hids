@@ -83,8 +83,11 @@ def outgoing_allowed() -> bool:
     return "allow (outgoing)" in out.lower() or "allow (salientes)" in out.lower()
 
 
+DESTINOS = {"user.rules": "/etc/ufw/user.rules", "user6.rules": "/etc/ufw/user6.rules", "ufw": "/etc/default/ufw"}       # el último guarda las políticas por defecto
+
+
 def files() -> list[str]:
-    return ["/etc/ufw/user.rules", "/etc/ufw/user6.rules"]
+    return list(DESTINOS.values())
 
 
 def allow(port: int, proto: str = "tcp", src: str | None = None, limit: bool = False) -> tuple[int, str]:
@@ -116,10 +119,10 @@ def harden() -> list[str]:
 
 def restore(d: str) -> list[str]:
     log = []
-    for f in ("user.rules", "user6.rules"):
+    for f, destino in DESTINOS.items():
         src = os.path.join(d, f)
         if os.path.exists(src):
-            shutil.copy2(src, "/etc/ufw/" + f); log.append(f"restaurado {f}")
+            shutil.copy2(src, destino); log.append(f"restaurado {destino}")
     rc, o = core.run(["ufw", "reload"]); log.append("ufw recargado" if rc == 0 else o.strip())
     return log
 

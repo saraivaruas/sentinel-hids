@@ -91,14 +91,23 @@ def delete_all(rs: list[dict]) -> list[tuple[dict, int, str]]:
 
 
 def harden() -> list[str]:
-    """Si la política de entrada es ACCEPT no hay nada «cerrado»: deja pasar lo local y lo ya iniciado y recién entonces pone DROP."""
+    """Si la política de entrada es ACCEPT no hay nada «cerrado»: deja pasar lo local y lo ya iniciado y recién entonces pone DROP.
+
+    Si alguna de esas reglas previas falla, no se pone DROP. En IPv6 se deja pasar además ICMPv6 (sin él no hay red) y las respuestas de DHCPv6."""
     log = []
     for fam, tool in TOOLS:
         if not shutil.which(tool) or policy(tool) != "ACCEPT":
             continue
-        core.run([tool, "-I", "INPUT", "1", "-i", "lo", "-m", "comment", "--comment", COMMENT, "-j", "ACCEPT"])
-        core.run([tool, "-I", "INPUT", "2", "-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED", "-m", "comment", "--comment", COMMENT, "-j", "ACCEPT"])
-        rc, o = core.run([tool, "-P", "INPUT", "DROP"]); log.append(f"{tool}: política de entrada = DROP" if rc == 0 else o.strip())
+        previas = [["-i", "lo"], ["-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED"]]
+        if fam == "6":
+            previas += [["-p", "ipv6-icmp"], ["-p", "udp", "--dport", "546"]]
+        for n, regla in enumerate(previas, 1):
+            rc, o = core.run([tool, "-I", "INPUT", str(n), *regla, "-m", "comment", "--comment", COMMENT, "-j", "ACCEPT"])
+            if rc != 0:
+                log.append(f"{tool}: NO se pone DROP porque falló una regla previa ({o.strip()[-160:]})")
+                break
+        else:
+            rc, o = core.run([tool, "-P", "INPUT", "DROP"]); log.append(f"{tool}: política de entrada = DROP" if rc == 0 else o.strip())
     return log
 
 

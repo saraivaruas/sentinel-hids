@@ -215,6 +215,53 @@ class FirewallTests(unittest.TestCase):
         self.assertLess(next(i for i, c in enumerate(flat) if "-i lo" in c), next(i for i, c in enumerate(flat) if "-P INPUT DROP" in c))
         self.assertTrue(any("ESTABLISHED,RELATED" in c for c in flat))
 
+    def test_ip6tables_deja_pasar_icmpv6_antes_del_drop(self):
+        calls = []
+        with mock.patch.object(core, "run", side_effect=lambda c, t=20: (calls.append(c) or (0, "-P INPUT ACCEPT\n" if c[1] == "-S" else ""))), mock.patch("shutil.which", return_value="/sbin/x"):
+            iptables.harden()
+        v6 = [" ".join(c) for c in calls if c[0] == "ip6tables"]
+        corte = next(i for i, c in enumerate(v6) if "-P INPUT DROP" in c)
+        self.assertLess(next(i for i, c in enumerate(v6) if "ipv6-icmp" in c), corte); self.assertLess(next(i for i, c in enumerate(v6) if "546" in c), corte)
+        self.assertFalse(any("ipv6-icmp" in " ".join(c) for c in calls if c[0] == "iptables"))
+
+    def test_si_falla_una_regla_previa_no_se_pone_drop(self):
+        calls = []
+        def run(c, t=20):
+            calls.append(c); return (1, "no hay conntrack") if "conntrack" in c else (0, "-P INPUT ACCEPT\n" if c[1] == "-S" else "")
+        with mock.patch.object(core, "run", side_effect=run), mock.patch("shutil.which", return_value="/sbin/x"):
+            log = iptables.harden()
+        self.assertFalse(any("DROP" in c for c in calls)); self.assertTrue(all("NO se pone DROP" in ln for ln in log))
+
+    def _endurecer(self, falla_abrir):
+        calls = []
+        def run(cmd, timeout=20):
+            calls.append(cmd)
+            if falla_abrir and cmd[:2] == ["ufw", "allow"]:
+                return 1, "ERROR: no se pudo"
+            return 0, UFW if cmd[:3] == ["ufw", "status", "numbered"] else ""
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(core, "is_root", return_value=True), mock.patch.object(core, "run", side_effect=run), \
+             mock.patch.object(firewall, "pick", return_value=ufw), mock.patch.object(ufw, "outgoing_allowed", return_value=True), mock.patch.object(firewall, "ssh_ports", return_value={"ports": [], "sessions": []}):
+            log = firewall.apply(core.load_config(), harden=True, state_dir=d, conf_dirs=[])
+        return log, ["ufw", "default", "deny", "incoming"] in calls
+
+    def test_no_se_deniega_por_defecto_si_un_puerto_no_se_pudo_abrir(self):
+        log, denegado = self._endurecer(True)
+        self.assertFalse(denegado); self.assertTrue(any("No se deniega por defecto" in ln and "443" in ln for ln in log))
+        self.assertTrue(self._endurecer(False)[1])
+
+    def test_la_copia_de_ufw_incluye_las_politicas_y_las_repone(self):
+        self.assertIn("/etc/default/ufw", ufw.files())
+        with tempfile.TemporaryDirectory() as d:
+            origen, sistema = os.path.join(d, "copia"), os.path.join(d, "sistema"); os.makedirs(origen); os.makedirs(sistema)
+            for nombre in ufw.DESTINOS:
+                with open(os.path.join(origen, nombre), "w") as f:
+                    f.write("antes " + nombre)
+            destinos = {n: os.path.join(sistema, n) for n in ufw.DESTINOS}
+            with mock.patch.dict(ufw.DESTINOS, destinos), mock.patch.object(core, "run", return_value=(0, "")):
+                ufw.restore(origen)
+            with open(destinos["ufw"]) as f:
+                self.assertEqual(f.read(), "antes ufw")
+
     def test_configuracion(self):
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "s.conf"); open(p, "w").write("[ban]\nbackend = auto\n\n[fim]\nwww = /x\n")
