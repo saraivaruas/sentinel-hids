@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Corregido
+- La prueba de la lista de bloqueos compartida ya no depende de que `iptables` esté instalado (fallaba en un contenedor con Python 3.8).
 - **Lista de bloqueos, un cambio podía no verse:** se comparaban número de archivo, fecha y tamaño, que pueden repetirse; ahora se compara el contenido. 1 prueba nueva.
 - **Usar una API de sesión podía bloquearte 24 h:** 15 `POST` correctos a rutas con `/auth` o `/session` contaban como fuerza bruta. Ahora solo cuentan los rechazados (400, 401, 403, 422, 429) y, en formularios de acceso, los que responden 200. 2 pruebas nuevas.
 - **Unas mil carpetas anidadas rompían la revisión:** cualquier cuenta podía dejar sin revisión de integridad al equipo. Ahora las carpetas se recorren sin recursión, también en la auditoría, el informe y la búsqueda de SUID. 2 pruebas nuevas.
