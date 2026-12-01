@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Corregido
+- **`.htaccess` en `cache` o `vendor`:** se aceptaban sin avisar, aunque permiten ejecutar archivos que no parecen código. 1 prueba nueva.
 - **Inicios de sesión web, ajuste:** un 200 en `/api/…` o `/auth/…` es un acceso correcto y ya no cuenta; las redirecciones (así fallan muchas aplicaciones) vuelven a contar, con el triple de intentos antes de bloquear. 2 pruebas nuevas.
 - **Puerto restringido abierto por un perfil:** con `restrict`, una regla como `OpenSSH` quedaba abierta a cualquiera. Ahora se sustituye por la restringida, y ninguna regla se cierra si su sustituta no se pudo abrir. 2 pruebas nuevas.
 - **Actualizar podía revertir el cortafuegos:** un pendiente que la 2.12.4 dejara sin cerrar (por ejemplo, tras un reinicio a media prueba) se habría restaurado, pisando las reglas posteriores. Ahora se descarta sin tocar reglas y se avisa. 2 pruebas nuevas.
