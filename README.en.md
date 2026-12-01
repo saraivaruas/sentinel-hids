@@ -39,7 +39,8 @@ Sentinel **blocks IP addresses, nothing else**. Everything else is detected and 
 ## Install (dependencies are installed for you)
 
 ```bash
-sudo apt install ./sentinel_2.4.0_all.deb     # Debian/Ubuntu: apt pulls every dependency
+# Debian/Ubuntu: download the .deb from https://github.com/saraivaruas/sentinel-hids/releases/latest
+sudo apt install ./sentinel_*_all.deb         # apt pulls every dependency
 sudo ./install.sh                             # Ubuntu/Debian, Fedora/RHEL, Arch, openSUSE (add --dry-run to preview)
 ./install-gui.sh                              # guided installer with windows (asks for admin authorization in a dialog)
 ```

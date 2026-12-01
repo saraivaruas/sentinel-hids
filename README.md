@@ -160,7 +160,8 @@ Sentinel no usa librerías de Python externas. Lo que sí necesita del sistema (
 **1. Paquete .deb (Ubuntu, Debian, Mint…) — la más simple.** `apt` resuelve y baja las dependencias:
 
 ```bash
-sudo apt install ./sentinel_2.4.0_all.deb
+# Descarga el .deb de https://github.com/saraivaruas/sentinel-hids/releases/latest
+sudo apt install ./sentinel_*_all.deb
 ```
 
 **2. Instalador (Ubuntu/Debian, Fedora/RHEL, Arch, openSUSE).** Detecta la distribución, calcula qué falta, lo instala con `apt`, `dnf`, `pacman` o `zypper`, y después instala Sentinel:
