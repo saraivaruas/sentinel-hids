@@ -101,8 +101,12 @@ class ProcesosTests(unittest.TestCase):
         self.assertEqual([x["kind"] for x in self.scan("/home/jorge/Descargas/raro (deleted)")], ["binario_borrado"])
 
     def test_sentinel_no_se_reporta_a_si_mismo(self):
-        r = self.scan("/tmp/sentinel-extra (deleted)", "python3", b"/usr/bin/python3\x00-m\x00sentinel\x00monitor\x00")
+        r = self.scan("/usr/bin/python3.10 (deleted)", "python3", b"/usr/bin/python3\x00-m\x00sentinel\x00monitor\x00")          # actualizaron Python
         self.assertEqual(r, [])
+
+    def test_decir_que_es_sentinel_no_esconde_un_binario_en_tmp(self):
+        r = self.scan("/tmp/sentinel-extra (deleted)", "python3", b"/usr/bin/python3\x00-m\x00sentinel\x00monitor\x00")
+        self.assertEqual([x["kind"] for x in r], ["ejecuta_desde_temporal"])
 
 
 class PkgcheckTests(unittest.TestCase):

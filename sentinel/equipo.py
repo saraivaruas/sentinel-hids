@@ -27,6 +27,7 @@ from .firewall import exposure
 NIVELES = ("ALTO", "MEDIO", "BAJO")
 SHELLS = {"bash", "sh", "dash", "zsh", "ash", "ksh", "fish", "python", "python3", "perl", "ruby", "php", "lua", "node", "busybox"}
 TOOLS = {"nc", "ncat", "netcat", "socat", "chisel", "msfconsole"}
+LLEVAN_TEXTO = {"grep", "egrep", "fgrep", "rg", "ag", "journalctl", "runuser", "notify-send"}
 RSH_RE = re.compile(r"/dev/(tcp|udp)/|bash -i >|sh -i >|mkfifo \S+ .*(nc|ncat) |(nc|ncat) .* -e |socat .*(exec|EXEC)|python[0-9.]* -c .*socket.*connect|perl -e .*socket")
 DPKG_EXCLUIR = re.compile(r"^/var/lib/(rkhunter|aide|dpkg|mysql|docker|containerd|postgresql|wazuh|sentinel)|^/var/cache|^/var/ossec/|^/usr/share/wazuh-|^/etc/wazuh")
 DPKG_CRITICO = re.compile(r"^/(bin|sbin|usr/bin|usr/sbin|lib|usr/lib|boot)/")
@@ -311,8 +312,10 @@ class Revision:
                 cmd = open(f"/proc/{d}/cmdline", "rb").read().replace(b"\x00", b" ").decode("utf-8", "replace")[:300]
             except OSError:
                 continue
-            if "sentinel" in cmd or " grep " in f" {cmd} " or "journalctl" in cmd:
-                continue
+            try:
+                exe = os.path.basename(os.readlink(f"/proc/{d}/exe").replace(" (deleted)", ""))
+            except OSError:
+                exe = ""
             if comm in TOOLS:
                 i.hall("ALTO", "shell reversa", f"Herramienta de túnel o shell en ejecución: PID {d} ({comm})"); n += 1
                 continue
@@ -325,7 +328,8 @@ class Revision:
                     if link.startswith("socket:[") and link[8:-1] in tcp:
                         i.hall("ALTO", "shell reversa", f"PID {d} ({comm}) tiene un socket TCP como entrada o salida estándar (fd{fd})"); n += 1
                         break
-            if RSH_RE.search(cmd) and not solo_destinos_locales(cmd):
+            # buscadores y avisos llevan el patrón como texto; se reconoce el programa real, no lo que diga la línea de comandos
+            if RSH_RE.search(cmd) and exe not in LLEVAN_TEXTO and not hostcheck.es_sentinel_en_marcha(d) and not solo_destinos_locales(cmd):
                 i.hall("ALTO", "shell reversa", f"Línea de comandos con patrón de shell reversa: PID {d} ({comm}); comando: {' '.join(cmd.split())[:140]}"); n += 1
         if not n:
             i.linea("Sin indicadores de shell reversa.")

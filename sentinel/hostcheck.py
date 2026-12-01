@@ -272,18 +272,21 @@ def proc_scan(exec_dirs: list[str], miners: list[str], skip: set[str]) -> list[d
         name = os.path.basename(exe.replace(" (deleted)", ""))
         if comm in skip or name in skip:
             continue
-        if es_nuestro():
-            continue                                       # Sentinel no se reporta a sí mismo
         sev = kind = msg = None
         if any(m == name.lower() or m == comm.lower() for m in miners):
             sev, kind, msg = "critical", "minero", f"proceso con nombre de minero de criptomonedas: {comm} (PID {d}, {exe})"
         elif any(exe.startswith(x) for x in dirs):
             sev, kind, msg = "high", "ejecuta_desde_temporal", f"{comm} (PID {d}) ejecuta un programa desde una carpeta temporal: {exe}"
+        elif exe.startswith("/memfd:"):
+            if not (exe.startswith("/memfd:runc_cloned") and _es_del_administrador(d)):      # los contenedores se ejecutan así a propósito
+                sev, kind, msg = "high", "ejecuta_desde_memoria", f"{comm} (PID {d}) ejecuta un programa que solo existe en memoria ({exe}): así se esconde el software malicioso"
         elif exe.endswith(" (deleted)"):
             if exe.startswith(("/tmp", "/var/tmp", "/dev/shm", "/run/user")) or (exe.startswith("/home") and not any(m in exe for m in DEV_MARKERS)):
                 sev, kind, msg = "high", "binario_borrado", f"{comm} (PID {d}) corre con su ejecutable borrado desde {exe}"
             else:
                 sev, kind, msg = "low", "reinicio_pendiente", f"{comm} (PID {d}) usa un programa actualizado: conviene reiniciarlo ({exe})"
+        if kind == "reinicio_pendiente" and es_nuestro():
+            continue      # lo único que se calla de Sentinel: quien se haga pasar por él no puede esconder nada más
         if sev:
             found.append({"sev": sev, "kind": kind, "msg": msg, "pid": int(d), "comm": comm, "exe": exe})
     return found
@@ -322,8 +325,43 @@ def _es_systemd_preparando(base: str, comm: str) -> bool:
         return False
 
 
-def input_readers(skip: set[str]) -> list[dict]:
-    """Procesos con un dispositivo de teclado/ratón abierto que no son del sistema gráfico (posible keylogger). Solo informa; nunca detiene procesos."""
+def _es_del_administrador(pid: str) -> bool:
+    try:
+        return os.stat(f"/proc/{pid}").st_uid == 0
+    except OSError:
+        return False
+
+
+def _es_programa_del_sistema(base: str, comm: str) -> bool:
+    """¿El proceso es de verdad el programa que dice su nombre? Cualquiera puede llamarse «Xorg»: el archivo que ejecuta tiene que llamarse así,
+    ser del administrador y no poder cambiarlo otros."""
+    try:
+        exe = os.readlink(f"{base}/exe").replace(" (deleted)", "")
+        st = os.stat(f"{base}/exe")
+    except OSError:
+        return False
+    return st.st_uid == 0 and not st.st_mode & 0o022 and os.path.basename(exe)[:15] == comm[:15]      # el núcleo corta el nombre a 15 letras
+
+
+LANZADOR = b'import sys; sys.path.insert(0, sys.argv[1]); sys.argv[0] = "sentinel"; from sentinel.cli import main; sys.exit(main(sys.argv[2:]))'      # el de bin/sentinel
+RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def es_sentinel_en_marcha(pid: str) -> bool:
+    """¿Es este Sentinel ejecutándose? Se exige la orden exacta de su lanzador, con su carpeta, sobre Python: así no basta con nombrarlo."""
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            argv = f.read().split(b"\x00")
+        exe = os.path.basename(os.readlink(f"/proc/{pid}/exe"))
+    except OSError:
+        return False
+    return exe.startswith("python") and argv[1:5] == [b"-I", b"-c", LANZADOR, os.fsencode(RAIZ)]
+
+
+def input_readers(skip: set[str], del_sistema: set[str] = frozenset()) -> list[dict]:
+    """Procesos con un dispositivo de teclado/ratón abierto que no son del sistema gráfico (posible keylogger). Solo informa; nunca detiene procesos.
+
+    `skip`: nombres que el usuario dio por normales. `del_sistema`: nombres que solo valen si el programa es de verdad ese (ver _es_programa_del_sistema)."""
     if not plataforma.tiene_proc():
         return []          # en macOS no hay /dev/input ni /proc: no se puede saber quién lee el teclado con estas herramientas
     found = []
@@ -338,7 +376,8 @@ def input_readers(skip: set[str]) -> list[dict]:
                     continue
                 if tgt.startswith("/dev/input/event") or tgt == "/dev/uinput":
                     comm = open(f"/proc/{d}/comm", encoding="utf-8", errors="replace").read().strip()
-                    if comm not in skip and not _es_systemd_preparando(f"/proc/{d}", comm):
+                    conocido = comm in skip or (comm in del_sistema and _es_programa_del_sistema(f"/proc/{d}", comm))
+                    if not conocido and not _es_systemd_preparando(f"/proc/{d}", comm):
                         found.append({"pid": int(d), "comm": comm, "dev": tgt})
                     break
         except OSError:
@@ -479,12 +518,12 @@ class HostCheck:
                     emit("high", "host", "suid_nuevo", f"Nuevo archivo con permiso SUID/SGID: {p}", key=f"host:suid:{p}")
         # procesos y conexiones
         c = self.cfg
-        skip = set(core.csv(c.get("hostcheck", "input_ok", fallback=""))) | self.allow.procs
+        del_sistema = set(core.csv(c.get("hostcheck", "input_ok", fallback="")))
         for p in proc_scan(core.csv(c.get("hostcheck", "exec_dirs")), [m.lower() for m in core.csv(c.get("hostcheck", "miner_names"))], self.allow.procs):
             if p["kind"] == "reinicio_pendiente" and confianza.programa_de_confianza(p["comm"], p["exe"]):
                 continue
             emit(p["sev"], "host", p["kind"], p["msg"], key=f"host:{p['kind']}:{p['comm']}:{p['exe']}")
-        for r in input_readers(skip):
+        for r in input_readers(self.allow.procs, del_sistema):
             emit("medium", "host", "lector_de_teclado", f"{r['comm']} (PID {r['pid']}) lee directamente el teclado/ratón ({r['dev']}); revisa que sea legítimo", key=f"host:kbd:{r['comm']}", proc=r["comm"])
         ports = {int(x) for x in core.csv(c.get("hostcheck", "suspicious_ports")) if x.isdigit()}
         for s in suspicious_connections(ports, self.allow.procs):
