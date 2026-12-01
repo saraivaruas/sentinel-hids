@@ -880,10 +880,13 @@ class Banner:
         return ["ufw", "prepend", "deny", "from", ip, "to", "any", "comment", "sentinel"], ["ufw", "delete", "deny", "from", ip, "to", "any"]
 
     @staticmethod
-    def _ufw_regla(ip: str) -> str:
-        """De quién es la regla de ufw que ya habla de todo lo que venga de esa IP: «» no hay, «sentinel» la puso Sentinel, «usuario» es de otra persona."""
+    def _ufw_regla(ip: str) -> str | None:
+        """De quién es la regla de ufw que ya habla de todo lo que venga de esa IP: «» no hay, «sentinel» la puso Sentinel, «usuario» es de otra persona.
+        None: no se pudo preguntar a ufw."""
         rc, out = run(["ufw", "show", "added"], 20)
-        for linea in out.splitlines() if rc == 0 else []:
+        if rc != 0:
+            return None
+        for linea in out.splitlines():
             m = re.match(r"ufw (?:allow|deny|reject|limit)(?: in)? from (\S+)(?: to any)?( comment '(.*)')?\s*$", linea.strip())
             try:
                 if m and ipaddress.ip_network(m.group(1), strict=False) == ipaddress.ip_network(ip, strict=False):
@@ -957,21 +960,26 @@ class Banner:
                     repuestos.append(ip)
             return repuestos
 
-    def _release(self, ip: str, be: str) -> None:
+    def _release(self, ip: str, be: str) -> bool:
+        """Quita el bloqueo del cortafuegos. False: ahora no se pudo saber qué hay puesto y hay que volver a intentarlo."""
         if not is_root() or be in ("crowdsec", "firewalld", "none"):
-            return  # CrowdSec y firewalld caducan solos (--duration / --timeout)
-        if be == "ufw" and self._ufw_regla(ip) != "sentinel":
-            return          # ya no está, o ahora es una regla del usuario
+            return True  # CrowdSec y firewalld caducan solos (--duration / --timeout)
+        if be == "ufw":
+            de = self._ufw_regla(ip)
+            if de != "sentinel":          # ya no está, o ahora es una regla del usuario
+                return de is not None or not shutil.which("ufw")
         _, undo = self._cmds(be, ip, 0)
         if undo:
             run(undo, 20)
+        return True
 
     def expire(self) -> list[str]:
         with self._exclusivo():
             gone = []
             for ip, b in list(self.bans.items()):
                 if b["until"] <= now():
-                    self._release(ip, b.get("backend", ""))
+                    if not self._release(ip, b.get("backend", "")):
+                        continue                # sigue en la lista: se reintenta en la próxima vuelta
                     if self.intel:
                         self.intel.ban_released(ip, "caducó", expired=True)
                     gone.append(ip)
