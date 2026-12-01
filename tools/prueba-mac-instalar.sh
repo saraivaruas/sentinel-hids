@@ -130,7 +130,8 @@ rm -f /Library/LaunchDaemons/com.ejemplo.intruso.plist
 
 echo "== instalador .pkg"
 # la clave de firma tiene que viajar en el paquete; sin la de verdad, en estos equipos se usa la de prueba
-CLAVE="$AQUI/packaging/release-key.asc"; [ -f "$CLAVE" ] || cp "$AQUI/tests/datos/firma/clave.asc" "$CLAVE"
+CLAVE="$AQUI/packaging/release-key.asc"
+if [ ! -f "$CLAVE" ]; then cp "$AQUI/tests/datos/firma/clave.asc" "$CLAVE"; trap 'rm -f "$CLAVE"' EXIT; fi      # la de prueba no puede quedar para un paquete real
 comprobar "el .pkg se genera" "$AQUI/packaging/macos/build-pkg.sh"
 PKG="$(ls "$AQUI"/dist/sentinel-*-macos.pkg)"
 installer -pkg "$PKG" -target /; comprobar "macOS instala el .pkg" test $? = 0
