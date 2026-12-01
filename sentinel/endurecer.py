@@ -304,15 +304,59 @@ def _sshd_hay(ctx: Contexto) -> bool:
     return ctx.existe("/etc/ssh/sshd_config") and (ctx.existe("/usr/sbin/sshd") or ctx.existe("/sbin/sshd"))
 
 
-def _ssh_llaves(ctx: Contexto) -> bool:
-    """¿Hay al menos una llave autorizada para entrar por SSH? Sin ella, desactivar las contraseñas dejaría a todos fuera."""
-    for home in glob.glob(ctx.ruta("/home/*")) + [ctx.ruta("/root")] + glob.glob(ctx.ruta("/Users/*")) + [ctx.ruta("/var/root")]:      # las dos últimas, macOS
+LLAVE = re.compile(r"(?:^|\s)(?:sk-)?(?:ssh-ed25519|ssh-rsa|ssh-dss|ecdsa-sha2-[\w-]+)(?:@openssh\.com)?\s+AAAA[0-9A-Za-z+/]{20,}")
+SIN_ENTRADA = ("nologin", "false", "sync", "shutdown", "halt")
+
+
+def _ssh_cuentas(ctx: Contexto) -> list:
+    """[(nombre, carpeta)] de las personas que podrían entrar, sin contar a root."""
+    cuentas, hay_passwd = [], False
+    for linea in ctx.leer("/etc/passwd").splitlines():
+        c = linea.split(":")
+        if len(c) == 7 and c[2].isdigit():
+            hay_passwd = True
+            if c[2] != "0" and c[6].rsplit("/", 1)[-1] not in SIN_ENTRADA and c[5] not in ("", "/", "/nonexistent"):
+                cuentas.append((c[0], c[5]))
+    base = "" if ctx.raiz == "/" else ctx.raiz.rstrip("/")
+    carpetas = [h for h in glob.glob(ctx.ruta("/Users/*")) if os.path.basename(h) != "Shared"] + ([] if hay_passwd else glob.glob(ctx.ruta("/home/*")))      # macOS no las anota en /etc/passwd
+    return cuentas + [(os.path.basename(h), h[len(base):]) for h in carpetas]
+
+
+def _ssh_tiene_llave(ctx: Contexto, carpetas: list) -> bool:
+    """¿Alguna tiene una llave de verdad en authorized_keys? (un archivo con solo comentarios no deja entrar)
+
+    Si no se encontró ninguna y alguna no se puede abrir, no se puede afirmar nada: SinPermiso."""
+    sin_permiso = None
+    for carpeta in carpetas:
         try:
-            if os.path.getsize(os.path.join(home, ".ssh", "authorized_keys")) > 20:
-                return True
-        except OSError:
+            texto = ctx.leer_protegido(carpeta + "/.ssh/authorized_keys")
+        except SinPermiso as e:
+            sin_permiso = e
             continue
+        if any(LLAVE.search(ln) for ln in texto.splitlines() if not ln.lstrip().startswith("#")):
+            return True
+    if sin_permiso:
+        raise sin_permiso
     return False
+
+
+def _ssh_con_clave(ctx: Contexto, nombres: list) -> bool:
+    """¿Alguna de esas cuentas tiene contraseña utilizable? En macOS no hay /etc/shadow: se da por hecho que las personas la tienen."""
+    if not ctx.existe("/etc/shadow"):
+        return bool(nombres) and ctx.existe("/Users")
+    campos = (ln.split(":") for ln in ctx.leer_protegido("/etc/shadow").splitlines())
+    return any(len(c) > 1 and c[0] in nombres and c[1].startswith("$") for c in campos)
+
+
+def _ssh_root_es_la_unica_entrada(ctx: Contexto, root: str, claves: str) -> bool:
+    """Hoy se puede entrar como root y nadie más puede: prohibirlo dejaría sin acceso. `root` y `claves`: PermitRootLogin y PasswordAuthentication vigentes."""
+    root = root or "prohibit-password"
+    if root in ("no", "forced-commands-only"):
+        return False
+    cuentas = _ssh_cuentas(ctx)
+    if _ssh_tiene_llave(ctx, [c for _, c in cuentas]) or (claves != "no" and _ssh_con_clave(ctx, [n for n, _ in cuentas])):
+        return False
+    return _ssh_tiene_llave(ctx, ["/root", "/var/root"]) or (root == "yes" and claves != "no" and _ssh_con_clave(ctx, ["root"]))
 
 
 SSH_INCLUDE_MAX = 16      # el mismo tope de «Include» anidados que sshd
@@ -384,10 +428,12 @@ def _ssh_basico_estado(ctx: Contexto):
     if not _sshd_hay(ctx):
         return NO_APLICA, "no hay servidor SSH instalado"
     pedido = (("PermitRootLogin", "no"), ("X11Forwarding", "no"), ("PermitEmptyPasswords", "no"))
-    v_ssh = _ssh_vigentes(ctx, *(k for k, _ in pedido))
+    v_ssh = _ssh_vigentes(ctx, *(k for k, _ in pedido), "PasswordAuthentication")
     falta = [k for k, v in pedido if _ssh_valor(v_ssh, k) != v]
     if not falta:
         return APLICADA, "SSH ya endurecido"
+    if "PermitRootLogin" in falta and _ssh_root_es_la_unica_entrada(ctx, _ssh_valor(v_ssh, "PermitRootLogin"), _ssh_valor(v_ssh, "PasswordAuthentication")):
+        return BLOQUEADA, "NO se aplica: hoy solo se puede entrar por SSH como root y esta medida lo prohíbe. Crea antes otra cuenta con su llave (o contraseña) y comprueba que entra"
     return PENDIENTE, "falta definir: " + ", ".join(falta) + _ssh_anulan(ctx, v_ssh, falta, "/etc/ssh/sshd_config.d/90-sentinel-endurecer.conf")
 
 
@@ -403,11 +449,12 @@ def _sshd_comprobar(ctx: Contexto):
 def _ssh_llaves_estado(ctx: Contexto):
     if not _sshd_hay(ctx):
         return NO_APLICA, "no hay servidor SSH instalado"
-    v_ssh = _ssh_vigentes(ctx, "PasswordAuthentication")
+    v_ssh = _ssh_vigentes(ctx, "PasswordAuthentication", "PermitRootLogin")
     if _ssh_valor(v_ssh, "PasswordAuthentication") == "no":
         return APLICADA, "SSH ya exige llave"
-    if not _ssh_llaves(ctx):
-        return BLOQUEADA, "NO se aplica: ningún usuario tiene una llave SSH autorizada y te quedarías sin poder entrar. Crea una con «ssh-copy-id» primero"
+    entra_root = _ssh_valor(v_ssh, "PermitRootLogin") not in ("no", "forced-commands-only")      # la llave de root no sirve si root no puede entrar
+    if not _ssh_tiene_llave(ctx, [c for _, c in _ssh_cuentas(ctx)] + (["/root", "/var/root"] if entra_root else [])):
+        return BLOQUEADA, "NO se aplica: nadie que pueda entrar tiene una llave SSH autorizada y te quedarías sin poder entrar. Crea una con «ssh-copy-id» primero"
     anula = _ssh_anulan(ctx, v_ssh, ["PasswordAuthentication"], "/etc/ssh/sshd_config.d/91-sentinel-solo-llaves.conf")
     return PENDIENTE, "SSH todavía acepta contraseñas (las prueban a la fuerza todo el día)" + anula
 
@@ -563,6 +610,10 @@ def aplicar(items: list[Item], ctx: Contexto | None = None, alerter=None) -> dic
     rutas_todas = []
     for it in pend:
         m = it.medida
+        codigo, detalle = m.estado(ctx)             # una medida anterior de la tanda puede haber vuelto esta peligrosa
+        if codigo == BLOQUEADA:
+            res["omitidas"].append((m.id, detalle))
+            continue
         cambios = it.cambios
         if any(c.ruta in rutas_todas for c in cambios):    # otra medida de esta tanda ya escribió ese archivo: se parte de como quedó, para no deshacer lo suyo
             cambios = m.cambios(ctx)

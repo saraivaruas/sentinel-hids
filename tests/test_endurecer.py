@@ -291,6 +291,45 @@ class SshTests(Base):
         self.assertEqual(r["aplicadas"], ["ssh-solo-llaves"]); self.assertIn("PasswordAuthentication no", self.leer("/etc/ssh/sshd_config.d/91-sentinel-solo-llaves.conf"))
         self.assertIn(["sshd", "-t"], self.llamadas); self.assertIn(["systemctl", "reload", "ssh"], self.llamadas)
 
+    LLAVE_BUENA = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ" + "x" * 40 + " ana@pc\n"
+
+    def test_un_authorized_keys_solo_con_comentarios_no_cuenta(self):
+        self.servidor(); self.escribir("/home/ana/.ssh/authorized_keys", "# aqui irá la llave " + self.LLAVE_BUENA + "\n# otra nota bastante larga\n")
+        self.assertEqual(self.estado("ssh-solo-llaves").codigo, en.BLOQUEADA)
+        self.escribir("/home/ana/.ssh/authorized_keys", 'restrict,from="10.0.0.1" ' + self.LLAVE_BUENA)
+        self.assertEqual(self.estado("ssh-solo-llaves").codigo, en.PENDIENTE)
+
+    def cuentas(self, ana="!"):
+        self.escribir("/etc/passwd", "root:x:0:0::/root:/bin/bash\ndaemon:x:1:1::/usr/sbin:/usr/sbin/nologin\nana:x:1000:1000::/home/ana:/bin/bash\n")
+        self.escribir("/etc/shadow", f"root:$6$abc$def:1::::::\nana:{ana}:1::::::\n")
+
+    def test_no_prohibe_root_si_es_la_unica_forma_de_entrar(self):
+        self.servidor(); self.cuentas(); self.escribir("/root/.ssh/authorized_keys", self.LLAVE_BUENA)
+        i = self.estado("ssh-basico")
+        self.assertEqual(i.codigo, en.BLOQUEADA); self.assertIn("solo se puede entrar por SSH como root", i.detalle)
+        os.remove(os.path.join(self.raiz, "root/.ssh/authorized_keys")); self.escribir("/etc/ssh/sshd_config", "PermitRootLogin yes\n")
+        self.assertEqual(self.estado("ssh-basico").codigo, en.BLOQUEADA)                       # root entra con contraseña y nadie más puede
+
+    def test_si_otra_persona_puede_entrar_se_puede_prohibir_root(self):
+        self.servidor(); self.cuentas(); self.escribir("/root/.ssh/authorized_keys", self.LLAVE_BUENA); self.escribir("/home/ana/.ssh/authorized_keys", self.LLAVE_BUENA)
+        self.assertEqual(self.estado("ssh-basico").codigo, en.PENDIENTE)
+        os.remove(os.path.join(self.raiz, "home/ana/.ssh/authorized_keys")); self.cuentas(ana="$6$abc$def")
+        self.assertEqual(self.estado("ssh-basico").codigo, en.PENDIENTE)                       # ana entra con su contraseña
+        self.escribir("/etc/ssh/sshd_config", "PasswordAuthentication no\n")
+        self.assertEqual(self.estado("ssh-basico").codigo, en.BLOQUEADA)                       # sin contraseñas ya no puede
+
+    def test_una_carpeta_sobrante_sin_cuenta_no_cuenta(self):
+        self.servidor(); self.cuentas(); self.escribir("/home/viejo/.ssh/authorized_keys", self.LLAVE_BUENA)
+        self.assertEqual(self.estado("ssh-solo-llaves").codigo, en.BLOQUEADA)
+
+    def test_en_la_misma_tanda_no_se_aplican_las_dos_si_dejarian_fuera(self):
+        self.servidor(); self.cuentas(ana="$6$abc$def"); self.escribir("/root/.ssh/authorized_keys", self.LLAVE_BUENA)
+        self.escribir("/etc/ssh/sshd_config", "Include /etc/ssh/sshd_config.d/*.conf\n")
+        items = en.plan("estricto", ["ssh-basico", "ssh-solo-llaves"], ctx=self.ctx())
+        self.assertEqual([i.codigo for i in items], [en.PENDIENTE, en.PENDIENTE])              # por separado, cada una es segura
+        r = en.aplicar(items, self.ctx())
+        self.assertEqual(r["aplicadas"], ["ssh-basico"]); self.assertEqual([m for m, _ in r["omitidas"]], ["ssh-solo-llaves"])
+
     def test_si_sshd_rechaza_la_configuracion_se_deshace_sola(self):
         self.servidor(); self.fallar[("sshd", "-t")] = (1, "Bad configuration option")
         r = en.aplicar(en.plan("basico", ["ssh-basico"], ctx=self.ctx()), self.ctx())
