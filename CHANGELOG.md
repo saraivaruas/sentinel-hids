@@ -4,6 +4,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+### Corregido
+- **Falsa alarma «decodificadores anidados» en librerías legítimas:** un mismo decodificador repetido (como `strrev` dentro de `strrev`, que usa PhpSpreadsheet en `NumberFormatter.php`) se marcaba como puerta trasera crítica. Ahora hacen falta al menos dos decodificadores distintos, que es lo que hace el código ofuscado real. 1 prueba nueva.
+
 ## [2.12.5] - 2026-12-01
 
 Corrige los demás fallos hallados en la auditoría de la 2.12.3 y los que aparecieron al revisar esos arreglos. Se recomienda actualizar.
