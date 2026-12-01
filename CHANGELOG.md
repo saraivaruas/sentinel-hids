@@ -8,6 +8,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 Versión para que la página «Endurecimiento» muestre el estado real de cada equipo.
 
+### Seguridad
+- **Bloqueos y alertas fabricados desde el registro:** un texto preparado podía hacer bloquear una dirección ajena, inventar avisos o no contar los intentos del atacante. SSH se atiende solo si lo escribe `sshd` como administrador, los bloqueos del cortafuegos solo si los anota el kernel, y la dirección es la que añade `sshd` al final de la línea. 6 pruebas nuevas.
+
 ### Corregido
 - **Endurecimiento, SSH «pendiente» para siempre:** la medida leía el archivo principal antes que los incluidos. En Ubuntu, con `Include` arriba y `X11Forwarding yes` más abajo, seguía pendiente aunque SSH ya usara `no`. Ahora la configuración se lee en el mismo orden que `sshd` (gana el primer valor y los bloques `Match` no cuentan). Si el `Include` falta, los archivos sueltos ya no se dan por buenos. 5 pruebas nuevas.
 - La prueba de endurecimiento en macOS usaba un `sshd_config` vacío; ahora incluye `sshd_config.d`, como en un Mac real.
