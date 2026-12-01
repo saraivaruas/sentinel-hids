@@ -70,7 +70,7 @@ class NombresRarosTests(unittest.TestCase):
         with mock.patch.object(monitor.subprocess, "Popen", falso):
             m._watch(["/w"], lambda ruta: True)
         self.assertEqual(vistos, ["/w/" + RARO, "/w/b"])
-        m.procs[0].wait()
+        self.assertEqual(m.procs, [])                       # al terminar se retira de la lista
 
     def test_imprimirlo_en_la_terminal_no_falla(self):
         salida = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")

@@ -49,10 +49,14 @@ class Monitor:
         cmd = ["inotifywait", "-m", "-q", "-e", "close_write,create,delete,move,attrib", "--format", "%w%f", *args]
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="surrogateescape")
         self.procs.append(p)
-        for ln in p.stdout:  # type: ignore[union-attr]
-            path = ln.rstrip("\n")
-            if keep(path):
-                self.q.put(path)
+        try:
+            for ln in p.stdout:  # type: ignore[union-attr]
+                path = ln.rstrip("\n")
+                if keep(path):
+                    self.q.put(path)
+        finally:
+            p.wait()                     # inotifywait terminó: «_guard» avisa y lo vuelve a arrancar
+            self.procs.remove(p)
 
     def _sondeo(self, keep) -> None:
         """Vigilancia en vivo sin inotify (macOS): cada pocos segundos compara los metadatos de lo vigilado y encola lo que cambió."""
@@ -85,10 +89,11 @@ class Monitor:
         files = {r for r in roots if r not in dirs}
         parents = sorted({os.path.dirname(f) for f in files})
 
+        vigilar = lambda args, keep: threading.Thread(target=self._guard, args=("de archivos en vivo (si se repite, revisa fs.inotify.max_user_watches)", lambda: self._watch(args, keep)), daemon=True).start()
         if dirs:
-            threading.Thread(target=self._watch, args=(["-r", *dirs], ok), daemon=True).start()
+            vigilar(["-r", *dirs], ok)
         if parents:
-            threading.Thread(target=self._watch, args=(parents, lambda p: p in files and ok(p)), daemon=True).start()
+            vigilar(parents, lambda p: p in files and ok(p))
         threading.Thread(target=self._consume, daemon=True).start()
         return True
 
@@ -111,13 +116,25 @@ class Monitor:
 
     # ---------- hilos
     def _guard(self, name: str, fn) -> None:
+        """Mantiene en marcha un vigilante. Si se detiene o falla se avisa: callado, parecería que sigue vigilando.
+
+        `fn` devuelve False si no puede funcionar en este equipo (ya lo avisó) y «cambio» si pide arrancar de nuevo a propósito."""
+        caidas: list[float] = []
         while not self.stop.is_set():
             try:
-                fn()
+                resultado, motivo = fn(), "se detuvo"
             except Exception as e:
-                self.alerter.emit("low", "monitor", "error", f"El módulo {name} falló ({type(e).__name__}); se reinicia", key=f"mon:err:{name}")
-            if not self.stop.wait(5):
-                continue
+                resultado, motivo = None, f"falló ({type(e).__name__})"
+            if self.stop.is_set():
+                return
+            if resultado not in (False, "cambio"):
+                ahora = time.time()
+                caidas = [x for x in caidas if ahora - x < 600] + [ahora]
+                grave = len(caidas) >= 3
+                self.alerter.emit("high" if grave else "medium", "monitor", "error", f"El módulo {name} {motivo}; se reinicia" + (" (lleva varias caídas seguidas: puede que no esté vigilando)" if grave else ""),
+                                  key=f"mon:err:{name}:{grave}")
+            if self.stop.wait(60 if resultado is False or len(caidas) >= 3 else 5):
+                return
 
     def _on_term(self, *a) -> None:
         """Con PIN configurado, una orden de detener sin autorización no apaga Sentinel: avisa de inmediato y sigue vigilando.
@@ -206,8 +223,8 @@ class Monitor:
                 last_deep = t
                 try:
                     self.fim.scan(deep=True); self.host.run(deep=True)
-                except Exception:
-                    pass
+                except Exception as e:
+                    self.alerter.emit("medium", "monitor", "error", f"La revisión profunda diaria falló ({type(e).__name__})", key="mon:err:profunda")
             self.stop.wait(min(10, every))
         for p in self.procs:
             p.terminate()

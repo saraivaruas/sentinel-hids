@@ -262,16 +262,15 @@ class PacketWatcher:
             self.refresh_known()
             self.handle(p, t)
 
-    def run(self, stop=lambda: False) -> None:
-        """Bucle de captura. Termina si no hay permiso o la captura no está disponible."""
+    def run(self, stop=lambda: False):
+        """Bucle de captura. Devuelve False si no hay permiso o la captura no está disponible y «cambio» si hay que arrancarla en otra interfaz."""
         if plataforma.ES_MAC:
-            self._run_mac(stop)
-            return
+            return self._run_mac(stop)
         try:
             s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.ntohs(ETH_P_ALL))
         except (AttributeError, PermissionError, OSError) as e:
             self._no_disponible(e)
-            return
+            return False
         s.settimeout(1.0)
         try:
             s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8 << 20)
@@ -310,14 +309,14 @@ class PacketWatcher:
                 return valor.strip()
         return "en0"
 
-    def _run_mac(self, stop) -> None:
+    def _run_mac(self, stop):
         fija = self.cfg.get("packets", "interface", fallback="")
         iface = fija or self.interfaz_mac()
         try:
             captura = bpf.Captura(iface)
         except (ImportError, OSError) as e:
             self._no_disponible(e)
-            return
+            return False
         self.stats.update(activo=True, motivo="")
         self.guardar_estado()
         last = revisada = time.time()
@@ -333,9 +332,10 @@ class PacketWatcher:
                     revisada = t
                     self.local = self._local_addrs()          # cambiar de red cambia las direcciones propias
                     if not fija and self.interfaz_mac() != iface:
-                        break                                 # cambió la salida a la red: el monitor vuelve a arrancar la captura
+                        return "cambio"                       # cambió la salida a la red: el monitor vuelve a arrancar la captura
         except OSError as e:
             self._no_disponible(e)
+            return False
         finally:
             captura.cerrar()
         self.stats["activo"] = False
