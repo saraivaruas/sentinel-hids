@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Corregido
+- **Los señuelos de Linux no podían escribir su registro:** `/var/log/sentinel` no dejaba pasar a su usuario, así que un toque no quedaba anotado ni avisaba. Ahora puede pasar hasta su carpeta, sin listar ni leer lo demás (como en macOS). 1 prueba nueva y una comprobación en la prueba del paquete.
 - **Restaurar el cortafuegos perdía bloqueos:** la copia traía bloqueos caducados y perdía los nuevos, y con `iptables` un reinicio volvía a las reglas deshechas. Ahora se guardan las reglas y se reponen los bloqueos vigentes. `restaurar --pendiente` sin nada pendiente ya no toca nada. 2 pruebas nuevas.
 - **La contraseña del correo o la clave de la IA se enviaban a un servidor nuevo** sin volver a pedirlas. Ahora, si cambia el servidor de correo (o se quita el cifrado) o la dirección de la API, se borran y hay que escribirlas otra vez. 2 pruebas nuevas.
 - **Un destinatario con salto de línea dejaba la configuración ilegible.** Ahora ningún ajuste acepta saltos de línea ni caracteres de control. 1 prueba nueva.
