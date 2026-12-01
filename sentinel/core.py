@@ -475,6 +475,21 @@ class Event:
         return f"[{self.ts[11:19]}] {SEV_ES[self.sev]:>7} · {self.source}/{self.kind} · {self.msg}"
 
 
+def valor_de_lista(tipo: str, valor: str) -> bool:
+    """¿Se puede añadir tal cual a la lista blanca? Es una lista separada por comas en un archivo de texto: un nombre de proceso (que elige
+    quien lo ejecuta) con una coma o un salto de línea colaría varias entradas, o ajustes enteros."""
+    if not valor or valor != valor.strip() or len(valor) > 300 or "," in valor or any(ord(c) < 32 or ord(c) == 127 for c in valor):
+        return False
+    if tipo == "port":
+        return valor.isdigit() and 1 <= int(valor) <= 65535
+    if tipo == "ip":
+        try:
+            ipaddress.ip_network(valor, strict=False)
+        except ValueError:
+            return False
+    return True
+
+
 class Allow:
     """Listas blancas: IPs/redes, procesos, puertos y rutas que no deben generar alertas ni bloqueos."""
 

@@ -620,6 +620,9 @@ def cmd_allow(a) -> int:
     if not os.path.exists(path):
         print(f"No existe {path}; copia etc/sentinel.conf.example", file=sys.stderr)
         return 1
+    if not core.valor_de_lista(a.tipo, a.valor):
+        print(f"No se agregó: {a.valor!r} no es un solo valor válido de tipo «{a.tipo}» (sin comas ni saltos de línea)", file=sys.stderr)
+        return 1
     _cambio_propio_de_config()
     key = {"ip": "ips", "proc": "procs", "port": "ports", "path": "paths"}[a.tipo]
     txt = open(path, encoding="utf-8").read()

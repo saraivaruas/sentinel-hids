@@ -8,6 +8,13 @@ from . import core
 
 def args_for(e: dict) -> list[str] | None:
     """Argumentos de `sentinel` que aceptan este evento, o None si no corresponde."""
+    args = _args(e)
+    if args and args[0] == "allow" and not core.valor_de_lista(args[1], args[2]):
+        return None                           # el nombre lo elige quien ejecuta el programa: así no se acepta nada
+    return args
+
+
+def _args(e: dict) -> list[str] | None:
     kind, data = e.get("kind"), e.get("data") or {}
     if e.get("source") == "host":
         if kind in ("puerto_nuevo", "puerto_expuesto"):
