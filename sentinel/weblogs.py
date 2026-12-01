@@ -25,9 +25,18 @@ FORMULARIO = re.compile(r"login|signin|sign-in|wp-login|xmlrpc|password")      #
 RECHAZO = (400, 401, 403, 422, 429)
 
 
-def _acceso_fallido(path: str, status: int) -> bool:
-    """¿Esa petición de inicio de sesión salió mal? Las que funcionan (201, 204, redirecciones, o 200 en una API de sesión o «token») no cuentan."""
-    return status in RECHAZO or (status == 200 and bool(FORMULARIO.search(path.split("?")[0])))
+SIEMPRE_200 = re.compile(r"wp-login\.php|xmlrpc\.php")
+DE_API = re.compile(r"/api/|/auth/")                      # aquí un 200 es un acceso correcto
+REDIRIGE_MAS = 3          # muchas aplicaciones redirigen tanto si falla como si entra: hacen falta estas veces más intentos
+
+
+def _acceso(path: str, status: int) -> str:
+    """Qué dice una petición de inicio de sesión: «web_login» (falló), «web_login_redir» (no se sabe) o «» (funcionó)."""
+    ruta = path.split("?")[0]
+    formulario = bool(FORMULARIO.search(ruta))
+    if status in RECHAZO or (status == 200 and formulario and (SIEMPRE_200.search(ruta) or not DE_API.search(ruta))):
+        return "web_login"
+    return "web_login_redir" if status in (302, 303) and formulario else ""
 
 
 ESCANERES = re.compile(r"sqlmap|nikto|nmap|masscan|zgrab|dirbuster|gobuster|wpscan|nuclei|acunetix|nessus|openvas|havij|hydra|fuzz faster|ffuf|feroxbuster|burp|w3af|netsparker|metasploit|jaeles", re.I)
@@ -59,8 +68,8 @@ def classify(r: dict) -> list[str]:
         out.append("web_escaner")
     if SONDEO.search(p) and st in (401, 403, 404, 405, 301, 302) and r["method"] == "GET":
         out.append("web_sondeo")
-    if r["method"] == "POST" and LOGIN.search(p) and _acceso_fallido(p, st):
-        out.append("web_login")
+    if r["method"] == "POST" and LOGIN.search(p) and _acceso(p, st):
+        out.append(_acceso(p, st))
     if st == 404 and not out:
         out.append("web_404")
     return out
@@ -99,13 +108,15 @@ class WebWatch:
         fired = []
         for kind in classify(r):
             n = self._count(r["ip"], kind, t)
-            limit = {"web_rce": 1, "web_escaner": 1, "web_404": self.n404, "web_login": self.nlogin, "web_sondeo": self.nsondeo}.get(kind, self.nattack)
-            if self.intel and kind != "web_404":
+            limit = {"web_rce": 1, "web_escaner": 1, "web_404": self.n404, "web_login": self.nlogin, "web_login_redir": self.nlogin * REDIRIGE_MAS,
+                     "web_sondeo": self.nsondeo}.get(kind, self.nattack)
+            if self.intel and kind not in ("web_404", "web_login_redir"):          # una redirección suelta puede ser alguien entrando
                 self.intel.attempt(r["ip"], kind, port=80, proto="tcp", detail=f"{r['method']} {r['raw'][:120]} → {r['status']}")
             if n >= limit and t - self.fired.get((r["ip"], kind), 0) > self.win:
                 self.fired[(r["ip"], kind)] = t
-                fired.append(kind)
-                self._alert(r, kind, n)
+                tipo = "web_login" if kind == "web_login_redir" else kind
+                fired.append(tipo)
+                self._alert(r, tipo, n)
         return fired
 
     LABEL = {"web_rce": "intento de ejecutar comandos", "web_sqli": "inyección SQL", "web_traversal": "salir de la carpeta del sitio (../)", "web_xss": "inyección de scripts (XSS)",

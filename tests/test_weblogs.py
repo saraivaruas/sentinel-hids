@@ -110,6 +110,18 @@ class AccesosCorrectosTests(unittest.TestCase):
         for ruta, estado in (("/api/auth/refresh", 200), ("/api/session", 200), ("/oauth/token", 200), ("/auth/callback", 204), ("/api/sessions", 201), ("/login", 302), ("/wp-login.php", 302), ("/api/auth", 500)):
             self.assertNotIn("web_login", self.tipos(ruta, estado), (ruta, estado))
 
+    def test_un_200_de_una_api_de_acceso_es_un_acceso_correcto(self):
+        for ruta in ("/api/auth/login", "/auth/login", "/api/login", "/api/v1/password"):
+            self.assertEqual([t for t in self.tipos(ruta, 200) if t.startswith("web_login")], [], ruta)
+
+    def test_las_redirecciones_cuentan_pero_con_el_triple_de_margen(self):
+        e = Env(); self.addCleanup(e.close)
+        banner = m.Mock()
+        w = weblogs.WebWatch(e.cfg, e.alerter, e.allow, banner)
+        linea = '203.0.113.9 - - [01/Dec/2026:10:00:00 -0300] "POST /login HTTP/1.1" 302 10 "-" "Mozilla"'
+        disparos = [w.feed(linea, 1000 + i) for i in range(w.nlogin * 3)]
+        self.assertFalse(any(disparos[:-1])); self.assertEqual(disparos[-1], ["web_login"]); self.assertEqual(banner.ban.call_count, 1)
+
     def test_los_intentos_rechazados_se_siguen_contando(self):
         for ruta, estado in (("/api/auth", 401), ("/api/session", 403), ("/oauth/token", 400), ("/api/login", 422), ("/auth", 429), ("/login", 200), ("/wp-login.php", 200), ("/xmlrpc.php", 200)):
             self.assertIn("web_login", self.tipos(ruta, estado), (ruta, estado))
