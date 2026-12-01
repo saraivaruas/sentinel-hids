@@ -112,6 +112,18 @@ def cmd_events(a) -> int:
     return 0
 
 
+def cmd_despedida(a) -> int:
+    if not core.is_root():
+        print("Necesita administrador.", file=sys.stderr); return 1
+    from . import despedida
+    try:
+        lineas = despedida.despedir(build()[3])
+    except OSError as err:
+        print(f"No pude dejar a salvo las copias: {err}", file=sys.stderr); return 1
+    print("\n".join(lineas))
+    return 0
+
+
 def cmd_bans(a) -> int:
     cfg, al, allow, banner = build()
     if core.is_root():
@@ -775,7 +787,7 @@ def _senuelos_mac(a) -> int:
 def _protected(a) -> bool:
     """¿Este comando debilita o cambia la protección? Entonces exige el PIN (si hay uno)."""
     n = a.fn.__name__
-    if n in ("cmd_allow", "cmd_config", "cmd_baseline", "cmd_detener", "cmd_aprender", "cmd_resolver"):
+    if n in ("cmd_allow", "cmd_config", "cmd_baseline", "cmd_detener", "cmd_aprender", "cmd_resolver", "cmd_despedida"):
         return True
     if (n == "cmd_trabajo" and a.accion == "iniciar") or (n == "cmd_excepciones" and a.accion == "claude") or (n == "cmd_historial" and a.accion == "borrar"):
         return True
@@ -788,7 +800,7 @@ def gate(a) -> int | None:
     """None = puede seguir. Si hay PIN y no se demuestra, devuelve el código de salida."""
     if not core.is_root() or not pin.required() or not _protected(a):
         return None
-    if a.fn.__name__ == "cmd_baseline" and a.action == "accept" and pin.stop_authorized():
+    if (a.fn.__name__ == "cmd_despedida" or (a.fn.__name__ == "cmd_baseline" and a.action == "accept")) and pin.stop_authorized():
         return None                          # la actualización del paquete ya verificó el PIN hace un momento: no se pregunta dos veces
     given = pin.next_stdin_line() if a.pin_stdin else pin.ask()
     _last_given[0] = given or ""
@@ -1046,6 +1058,7 @@ def main(argv=None) -> int:
     s.add_argument("--json", action="store_true"); s.add_argument("--quiet", action="store_true", help="sin notificaciones"); s.add_argument("--watchdog", action="store_true", help="avisa si el monitor dejó de latir"); s.set_defaults(fn=cmd_scan)
     s = sub.add_parser("baseline", help="crea o actualiza la referencia de integridad"); s.add_argument("action", choices=["init", "accept", "host"]); s.add_argument("paths", nargs="*"); s.set_defaults(fn=cmd_baseline)
     s = sub.add_parser("events", help="muestra eventos"); s.add_argument("-n", type=int, default=30); s.add_argument("--horas", type=int, default=24); s.add_argument("--min", default="info", choices=list(core.SEV)); s.set_defaults(fn=cmd_events)
+    s = sub.add_parser("despedida", help="lo usan los desinstaladores: quita los bloqueos y guarda las copias para deshacer los cambios"); s.set_defaults(fn=cmd_despedida)
     s = sub.add_parser("bans", help="lista, agrega o quita bloqueos"); s.add_argument("action", nargs="?", default="list", choices=["list", "ban", "unban"]); s.add_argument("ip", nargs="?"); s.add_argument("--horas", type=int, default=24); s.add_argument("--motivo", default=""); s.set_defaults(fn=cmd_bans)
     s = sub.add_parser("attackers", help="lista los atacantes registrados con su riesgo"); s.add_argument("--q", default=""); s.add_argument("-n", type=int, default=30); s.set_defaults(fn=cmd_attackers)
     s = sub.add_parser("attacker", help="expediente de una IP, explicado de forma sencilla"); s.add_argument("ip"); s.add_argument("--tecnico", action="store_true", help="datos sin explicaciones"); s.set_defaults(fn=cmd_attacker)

@@ -6,6 +6,8 @@ set -euo pipefail
 SB="$(command -v sentinel || true)"
 if [ -n "$SB" ] && ! "$SB" pin verificar; then echo "Sentinel está protegido con PIN: no se desinstala sin el PIN correcto." >&2; exit 1; fi
 systemctl disable --now sentinel-monitor.service sentinel-honeypot.service sentinel-scan.timer sentinel-report.timer sentinel-equipo.timer sentinel-identidad.timer sentinel-update.timer 2>/dev/null || true
+# con el vigilante ya detenido: se quitan los bloqueos y se dejan a salvo las copias para deshacer los cambios
+[ -z "$SB" ] || "$SB" despedida || echo "Aviso: no se pudieron quitar los bloqueos o guardar las copias; revisa /var/lib/sentinel antes de borrarlo." >&2
 rm -f /etc/systemd/system/sentinel-*.service /etc/systemd/system/sentinel-*.timer /usr/local/bin/sentinel /etc/logrotate.d/sentinel
 rm -rf /opt/sentinel
 rm -f /usr/share/applications/sentinel.desktop /usr/share/icons/hicolor/scalable/apps/sentinel.svg

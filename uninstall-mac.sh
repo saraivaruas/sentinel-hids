@@ -13,6 +13,8 @@ if [ -x "$DEST/bin/sentinel" ]; then
   fi
   instalado "from sentinel import servicio; sys.exit(1 if servicio.detener() else 0)" || { echo "No pude detener Sentinel." >&2; exit 1; }
 fi
+# con Sentinel ya detenido: se quitan los bloqueos y se dejan a salvo las copias para deshacer los cambios
+if [ -x "$DEST/bin/sentinel" ]; then "$DEST/bin/sentinel" despedida || echo "Aviso: no se pudieron guardar las copias para deshacer los cambios; revisa /var/lib/sentinel antes de borrarlo." >&2; fi
 for u in $(ps -axo uid=,command= | awk '/\/opt\/sentinel\/bin\/sentinel-barra/ {print $1}' | sort -u); do
   launchctl bootout "gui/$u/io.github.saraivaruas.sentinel.barra" >/dev/null 2>&1 || true
 done
