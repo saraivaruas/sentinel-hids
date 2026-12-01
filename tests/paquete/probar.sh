@@ -25,6 +25,10 @@ PY
 ok "módulos importables y el redactor de IA oculta IPs"
 su -s /bin/sh sentinel -c 'echo prueba >> /var/log/sentinel/decoy/prueba' && rm /var/log/sentinel/decoy/prueba && ok "los señuelos pueden escribir su registro" || fallo "los señuelos no pueden escribir su registro"
 su -s /bin/sh sentinel -c 'ls /var/log/sentinel' >/dev/null 2>&1 && fallo "el usuario de los señuelos puede listar los registros" || ok "los señuelos no pueden listar los registros"
+if command -v logrotate >/dev/null; then
+  echo x > /var/log/sentinel/decoy/honeypot.jsonl; chown sentinel:sentinel /var/log/sentinel/decoy/honeypot.jsonl
+  logrotate -f -s /tmp/rotado /etc/logrotate.d/sentinel && [ -e /var/log/sentinel/decoy/honeypot.jsonl.1.gz -o -e /var/log/sentinel/decoy/honeypot.jsonl.1 ] && ok "el registro de los señuelos se rota" || fallo "no se rota el registro de los señuelos"
+fi
 echo "== actualizar sin perder la configuración"
 echo "# MARCA-DEL-USUARIO" >> /etc/sentinel/sentinel.conf
 echo "clave-smtp" > /etc/sentinel/smtp.pass; chmod 600 /etc/sentinel/smtp.pass

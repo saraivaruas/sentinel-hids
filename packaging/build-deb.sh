@@ -22,7 +22,16 @@ install -m 644 "$AQUI/sentinel/ui/icon.svg" "$P/usr/share/icons/hicolor/scalable
 mkdir -p "$P/usr/share/sentinel"
 sed 's/^desktop_user = .*/desktop_user =/' "$AQUI/etc/sentinel.conf.example" > "$P/usr/share/sentinel/sentinel.conf.example"
 cat > "$P/etc/logrotate.d/sentinel" <<'EOF'
-/var/log/sentinel/events.jsonl /var/log/sentinel/decoy/honeypot.jsonl {
+/var/log/sentinel/events.jsonl {
+    weekly
+    rotate 8
+    compress
+    missingok
+    notifempty
+    copytruncate
+}
+/var/log/sentinel/decoy/honeypot.jsonl {
+    su sentinel sentinel
     weekly
     rotate 8
     compress

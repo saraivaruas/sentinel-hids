@@ -149,7 +149,16 @@ do_ install -d -m 751 -o root -g adm /var/log/sentinel          # el usuario de 
 do_ install -d -m 770 -o root -g sentinel /var/log/sentinel/decoy
 [ -d /usr/share/polkit-1/actions ] && do_ install -m 644 "$AQUI/packaging/polkit/org.sentinel.policy" /usr/share/polkit-1/actions/org.sentinel.policy || true
 do_ install -m 644 /dev/stdin /etc/logrotate.d/sentinel <<'EOF'
-/var/log/sentinel/events.jsonl /var/log/sentinel/decoy/honeypot.jsonl {
+/var/log/sentinel/events.jsonl {
+    weekly
+    rotate 8
+    compress
+    missingok
+    notifempty
+    copytruncate
+}
+/var/log/sentinel/decoy/honeypot.jsonl {
+    su sentinel sentinel
     weekly
     rotate 8
     compress
