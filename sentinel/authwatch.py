@@ -8,9 +8,14 @@ import subprocess
 
 from . import core, plataforma
 
-RE_FAIL = re.compile(r"Failed (?:password|publickey|keyboard-interactive/pam) for (?:invalid user )?(\S+) from (\S+)")
-RE_INVALID = re.compile(r"Invalid user (\S*) from (\S+)")
-RE_ACCEPT = re.compile(r"Accepted (\S+) for (\S+) from (\S+)")
+# El nombre de usuario lo escribe quien intenta entrar y admite espacios: por eso cada patrón va anclado al principio y al final,
+# y la dirección es siempre la ÚLTIMA «from IP», la que añade sshd. Así «x from 8.8.8.8» no carga los fallos a otro.
+FIN_SSH = r"(?: \[preauth\])?$"
+RE_FAIL = re.compile(r"^Failed (?:password|publickey|keyboard-interactive/pam) for (?:invalid user )?(.*) from (\S+) port \d+ ssh2(?:: [\w-]+ \S+(?: ID .*)?)?" + FIN_SSH)
+RE_INVALID = re.compile(r"^Invalid user (.*) from (\S+?)(?: port \d+)?" + FIN_SSH)
+RE_ACCEPT = re.compile(r"^Accepted (\S+) for (.+?) from (\S+) port \d+ ssh2(?::.*)?$")
+PROGRAMAS_SSH = ("sshd", "sshd-session", "sshd-auth")
+PROGRAMAS_CLAVE = ("sudo", "su", "pkexec")
 RE_PREAUTH = re.compile(r"(?:Connection closed by|Disconnected from|Connection reset by) (?:authenticating user \S+ |invalid user \S+ )?(\S+) port \d+ \[preauth\]")
 RE_SUDO_FAIL = re.compile(r"(\S+)\s*: (\d+) incorrect password attempts?")
 RE_SUDO_ROOT = re.compile(r"(\S+)\s*: .*USER=root ; COMMAND=(.*)")
@@ -38,6 +43,22 @@ def mensaje_mac(linea: str) -> tuple[str, str] | None:
     return ident, msg
 
 
+def origen(r: dict) -> str:
+    """De quién es de verdad una entrada del journal: «kernel», «sshd», «sudo», «su», «pkexec» o «» (no se tiene en cuenta).
+
+    El texto y la etiqueta (SYSLOG_IDENTIFIER) los elige quien escribe: cualquiera puede fingir un fallo de SSH con `logger`.
+    Los campos que empiezan por «_» los pone el propio journal. SSH provoca bloqueos, así que además tiene que venir de root."""
+    if r.get("_TRANSPORT") == "kernel":
+        return "kernel"
+    programa = r.get("_COMM") or r.get("SYSLOG_IDENTIFIER")          # un proceso muy breve puede terminar antes de que el journal anote su nombre
+    if programa in PROGRAMAS_SSH:
+        return "sshd" if str(r.get("_UID")) == "0" else ""
+    if programa in PROGRAMAS_CLAVE:                                  # sudo y su se anotan con el usuario que los llama; solo generan avisos
+        exe = r.get("_EXE")
+        return programa if not exe or str(exe).startswith(("/usr/", "/bin/", "/sbin/")) else ""
+    return ""
+
+
 class AuthWatch:
     def __init__(self, cfg, alerter: core.Alerter, allow: core.Allow, banner: core.Banner, intel=None):
         self.cfg, self.alerter, self.allow, self.banner, self.intel = cfg, alerter, allow, banner, intel
@@ -63,18 +84,21 @@ class AuthWatch:
     def handle(self, ident: str, msg: str, t: float | None = None, kernel: bool = False) -> None:
         """Procesa una línea del journal (se puede probar con texto de ejemplo)."""
         t = t if t is not None else core.now()
-        if kernel or msg.startswith("[UFW BLOCK]") or "[UFW BLOCK]" in msg:
+        if kernel:                      # solo el kernel anota bloqueos del cortafuegos: ese texto en otra entrada no significa nada
             m = RE_UFW.search(msg)
             if m and m.group(3):
                 self._portscan(m.group(1), int(m.group(3)), t)
             return
-        m = RE_FAIL.search(msg) or RE_INVALID.search(msg)
+        ssh = ident in PROGRAMAS_SSH
+        m = (RE_FAIL.match(msg) or RE_INVALID.match(msg)) if ssh else None
+        if m and "-CERT " in msg and msg.count(" from ") > 1:
+            return                      # un certificado trae texto libre detrás: no se puede saber cuál es la dirección real
         if m:
             user, ip = m.group(1), m.group(2)
             kind = "ssh_usuario_invalido" if ("invalid user" in msg.lower() or RE_INVALID.search(msg)) else "ssh_llave" if "publickey" in msg else "ssh_clave"
             self._fail(ip, user, t, kind, msg[:120])
             return
-        m = RE_ACCEPT.search(msg)
+        m = RE_ACCEPT.match(msg) if ssh else None
         if m:
             meth, user, ip = m.groups()
             recent = [x for x in self.fails.get(ip, ()) if t - x <= self.win]
@@ -86,11 +110,11 @@ class AuthWatch:
                 self.alerter.emit("low", "auth", "acceso_externo", f"Ingreso de «{user}» desde una IP pública: {ip} ({meth})", key=f"auth:ext:{user}:{ip}", ip=ip)
             return
         m = RE_SUDO_FAIL.search(msg)
-        if m and ident in ("sudo", "su", "pkexec", ""):
+        if m and ident in PROGRAMAS_CLAVE:
             self.alerter.emit("medium", "auth", "sudo_fallido", f"«{m.group(1)}» falló {m.group(2)} veces la clave de sudo", key=f"auth:sudo:{m.group(1)}:{int(t // 3600)}")
             return
         m = RE_SU_FAIL.search(msg)
-        if m:
+        if m and ident == "su":
             self._su_fallido(m.group(1), m.group(2), t)
             return
         m = RE_SU_FAIL_MAC.search(msg)
@@ -123,7 +147,7 @@ class AuthWatch:
         if plataforma.ES_MAC:
             self._follow_mac(stop)
             return
-        cmd = ["journalctl", "-f", "-n", "0", "-o", "json", "--output-fields=MESSAGE,SYSLOG_IDENTIFIER,_TRANSPORT"]
+        cmd = ["journalctl", "-f", "-n", "0", "-o", "json", "--output-fields=MESSAGE,SYSLOG_IDENTIFIER,_TRANSPORT,_COMM,_UID,_EXE"]
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         try:
             for ln in p.stdout:  # type: ignore[union-attr]
@@ -133,9 +157,9 @@ class AuthWatch:
                     r = json.loads(ln)
                 except ValueError:
                     continue
-                msg = r.get("MESSAGE")
-                if isinstance(msg, str):
-                    self.handle(r.get("SYSLOG_IDENTIFIER", ""), msg, kernel=r.get("_TRANSPORT") == "kernel")
+                msg, quien = r.get("MESSAGE"), origen(r)
+                if quien and isinstance(msg, str):
+                    self.handle(quien, msg, kernel=quien == "kernel")
         finally:
             p.terminate()
 
