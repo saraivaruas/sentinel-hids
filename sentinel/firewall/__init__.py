@@ -55,12 +55,27 @@ def pick(name: str = "auto"):
     return iptables if iptables.available() else (ufw if ufw.available() else None)
 
 
+def _socket_ports() -> list[int]:
+    """Con activación por socket (Ubuntu 22.10 en adelante) quien escucha hasta la primera conexión es systemd, no sshd."""
+    out = []
+    for unit in ("ssh.socket", "sshd.socket"):
+        if core.run(["systemctl", "is-active", unit])[0] == 0:
+            rc, txt = core.run(["systemctl", "show", unit, "-p", "Listen"])
+            out += [int(p) for p in re.findall(r"[:=](\d+) \(Stream\)", txt)] if rc == 0 else []
+    return out
+
+
+def ports_of(r: dict) -> set:
+    return set(r.get("ports") or ()) or ({r["port"]} if r["port"] else set())
+
+
 def ssh_ports(ss_text: str | None = None) -> dict:
     """Puertos donde este equipo SIRVE ssh (sshd escuchando) y desde qué IPs hay sesiones abiertas ahora.
     Las conexiones ssh que este equipo hace hacia otros (despliegues) son salientes y no dependen de estas reglas."""
-    if ss_text is None:
+    real = ss_text is None
+    if real:
         rc, ss_text = core.run(["ss", "-tlnpH"])
-    ports = set()
+    ports = set(_socket_ports()) if real else set()
     for line in ss_text.splitlines():
         if "sshd" in line:
             m = re.search(r":(\d+)\s", line)
@@ -94,13 +109,18 @@ def plan(rules: list[dict], conf: dict, ssh: dict, outgoing_ok: bool = True) -> 
                 remove.append(r)
             else:
                 review.append(r)
+        elif r["port"] is None and ports_of(r) and ports_of(r) & keep_ports:       # perfil, lista o rango que incluye algo que se queda
+            (keep if ports_of(r) <= keep_ports - set(restrict) else review).append(r)
+        elif r.get("unknown") and not ports_of(r):                                  # no se sabe qué abre: no se cierra a ciegas
+            review.append(r)
         elif r["port"] in keep_ports:
             keep.append(r)
         elif r["from"].lower().startswith("anywhere"):
             remove.append(r)
         else:
             review.append(r)          # permiso para un equipo concreto: lo decide una persona
-    present = {r["port"] for r in rules if r["action"] == "ALLOW" and r["dir"] == "IN" and r["from"].lower().startswith("anywhere") and r["port"]}
+    # «limit» también deja pasar: si no contara, al «abrir» el puerto se cambiaría por «allow» y se perdería el límite de intentos
+    present = {p for r in rules if r not in remove and r["action"] in ("ALLOW", "LIMIT") and r["dir"] == "IN" and r["from"].lower().startswith("anywhere") for p in ports_of(r)}
     missing = sorted(p for p in keep_ports if p not in present and p not in restrict)
     have_from = {(r["port"], r["from"]) for r in rules if r["action"] == "ALLOW" and r["dir"] == "IN"}
     missing_from = [(p, s) for p, srcs in sorted(restrict.items()) for s in srcs if (p, s) not in have_from]
@@ -135,7 +155,7 @@ def state(cfg=None) -> dict:
     ssh = ssh_ports()
     p = plan(rules, conf, ssh, be.outgoing_allowed())
     rc, ss = core.run(["ss", "-tulnpH"])
-    open_now = {r["port"] for r in rules if r["action"] == "ALLOW" and r["from"].lower().startswith("anywhere") and r["port"]}
+    open_now = {p for r in rules if r["action"] in ("ALLOW", "LIMIT") and r["from"].lower().startswith("anywhere") for p in ports_of(r)}
     docker, dprot = exposure.docker_published()
     expo = exposure.analyze(ss, open_now, docker, dprot)
     ser = lambda rs: [{k: r[k] for k in ("label", "port", "action", "from", "comment", "v6")} for r in rs]
@@ -307,7 +327,7 @@ def apply(cfg=None, harden: bool = False, state_dir: str | None = None, conf_dir
     if harden:
         log += be.harden()
     after, _ = be.rules()
-    still = {r["port"] for r in after if r["action"] == "ALLOW"}
+    still = {p for r in after if r["action"] in ("ALLOW", "LIMIT") for p in ports_of(r)}
     for port in (ssh["ports"] if conf["keep_ssh"] else []):
         if port not in still:
             be.allow(port); log.append(f"SSH {port}/tcp se había perdido: restaurado")

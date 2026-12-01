@@ -110,11 +110,54 @@ class FirewallTests(unittest.TestCase):
         self.assertTrue(any("SSH" in l for l in firewall.describe(p, "ufw")))
         self.assertNotIn(2200, self.plan(ssh=ssh, conf=dict(CONF, keep_ssh=False))["keep_ports"])
 
+    def test_ssh_por_socket_se_reconoce(self):
+        def run(cmd, timeout=20):
+            if cmd[:2] == ["systemctl", "is-active"]:
+                return (0 if cmd[2] == "ssh.socket" else 3), ""
+            if cmd[:2] == ["systemctl", "show"]:
+                return 0, "Listen=[::]:2222 (Stream)\n"
+            return 0, 'LISTEN 0 4096 *:2222 *:* users:(("systemd",pid=1,fd=40))\n' if "-tlnpH" in cmd else ""
+        with mock.patch.object(core, "run", side_effect=run):
+            self.assertEqual(firewall.ssh_ports()["ports"], [2222])
+
+    def test_perfil_openssh_no_se_cierra_si_se_sirve_ssh(self):
+        txt = "[ 1] OpenSSH                    ALLOW IN    Anywhere\n[ 2] Nginx Full                 ALLOW IN    Anywhere\n[ 3] Samba                      ALLOW IN    Anywhere\n[ 4] OpenSSH (v6)               ALLOW IN    Anywhere (v6)\n"
+        perfiles = {"OpenSSH": "Port:\n  22/tcp\n", "Nginx Full": "Puertos:\n  80,443/tcp\n", "Samba": "Ports:\n  137,138/udp\n  139,445/tcp\n"}
+        def run(cmd, timeout=20):
+            if cmd[:3] == ["ufw", "app", "info"]:
+                return 0, f"Profile: {cmd[3]}\nTitle: x\nDescription: puerto 9999\n\n" + perfiles[cmd[3]]
+            return 0, txt
+        with mock.patch.object(core, "run", side_effect=run):
+            reglas, _ = ufw.rules()
+        p = firewall.plan(reglas, CONF, {"ports": [22], "sessions": []})
+        self.assertEqual([r["id"] for r in p["keep"]], [1, 2, 4]); self.assertEqual([r["id"] for r in p["remove"]], [3]); self.assertEqual(p["missing"], [])
+
+    def test_lo_que_no_se_sabe_interpretar_no_se_cierra(self):
+        txt = ("[ 1] MiPrograma                 ALLOW IN    Anywhere\n[ 2] 20:25/tcp                  ALLOW IN    Anywhere\n[ 3] 192.168.1.5 22/tcp         ALLOW IN    Anywhere\n"
+               "[ 4] 6000:6007/tcp              ALLOW IN    Anywhere\n[ 5] Anywhere                   ALLOW IN    Anywhere\n")
+        with mock.patch.object(core, "run", side_effect=lambda c, t=20: (1, "ERROR") if c[:2] == ["ufw", "app"] else (0, txt)):
+            reglas, _ = ufw.rules()
+        p = firewall.plan(reglas, CONF, {"ports": [22], "sessions": []})
+        self.assertEqual([r["id"] for r in p["review"]], [1, 2, 3])                     # el rango 20:25 incluye SSH
+        self.assertEqual([r["id"] for r in p["remove"]], [4, 5])
+
+    def test_un_limite_de_intentos_del_usuario_se_conserva(self):
+        txt = "[ 1] 22/tcp                     LIMIT IN    Anywhere\n[ 2] 80/tcp                     ALLOW IN    Anywhere\n[ 3] 443/tcp                    ALLOW IN    Anywhere\n"
+        calls = []
+        def run(cmd, timeout=20):
+            calls.append(cmd); return 0, txt if cmd[:3] == ["ufw", "status", "numbered"] else ""
+        ssh = {"ports": [22], "sessions": []}
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(core, "is_root", return_value=True), mock.patch.object(core, "run", side_effect=run), \
+             mock.patch.object(firewall, "pick", return_value=ufw), mock.patch.object(ufw, "outgoing_allowed", return_value=True), mock.patch.object(firewall, "ssh_ports", return_value=ssh):
+            log = firewall.apply(core.load_config(), state_dir=d, conf_dirs=[])
+        self.assertEqual([c for c in calls if c[:2] in (["ufw", "allow"], ["ufw", "limit"], ["ufw", "--force"])], [])
+        self.assertFalse(any("se había perdido" in ln for ln in log))
+
     def test_sin_saliente_no_aplica(self):
         with mock.patch.object(core, "is_root", return_value=True), mock.patch.object(ufw, "rules", return_value=(ufw.parse_rules(UFW), "")), \
              mock.patch.object(ufw, "outgoing_allowed", return_value=False), mock.patch.object(core, "run", return_value=(0, "")) as run, mock.patch.object(firewall, "pick", return_value=ufw):
             self.assertIn("No se aplicó nada", firewall.apply(core.load_config())[0])
-            self.assertTrue(all(c.args[0][0] == "ss" for c in run.call_args_list))      # solo lee; no cambia reglas
+            self.assertTrue(all(c.args[0][0] == "ss" or c.args[0][:2] in (["systemctl", "is-active"], ["systemctl", "show"]) for c in run.call_args_list))      # solo lee; no cambia reglas
 
     def test_aplica_en_orden_y_con_copia(self):
         falso = UfwFalso(UFW)

@@ -20,6 +20,19 @@ def active() -> bool:
     return rc == 0 and "active" in out.lower().split("\n")[0] or "activo" in out.lower().split("\n")[0]
 
 
+PUERTOS = re.compile(r"^([\d,:]+)(?:/(tcp|udp))?$")
+
+
+def _expandir(spec: str) -> set[int]:
+    """«22», «80,443» o «6000:6007» como conjunto de puertos."""
+    out: set[int] = set()
+    for parte in spec.split(","):
+        a, _, b = parte.partition(":")
+        if a.isdigit() and (not b or b.isdigit()):
+            out.update(range(int(a), min(int(b or a), 65535) + 1))
+    return out
+
+
 def parse_rules(text: str) -> list[dict]:
     """Interpreta «ufw status numbered»."""
     out = []
@@ -28,16 +41,41 @@ def parse_rules(text: str) -> list[dict]:
         if not m:
             continue
         num, to, action, direction, frm, comment = m.groups()
-        pm = re.match(r"^(\d+)(?::\d+)?(?:/(tcp|udp))?(?:\s+\(v6\))?$", to.strip())
-        out.append({"id": int(num), "num": int(num), "to": to.strip(), "port": int(pm.group(1)) if pm else None, "proto": (pm.group(2) if pm else None) or "", "action": action,
+        destino = re.sub(r"\s+on \S+$", "", re.sub(r"\s*\(v6\)", "", to).strip())
+        pm = PUERTOS.match(destino)
+        puertos = _expandir(pm.group(1)) if pm else set()
+        out.append({"id": int(num), "num": int(num), "to": to.strip(), "port": int(pm.group(1)) if pm and pm.group(1).isdigit() else None, "proto": (pm.group(2) if pm else None) or "", "action": action,
+                    "ports": puertos, "unknown": not pm and destino != "Anywhere",          # un perfil de programa («OpenSSH») u otra forma: no se sabe qué abre
                     "dir": direction or "IN", "from": frm.strip(), "comment": comment or "", "v6": "(v6)" in to or "(v6)" in frm,
                     "iface": (re.search(r"on (\S+)", to) or re.search(r"on (\S+)", frm) or [None, None])[1], "label": f"[{num}] {to.strip()}"})
     return out
 
 
+def app_ports(name: str) -> set[int]:
+    """Los puertos de un perfil de programa de ufw («OpenSSH», «Nginx Full»). Vacío si no se pueden saber."""
+    rc, out = core.run(["ufw", "app", "info", name])
+    puertos: set[int] = set()
+    for line in out.splitlines() if rc == 0 else []:
+        if line[:1].isspace():                              # los puertos van sangrados, en cualquier idioma
+            for parte in line.strip().split("|"):
+                m = PUERTOS.match(parte)
+                puertos |= _expandir(m.group(1)) if m else set()
+    return puertos
+
+
 def rules() -> tuple[list[dict], str]:
     rc, out = core.run(["ufw", "status", "numbered"])
-    return (parse_rules(out) if rc == 0 else []), ("" if rc == 0 else out.strip())
+    if rc != 0:
+        return [], out.strip()
+    reglas, perfiles = parse_rules(out), {}
+    for r in reglas:
+        if r["unknown"]:
+            nombre = re.sub(r"\s+on \S+$", "", re.sub(r"\s*\(v6\)", "", r["to"]).strip())
+            if nombre not in perfiles:
+                perfiles[nombre] = app_ports(nombre)
+            if perfiles[nombre]:
+                r.update(ports=perfiles[nombre], unknown=False)
+    return reglas, ""
 
 
 def outgoing_allowed() -> bool:
