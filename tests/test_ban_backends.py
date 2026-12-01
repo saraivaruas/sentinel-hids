@@ -149,6 +149,15 @@ class ListaCompartidaTests(unittest.TestCase):
             lista.ban("203.0.113.10", "x", 3600)
         self.assertEqual(sorted(core.read_json(a.path)), ["203.0.113.10", "203.0.113.8"])
 
+    def test_el_candado_solo_lo_puede_abrir_su_dueno(self):
+        b = self.banner()
+        os.makedirs(os.path.dirname(b.path), exist_ok=True)
+        with open(b.path + ".lock", "w"):
+            pass
+        os.chmod(b.path + ".lock", 0o644)
+        b.ban("203.0.113.9", "a", 3600)
+        self.assertEqual(os.stat(b.path + ".lock").st_mode & 0o777, 0o600)
+
     def test_cambios_simultaneos_desde_varios_hilos(self):
         listas = [self.banner() for _ in range(4)]
         hilos = [threading.Thread(target=lambda b=b, n=n: [b.ban(f"203.0.113.{n * 20 + i}", "x", 3600) for i in range(8)]) for n, b in enumerate(listas)]

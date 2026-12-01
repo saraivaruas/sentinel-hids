@@ -829,7 +829,9 @@ class Banner:
             candado = None
             try:
                 ensure_dir(os.path.dirname(self.path), 0o750)
-                candado = open(self.path + ".lock", "a", encoding="utf-8")
+                # solo el administrador: quien puede abrir el candado, aunque sea para leer, puede tomarlo y dejar parado al vigilante
+                candado = os.fdopen(os.open(self.path + ".lock", os.O_WRONLY | os.O_CREAT, 0o600), "w")
+                os.fchmod(candado.fileno(), 0o600)
                 fcntl.flock(candado, fcntl.LOCK_EX)
             except OSError:
                 pass                    # sin permiso para escribir tampoco se va a guardar nada
