@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Corregido
+- **Actualizar podía revertir el cortafuegos:** un pendiente que la 2.12.4 dejara sin cerrar (por ejemplo, tras un reinicio a media prueba) se habría restaurado, pisando las reglas posteriores. Ahora se descarta sin tocar reglas y se avisa. 2 pruebas nuevas.
 - **SSH, listas de quién puede entrar:** con `AllowUsers root` (o reglas de grupos) se podía prohibir `root` aunque nadie más pudiera entrar. Ahora se respetan. 1 prueba nueva.
 - La prueba de la lista de bloqueos compartida ya no depende de que `iptables` esté instalado (fallaba en un contenedor con Python 3.8).
 - **Lista de bloqueos, un cambio podía no verse:** se comparaban número de archivo, fecha y tamaño, que pueden repetirse; ahora se compara el contenido. 1 prueba nueva.
