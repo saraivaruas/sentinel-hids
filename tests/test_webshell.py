@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import base64
+import time
+import tracemalloc
 import unittest
 import zlib
 
@@ -10,6 +12,32 @@ from sentinel import webshell
 
 def hit(code: str) -> list[str]:
     return webshell.analyze(code.encode())
+
+
+class ArchivosPreparadosTests(unittest.TestCase):
+    """Un PHP escrito para atascar el análisis no puede colgarlo ni agotar la memoria."""
+
+    def test_no_se_atasca(self):
+        n = 150_000
+        for nombre, datos in (("líneas vacías", b"<?php " + b"\n" * n), ("comillas y espacios", b"<?php 'abc'" + b" " * n), ("include", b"<?php include" + b" " * n),
+                              ("comentarios sin cerrar", b"<?php " + b"/*" * n), ("comentarios y líneas", b"//" + b" \n" * n), ("socket", b"socket.socket(" * (n // 14))):
+            t = time.time(); webshell.analyze(datos)
+            self.assertLess(time.time() - t, 6, nombre)
+
+    def test_una_bomba_comprimida_no_agota_la_memoria(self):
+        bomba = base64.b64encode(zlib.compress(b"A" * 80_000_000, 9))
+        tracemalloc.start(); self.addCleanup(tracemalloc.stop)
+        webshell.analyze(b"<?php eval(gzuncompress(base64_decode('" + bomba + b"')));")
+        self.assertLess(tracemalloc.get_traced_memory()[1], 40_000_000)
+
+    def test_lo_oculto_al_principio_de_un_bloque_enorme_se_sigue_viendo(self):
+        oculto = base64.b64encode(zlib.compress(b"<?php system($_GET['c']);\n" + b"A" * 5_000_000, 9))
+        self.assertTrue(any("oculto en base64" in x for x in webshell.analyze(b"<?php $a='" + oculto + b"';")))
+
+    def test_las_firmas_ajustadas_siguen_detectando(self):
+        for codigo in ("<?php include($_GET['p']);", "<?php require_once $_POST['p'];", "<?php include ( $_GET['p'] );", "<?php ('system') ($_GET['c']);", "<?php 'system'($_GET['c']);"):
+            self.assertTrue(hit(codigo), codigo)
+        self.assertEqual(webshell.normalize(b"ev/**/al/* x\ny */(1);"), b"eval(1);")
 
 
 class WebshellTests(unittest.TestCase):

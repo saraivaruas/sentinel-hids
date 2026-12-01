@@ -15,7 +15,9 @@ CONCAT = re.compile(rb"""(['"])((?:[^'"\\\n]|\\.){0,200})\1\s*\.\s*(['"])((?:[^'
 CHR = re.compile(rb"\bchr\s*\(\s*(0x[0-9a-fA-F]+|\d{1,3})\s*\)", re.I)
 HEX = re.compile(rb"\\x([0-9a-fA-F]{2})")
 OCT = re.compile(rb"\\([0-7]{3})")
-BLOCK_COMMENT = re.compile(rb"/\*.*?\*/", re.S)
+LINE_COMMENT = re.compile(rb"(?m)^[ \t\r\f\v]*(?://|#)[^\n]*$")        # sin «\s»: con miles de líneas vacías tardaría muchísimo
+DESCOMPRIMIDO_MAX = 2_000_000          # lo más que se descomprime de un bloque, y entre todos los de un archivo: unos pocos KB pueden inflarse a gigas
+DESCOMPRIMIDO_TOTAL = 6_000_000
 B64 = re.compile(rb"[A-Za-z0-9+/]{24,}={0,2}")
 SINKS = re.compile(rb"\b(?:eval|assert|system|exec|passthru|shell_exec|popen|proc_open|create_function|call_user_func(?:_array)?|array_map|usort|preg_replace|include|require)(?:_once)?\b|\$\w+\s*\(|`", re.I)
 
@@ -23,8 +25,8 @@ SINKS = re.compile(rb"\b(?:eval|assert|system|exec|passthru|shell_exec|popen|pro
 DEOB_SIGNATURES = {
     "php: función elegida por la petición": re.compile(rb"\$_(?:GET|POST|REQUEST|COOKIE)\s*\[[^\]]{1,40}\]\s*\(", re.I),
     "php: función variable con datos de la petición": re.compile(rb"\$\w{1,40}\s*\(\s*\$_(?:GET|POST|REQUEST|COOKIE)\b", re.I),
-    "php: texto usado como función con datos de la petición": re.compile(rb"['\"][A-Za-z_]{3,20}['\"]\s*\)?\s*\(\s*\$_(?:GET|POST|REQUEST|COOKIE)\b"),
-    "php: include de la petición": re.compile(rb"\b(?:include|require)(?:_once)?\s*\(?\s*\$_(?:GET|POST|REQUEST|COOKIE)", re.I),
+    "php: texto usado como función con datos de la petición": re.compile(rb"['\"][A-Za-z_]{3,20}['\"]\s*(?:\)\s*)?\(\s*\$_(?:GET|POST|REQUEST|COOKIE)\b"),
+    "php: include de la petición": re.compile(rb"\b(?:include|require)(?:_once)?\s*(?:\(\s*)?\$_(?:GET|POST|REQUEST|COOKIE)", re.I),
     "php: extract de la petición": re.compile(rb"\bextract\s*\(\s*\$_(?:GET|POST|REQUEST|COOKIE)", re.I),
     "php: callback con la petición": re.compile(rb"\b(?:call_user_func(?:_array)?|array_map|array_filter|usort|uasort|uksort|register_shutdown_function)\s*\(\s*(?:\$_(?:GET|POST|REQUEST|COOKIE)|['\"](?:assert|system|exec|eval|passthru|shell_exec)['\"])", re.I),
     "php: preg_replace con /e": re.compile(rb"preg_replace\s*\(\s*(['\"])([^\w\s\\])(?:(?!\2).){0,80}\2[imsuxADSUXJ]*e[imsuxADSUXJ]*\1", re.I),
@@ -42,10 +44,22 @@ def _unesc(m: "re.Match[bytes]") -> bytes:
     return bytes([int(m.group(1), 16)])
 
 
+def _sin_comentarios(data: bytes) -> bytes:
+    """Quita los comentarios /* … */ en una sola pasada (una expresión regular se atasca con miles de «/*» sin cerrar)."""
+    partes, i = [], 0
+    while True:
+        a = data.find(b"/*", i)
+        b = data.find(b"*/", a + 2) if a >= 0 else -1
+        if b < 0:
+            partes.append(data[i:])
+            return b"".join(partes)
+        partes.append(data[i:a])
+        i = b + 2
+
+
 def normalize(data: bytes) -> bytes:
     """Reconstruye lo que el atacante partió o codificó: ev/**/al, 'ev'.'al', chr(101).chr(118), \\x65\\x76…"""
-    d = BLOCK_COMMENT.sub(b"", data)
-    d = re.sub(rb"(?m)^\s*(?://|#)[^\n]*$", b"", d)
+    d = LINE_COMMENT.sub(b"", _sin_comentarios(data))
 
     def chr_sub(m: "re.Match[bytes]") -> bytes:
         n = int(m.group(1), 16) if m.group(1).lower().startswith(b"0x") else int(m.group(1))
@@ -72,10 +86,11 @@ def entropy(b: bytes) -> float:
     return -sum((f / n) * math.log2(f / n) for f in freq if f)
 
 
-def _decode_blobs(data: bytes, depth: int, found: list[str], seen: set[bytes]) -> None:
+def _decode_blobs(data: bytes, depth: int, found: list[str], seen: set[bytes], resto: list[int] | None = None) -> None:
     """Decodifica bloques base64 (y los descomprime) y vuelve a revisar su contenido; hasta 3 niveles."""
     if depth > 3:
         return
+    resto = [DESCOMPRIMIDO_TOTAL] if resto is None else resto
     for m in B64.finditer(data):
         blob = m.group(0)
         if blob in seen or len(seen) > 40:
@@ -86,14 +101,20 @@ def _decode_blobs(data: bytes, depth: int, found: list[str], seen: set[bytes]) -
         except (binascii.Error, ValueError):
             continue
         for wb in (None, -15, 31, 15):
-            try:
-                txt = raw if wb is None else zlib.decompress(raw, wb)
-            except zlib.error:
+            if wb is None:
+                txt = raw
+            elif resto[0] <= 0:
                 continue
+            else:
+                try:
+                    txt = zlib.decompressobj(wb).decompress(raw, min(DESCOMPRIMIDO_MAX, resto[0]))
+                except zlib.error:
+                    continue
+                resto[0] -= len(txt)
             if len(txt) > 12 and sum(32 <= c < 127 or c in (9, 10, 13) for c in txt[:2000]) / min(len(txt), 2000) > 0.9:
                 for name in extended(txt):
                     found.append(f"oculto en base64/gzip: {name}")
-                _decode_blobs(txt, depth + 1, found, seen)
+                _decode_blobs(txt, depth + 1, found, seen, resto)
 
 
 def direct(data: bytes) -> list[str]:

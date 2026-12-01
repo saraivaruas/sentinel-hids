@@ -26,7 +26,7 @@ SIGNATURES = {
     "shell inversa (/dev/tcp)": re.compile(rb"/dev/tcp/\d{1,3}(?:\.\d{1,3}){3}/\d+"),
     "shell inversa (bash -i)": re.compile(rb"bash\s+-i\s+>&\s*/dev/tcp/"),
     "shell inversa (nc -e)": re.compile(rb"\bn(?:c|cat)\b[^\n]{0,40}\s-e\s+/bin/(?:ba)?sh"),
-    "python: shell inversa": re.compile(rb"socket\.socket\([^)]*\)[\s\S]{0,200}(?:pty\.spawn|os\.dup2)"),
+    "python: shell inversa": re.compile(rb"socket\.socket\([^)]{0,200}\)[\s\S]{0,200}(?:pty\.spawn|os\.dup2)"),
     "descarga y ejecución (curl|sh)": re.compile(rb"(?:curl|wget)\s+[^\n|;]{4,200}\|\s*(?:ba)?sh"),
 }
 
