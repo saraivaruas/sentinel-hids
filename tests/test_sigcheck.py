@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import os
 import shutil
 import subprocess
@@ -8,7 +9,7 @@ import unittest
 import unittest.mock as mock
 
 from helpers import Env, core  # noqa: F401
-from sentinel import sigcheck, update
+from sentinel import openpgp, sigcheck, update
 
 SUMS = b"abc123  sentinel_2.2.0_all.deb\n"
 
@@ -62,6 +63,99 @@ class FirmaTests(unittest.TestCase):
     def test_la_clave_instalada_manda_no_la_de_la_descarga(self):
         # un atacante firma con SU clave y publica la suya: como el equipo solo confía en la del paquete instalado, se rechaza
         self.assertFalse(sigcheck.verify(SUMS, self.sig_otro, self.keyfile)[0])
+
+
+DATOS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "datos", "firma")
+
+
+def leer(nombre):
+    with open(os.path.join(DATOS, nombre), "rb") as f:
+        return f.read()
+
+
+def armar(binario):
+    return b"-----BEGIN PGP SIGNATURE-----\n\n" + base64.encodebytes(binario) + b"-----END PGP SIGNATURE-----\n"
+
+
+class VerificadorPropioTests(unittest.TestCase):
+    """El que se usa donde no hay gpg (macOS). Los archivos de `datos/firma` los firmó gpg con una clave de prueba."""
+
+    def setUp(self):
+        self.clave, self.sums, self.firma = leer("clave.asc"), leer("SHA256SUMS"), leer("SHA256SUMS.asc")
+
+    def test_vector_del_rfc_8032(self):
+        publica = bytes.fromhex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+        firma = bytes.fromhex("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b")
+        self.assertTrue(openpgp.ed25519_valida(publica, b"", firma))
+        self.assertFalse(openpgp.ed25519_valida(publica, b"x", firma))
+        mayor = firma[:32] + (int.from_bytes(firma[32:], "little") + openpgp.L).to_bytes(32, "little")
+        self.assertFalse(openpgp.ed25519_valida(publica, b"", mayor))                      # la misma firma escrita de otra forma no vale
+
+    def test_acepta_lo_que_firmo_gpg_y_rechaza_lo_alterado(self):
+        self.assertEqual(openpgp.verificar(self.sums, self.firma, self.clave), (True, "firma verificada"))
+        self.assertFalse(openpgp.verificar(self.sums + b" ", self.firma, self.clave)[0])
+        self.assertFalse(openpgp.verificar(b"", self.firma, self.clave)[0])
+
+    def test_nada_danado_se_acepta_ni_rompe_el_programa(self):
+        binario = openpgp.desarmar(self.firma)
+        for malo in (b"", b"basura", armar(b""), armar(b"\x00" * 40), armar(binario[:20]), self.clave):
+            self.assertFalse(openpgp.verificar(self.sums, malo, self.clave)[0], malo[:30])
+        for mala in (b"", b"clave", self.firma, armar(b"\xc6\xff\xff\xff\xff\xff")):
+            self.assertFalse(openpgp.verificar(self.sums, self.firma, mala)[0], mala[:30])
+        for i in range(len(binario)):
+            tocada = armar(binario[:i] + bytes([binario[i] ^ 0x41]) + binario[i + 1:])
+            self.assertFalse(openpgp.verificar(self.sums + b"x", tocada, self.clave)[0], i)
+            openpgp.verificar(self.sums, tocada, self.clave)                                # responde, no lanza errores
+        publica = openpgp.desarmar(self.clave)
+        for i in range(len(publica)):
+            openpgp.verificar(self.sums, self.firma, armar(publica[:i] + bytes([publica[i] ^ 0x41]) + publica[i + 1:]))
+
+    def test_en_mac_no_se_ejecuta_ningun_gpg(self):
+        with mock.patch.object(sigcheck.plataforma, "ES_MAC", True), mock.patch.object(sigcheck.subprocess, "run", side_effect=AssertionError("no debe ejecutar nada")):
+            ruta = os.path.join(DATOS, "clave.asc")
+            self.assertTrue(sigcheck.verify(self.sums, self.firma, ruta)[0])
+            self.assertFalse(sigcheck.verify(self.sums + b"x", self.firma, ruta)[0])
+
+    def test_sin_gpg_en_el_equipo_tambien_se_comprueba(self):
+        with mock.patch.object(sigcheck.shutil, "which", return_value=None):
+            self.assertTrue(sigcheck.verify(self.sums, self.firma, os.path.join(DATOS, "clave.asc"))[0])
+
+
+@unittest.skipUnless(shutil.which("gpg"), "falta gpg")
+class VerificadorPropioContraGpgTests(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp(); os.chmod(self.d, 0o700)
+        self.addCleanup(shutil.rmtree, self.d, True)
+        self.addCleanup(subprocess.run, ["gpgconf", "--homedir", self.d, "--kill", "all"], capture_output=True)
+
+    def test_cualquier_contenido_y_resumen(self):
+        fpr, publica = nueva_clave(self.d, "autor@example.cl")
+        for n in range(24):                                  # entre tantas firmas hay valores que empiezan en cero
+            datos = os.urandom(n * 7)
+            extra = ["--digest-algo", ("SHA256", "SHA384", "SHA512")[n % 3]]
+            firma = gpg(self.d, "--pinentry-mode", "loopback", "--passphrase", "", *extra, "--armor", "--detach-sign", "--local-user", fpr, data=datos).stdout
+            self.assertTrue(openpgp.verificar(datos, firma, publica)[0], n)
+            self.assertFalse(openpgp.verificar(datos + b"x", firma, publica)[0], n)
+        self.assertEqual(openpgp.claves(publica)[0]["huella"].hex().upper(), fpr)
+
+    def test_clave_caducada_o_revocada_se_rechaza(self):
+        antes = ["--faked-system-time", "20200101T000000!", "--pinentry-mode", "loopback", "--passphrase", ""]
+        gpg(self.d, *antes, "--quick-generate-key", "Vieja <vieja@example.cl>", "ed25519", "sign", "1d")
+        fpr = [ln.split(":")[9] for ln in gpg(self.d, "--list-keys", "--with-colons").stdout.decode().splitlines() if ln.startswith("fpr:")][0]
+        firma = gpg(self.d, *antes, "--armor", "--detach-sign", "--local-user", fpr, data=SUMS).stdout
+        publica = gpg(self.d, "--armor", "--export", fpr).stdout
+        self.assertTrue(openpgp.verificar(SUMS, firma, publica, ahora=1577836900)[0])        # vigente entonces
+        self.assertFalse(openpgp.verificar(SUMS, firma, publica)[0])                         # hoy está caducada
+
+        otro = os.path.join(self.d, "r"); os.mkdir(otro)
+        self.addCleanup(subprocess.run, ["gpgconf", "--homedir", otro, "--kill", "all"], capture_output=True)
+        fpr, publica = nueva_clave(otro, "revocada@example.cl")
+        firma = firmar(otro, fpr, SUMS)
+        self.assertTrue(openpgp.verificar(SUMS, firma, publica)[0])
+        with open(os.path.join(otro, "openpgp-revocs.d", fpr + ".rev"), encoding="utf-8", errors="replace") as f:
+            certificado = f.read().replace(":-----BEGIN", "-----BEGIN")
+        gpg(otro, "--import", data=certificado[certificado.index("-----BEGIN"):].encode())
+        self.assertFalse(openpgp.verificar(SUMS, firma, gpg(otro, "--armor", "--export", fpr).stdout)[0])
 
 
 class PoliticaDeFirmaEnLaActualizacionTests(unittest.TestCase):

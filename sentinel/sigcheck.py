@@ -1,7 +1,8 @@
 """Verificación de la firma de las publicaciones: además de la huella SHA-256, `SHA256SUMS` puede venir firmado (SHA256SUMS.asc) con la clave del autor.
 
 La clave pública que se acepta viene EN el paquete que ya tienes instalado (/opt/sentinel/release-key.asc), no de la descarga: así, aunque alguien
-tomara la cuenta de GitHub, no podría publicar una actualización que se instale. Usa `gpg`, que ya trae Ubuntu/Debian/Fedora."""
+tomara la cuenta de GitHub, no podría publicar una actualización que se instale. En Linux usa `gpg`, que ya trae Ubuntu/Debian/Fedora; en macOS
+(que no lo trae) y donde falte, la comprueba el propio Sentinel (`openpgp.py`)."""
 from __future__ import annotations
 
 import os
@@ -10,7 +11,7 @@ import shutil
 import subprocess
 import tempfile
 
-from . import core
+from . import core, openpgp, plataforma
 
 KEY_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(core.__file__))), "release-key.asc")
 
@@ -34,10 +35,11 @@ def fingerprints(key_file: str) -> set[str]:
 def verify(sums: bytes, sig: bytes, key_file: str | None = None) -> tuple[bool, str]:
     """(válida, motivo). Válida solo si la firma es correcta y la hizo una de las claves de `key_file`."""
     key_file = key_file or key_path()
-    if not shutil.which("gpg"):
-        return False, "falta gpg para verificar la firma"
     if not os.path.exists(key_file):
         return False, "este equipo no tiene la clave pública de las publicaciones"
+    if plataforma.ES_MAC or not shutil.which("gpg"):           # en macOS un gpg instalado por el usuario no se ejecuta como administrador
+        with open(key_file, "rb") as f:
+            return openpgp.verificar(sums, sig, f.read())
     ok_fprs = fingerprints(key_file)
     if not ok_fprs:
         return False, "la clave pública instalada no es válida"
