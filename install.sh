@@ -175,8 +175,18 @@ command -v gtk-update-icon-cache >/dev/null && do_ gtk-update-icon-cache -q /usr
 do_ cp "$AQUI"/systemd/*.service "$AQUI"/systemd/*.timer /etc/systemd/system/
 [ "$HAY_SYSTEMD" = 1 ] && do_ systemctl daemon-reload || true
 
-paso "6/8 Referencia inicial de integridad y del equipo"
-do_ /usr/local/bin/sentinel baseline init
+paso "6/8 Referencia de integridad y del equipo"
+if [ -f /var/lib/sentinel/fim_baseline.json ]; then
+  # Actualización: solo se aceptan los archivos que escribe este instalador. Rehacer la referencia daría por bueno cualquier otro cambio.
+  PROPIOS=("$DEST")
+  for f in /usr/local/bin/sentinel /etc/logrotate.d/sentinel /etc/xdg/autostart/sentinel-tray.desktop /usr/share/applications/sentinel.desktop /usr/share/polkit-1/actions/org.sentinel.policy \
+           /etc/systemd/system/sentinel-*.service /etc/systemd/system/sentinel-*.timer /etc/systemd/system/*.target.wants/sentinel-*; do
+    if [ -e "$f" ]; then PROPIOS+=("$f"); fi
+  done
+  do_ /usr/local/bin/sentinel baseline accept "${PROPIOS[@]}" || echo "  Aviso: sin el PIN no se aceptaron los archivos nuevos; Sentinel avisará de ellos. Cuando puedas: sudo sentinel baseline accept $DEST"
+else
+  do_ /usr/local/bin/sentinel baseline init || echo "  Aviso: no se creó la referencia. Créala con:  sudo sentinel baseline init"
+fi
 
 paso "7/8 Arrancar"
 [ "$HAY_SYSTEMD" = 1 ] && do_ systemctl enable --now sentinel-monitor.service sentinel-scan.timer sentinel-report.timer sentinel-equipo.timer sentinel-update.timer || echo "  (sin systemd: inicia a mano con «sentinel monitor»)"

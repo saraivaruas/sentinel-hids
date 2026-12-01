@@ -131,8 +131,14 @@ paso "3/5 Tareas de launchd"
 modulo "servicio.instalar(sys.argv[1])" "$PY"
 
 paso "4/5 Referencia inicial de integridad"
-# al reinstalar se acepta la referencia anterior (con PIN, «accept» no vuelve a preguntarlo)
-if [ -e /var/lib/sentinel/fim_baseline.json ]; then do_ "$DEST/bin/sentinel" baseline accept; else do_ "$DEST/bin/sentinel" baseline init; fi
+# al reinstalar solo se aceptan los archivos de Sentinel: lo demás que haya cambiado se sigue avisando (con PIN, «accept» no vuelve a preguntarlo)
+if [ -e /var/lib/sentinel/fim_baseline.json ]; then
+  PROPIOS=("$DEST")
+  for f in /usr/local/bin/sentinel /Library/LaunchDaemons/io.github.saraivaruas.sentinel*.plist /Library/LaunchAgents/io.github.saraivaruas.sentinel*.plist; do
+    if [ -e "$f" ]; then PROPIOS+=("$f"); fi
+  done
+  do_ "$DEST/bin/sentinel" baseline accept "${PROPIOS[@]}"
+else do_ "$DEST/bin/sentinel" baseline init; fi
 
 paso "5/5 Arrancar"
 # el icono aparece ya para quien está usando el equipo (y solo, al iniciar sesión, para los demás)
