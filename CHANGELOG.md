@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Corregido
+- **Usar una API de sesión podía bloquearte 24 h:** 15 `POST` correctos a rutas con `/auth` o `/session` contaban como fuerza bruta. Ahora solo cuentan los rechazados (400, 401, 403, 422, 429) y, en formularios de acceso, los que responden 200. 2 pruebas nuevas.
 - **Unas mil carpetas anidadas rompían la revisión:** cualquier cuenta podía dejar sin revisión de integridad al equipo. Ahora las carpetas se recorren sin recursión, también en la auditoría, el informe y la búsqueda de SUID. 2 pruebas nuevas.
 - **Un vigilante podía morir en silencio:** si la vigilancia en vivo de archivos, la lectura del registro o la captura terminaban, no se avisaba (y la de archivos no volvía). Ahora se avisa, se reinicia y, si insiste, el aviso es alto; el fallo de la revisión diaria también se anota. 4 pruebas nuevas.
 - **Tanda deshecha y repetida enseguida:** completa el arreglo anterior; si una tanda se deshacía y volvía en menos de 10 minutos, seguía sin avisarse.
