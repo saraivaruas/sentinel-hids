@@ -390,6 +390,15 @@ udp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:*
             log = firewall.apply(cfg, state_dir=d, conf_dirs=[])
         self.assertFalse(any(c[:3] == ["ufw", "--force", "delete"] for c in calls)); self.assertTrue(any("se deja" in ln for ln in log))
 
+    def test_restaurar_guarda_las_reglas_y_repone_los_bloqueos(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"SENTINEL_STATE": d}):
+            c = os.path.join(d, "firewall-copia-1"); os.makedirs(c)
+            with mock.patch.object(core, "is_root", return_value=True), mock.patch.object(core, "run", return_value=(0, "")), mock.patch.object(firewall, "pick", return_value=iptables), \
+                 mock.patch.object(iptables, "restore", return_value=["ok"]), mock.patch.object(iptables, "save", return_value="reglas guardadas") as guardar, \
+                 mock.patch.object(core.Banner, "resincronizar", return_value=["repuesto"]) as reponer:
+                log = firewall.restore(c)
+        self.assertTrue(guardar.called); reponer.assert_called_once_with("iptables"); self.assertEqual(log[-2:], ["reglas guardadas", "repuesto"])
+
     def test_la_reversion_programada_sin_pendiente_no_toca_nada(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"SENTINEL_STATE": d}):
             os.makedirs(os.path.join(d, "firewall-copia-1"))

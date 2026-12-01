@@ -991,6 +991,44 @@ class Banner:
                     repuestos.append(ip)
             return repuestos
 
+    def _puestos(self, be: str) -> set | None:
+        """Direcciones que el cortafuegos tiene bloqueadas con la marca de Sentinel. None: no se pudo leer."""
+        if be == "ufw":
+            salidas = [(run(["ufw", "show", "added"], 20), r"ufw deny(?: in)? from (\S+)(?: to any)? comment 'sentinel'$")]
+        else:
+            salidas = [(run([t, "-S", "INPUT"], 20), r'-A INPUT -s (\S+) -m comment --comment "?sentinel"? -j DROP$') for t in ("iptables", "ip6tables") if shutil.which(t)]
+        puestos = set()
+        for (rc, out), patron in salidas:
+            if rc != 0:
+                return None
+            for linea in out.splitlines():
+                m = re.match(patron, linea.strip())
+                try:
+                    if m:
+                        puestos.add(ipaddress.ip_network(m.group(1), strict=False))
+                except ValueError:
+                    continue
+        return puestos
+
+    def resincronizar(self, be: str) -> list[str]:
+        """Tras volver a una copia de las reglas: repone los bloqueos vigentes y quita los de Sentinel que la copia trajo y ya no están en la lista."""
+        if not is_root() or be not in ("ufw", "iptables"):
+            return []
+        with self._exclusivo():
+            puestos = self._puestos(be)
+            if puestos is None:
+                return ["No pude leer las reglas para reponer los bloqueos de Sentinel."]
+            activos = {ipaddress.ip_network(ip, strict=False): ip for ip, b in self.bans.items() if b["until"] > now() and b.get("backend") == be}
+            hecho = []
+            for red in puestos - set(activos):
+                ip = str(red.network_address) if red.num_addresses == 1 else str(red)
+                if run(self._cmds(be, ip, 0)[1], 20)[0] == 0:
+                    hecho.append(f"quitado el bloqueo de {ip}, que ya no estaba vigente")
+            for red, ip in activos.items():
+                if red not in puestos and not (be == "ufw" and self._ufw_regla(ip) != "") and run(self._cmds(be, ip, int(self.bans[ip]["until"] - now()))[0], 20)[0] == 0:
+                    hecho.append(f"repuesto el bloqueo de {ip}")
+            return hecho
+
     def _release(self, ip: str, be: str) -> bool:
         """Quita el bloqueo del cortafuegos. False: ahora no se pudo saber qué hay puesto y hay que volver a intentarlo."""
         if not is_root() or be in ("crowdsec", "firewalld", "none"):

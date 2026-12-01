@@ -244,8 +244,20 @@ def restore(d: str | None = None, use_pending: bool = False, cfg=None) -> list[s
     log = [f"Restaurando desde {d}"] + be.restore(d)
     core.run(["systemctl", "stop", UNIT + ".timer"])
     forget_pending()
+    guardado = be.save()          # para que un reinicio no vuelva a las reglas que se acaban de deshacer (ufw guarda solo)
+    if guardado:
+        log.append(guardado)
+    log += _reponer_bloqueos(be.NAME, cfg)          # la copia no sabe de los bloqueos puestos o caducados desde que se hizo
     mark_applied()
     return log
+
+
+def _reponer_bloqueos(backend: str, cfg=None) -> list[str]:
+    cfg = cfg or core.load_config()
+    try:
+        return core.Banner(cfg, core.Alerter(cfg, quiet=True), core.Allow(cfg)).resincronizar(backend)
+    except (OSError, ValueError, KeyError) as e:
+        return [f"No pude reponer los bloqueos de Sentinel ({type(e).__name__})."]
 
 
 def mark_applied() -> None:

@@ -182,6 +182,43 @@ class ListaCompartidaTests(unittest.TestCase):
         self.assertEqual(b.reafirmar(), ["203.0.113.9"]); self.assertEqual(self.reglas, {"203.0.113.9"})
 
 
+class TrasRestaurarTests(unittest.TestCase):
+    """Volver a una copia de las reglas no puede perder los bloqueos vigentes ni resucitar los que ya no lo están."""
+
+    def setUp(self):
+        self.e = Env(); self.addCleanup(self.e.close)
+        self.reglas = set()
+        for p in (mock.patch.object(core, "is_root", return_value=True), mock.patch.object(core, "run", side_effect=self.sistema),
+                  mock.patch.object(core.shutil, "which", side_effect=lambda n: f"/sbin/{n}" if n in ("iptables", "ufw") else None)):
+            p.start(); self.addCleanup(p.stop)
+
+    def sistema(self, c, t=20):
+        if c[:3] == ["ufw", "show", "added"]:
+            return 0, "".join(f"ufw deny from {ip} comment 'sentinel'\n" for ip in sorted(self.reglas)) + "ufw deny from 198.51.100.7\n"
+        if c[:2] == ["ufw", "prepend"]:
+            self.reglas.add(c[4])
+        elif c[:2] == ["ufw", "delete"]:
+            self.reglas.discard(c[4])
+        elif c[1:3] == ["-S", "INPUT"]:
+            return 0, "-P INPUT ACCEPT\n" + "".join(f'-A INPUT -s {ip}/32 -m comment --comment sentinel -j DROP\n' for ip in sorted(self.reglas)) + "-A INPUT -s 198.51.100.7/32 -j DROP\n"
+        elif "-I" in c:
+            self.reglas.add(c[c.index("-s") + 1])
+        elif "-D" in c:
+            self.reglas.discard(c[c.index("-s") + 1])
+        return 0, ""
+
+    def test_repone_lo_vigente_y_quita_lo_que_ya_no(self):
+        for motor in ("ufw", "iptables"):
+            self.e.cfg.set("ban", "backend", motor)
+            b = core.Banner(self.e.cfg, self.e.alerter, self.e.allow)
+            b.ban("203.0.113.9", "x", 3600)
+            self.reglas = {"203.0.113.50"}                       # lo que traía la copia: un bloqueo ya terminado y sin el vigente
+            self.assertEqual(len(b.resincronizar(motor)), 2, motor)
+            self.assertEqual(self.reglas, {"203.0.113.9"}, motor)
+            self.assertEqual(b.resincronizar(motor), [], motor)
+            b.unban("203.0.113.9"); self.reglas = set()
+
+
 class PfTests(unittest.TestCase):
     """pf simulado: recuerda si las reglas están cargadas, si está encendido y qué IPs hay en la tabla."""
 
