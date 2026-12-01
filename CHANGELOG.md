@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Corregido
+- La prueba de las carpetas anidadas solo corre en Linux: macOS limita las rutas a 1024 caracteres y fallaba al crearlas.
 - **Lanzar a mano el flujo «paquetes» publicaba el repositorio APT** con el código del momento. Ahora hay que marcar «publicar también el repositorio APT»; al publicar una versión sigue siendo automático. 1 prueba nueva.
 - **Actualizar con `install.sh` dejaba corriendo el vigilante anterior.** Ahora se reinicia, y con PIN se pregunta una sola vez. 1 prueba nueva.
 - **Actualizar apagaba los señuelos activados.** Ahora solo se apagan al instalar o al venir de una versión anterior a la 2.2.0, que los encendía sola. 3 pruebas nuevas.
