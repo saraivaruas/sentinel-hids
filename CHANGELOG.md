@@ -4,6 +4,17 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+## [2.12.5] - 2026-12-01
+
+Corrige los demás fallos hallados en la auditoría de la 2.12.3 y los que aparecieron al revisar esos arreglos. Se recomienda actualizar.
+
+**Al actualizar:**
+- Si tenías el panel abierto, ábrelo de nuevo con `sentinel ui`.
+- Si en tus sitios ya había código en carpetas `uploads`, saldrá un solo aviso para que lo revises.
+- Pueden aparecer avisos de programas de tu carpeta personal que lean el teclado; márcalos como normales si son tuyos.
+- Si cambias el servidor de correo o la dirección de la IA, tendrás que escribir otra vez la contraseña o la clave.
+- Un Mac instalado con la 2.12.4 desde el `.tar.gz` necesita reinstalarse una vez a mano con `sudo ./install-mac.sh`.
+
 ### Corregido
 - La prueba de las carpetas anidadas solo corre en Linux: macOS limita las rutas a 1024 caracteres y fallaba al crearlas.
 - **Lanzar a mano el flujo «paquetes» publicaba el repositorio APT** con el código del momento. Ahora hay que marcar «publicar también el repositorio APT»; al publicar una versión sigue siendo automático. 1 prueba nueva.
