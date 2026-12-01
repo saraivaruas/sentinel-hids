@@ -1,5 +1,6 @@
 """Cualquiera puede anidar miles de carpetas donde puede escribir: las revisiones tienen que seguir funcionando."""
 import os
+import sys
 import unittest
 
 from helpers import Env, core
@@ -8,6 +9,7 @@ from sentinel import fim, hostcheck
 NIVELES = 1200
 
 
+@unittest.skipUnless(sys.platform.startswith("linux"), "macOS limita las rutas a 1024 caracteres: no caben tantos niveles")
 class CarpetasAnidadasTests(unittest.TestCase):
     def setUp(self):
         self.e = Env(); self.addCleanup(self.e.close)
