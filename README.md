@@ -260,7 +260,7 @@ sentinel-report.timer    ── informe y Lynis cada lunes
 ## Pruebas
 
 ```bash
-cd tests && python3 -m unittest discover -s .     # 100 pruebas, ~12 s, sin permisos de administrador
+cd tests && python3 -m unittest discover -s .     # más de 750 pruebas, ~30 s, sin permisos de administrador
 ```
 
 Incluyen los dos fallos de la v1: el reemplazo de archivos por renombre y la extracción de la IP del atacante.
