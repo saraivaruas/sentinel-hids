@@ -109,7 +109,8 @@ class ListaCompartidaTests(unittest.TestCase):
         self.e = Env(); self.addCleanup(self.e.close)
         self.e.cfg.set("ban", "backend", "iptables")
         self.reglas, self.calls = set(), []
-        for p in (mock.patch.object(core, "is_root", return_value=True), mock.patch.object(core, "run", side_effect=self.iptables)):
+        for p in (mock.patch.object(core, "is_root", return_value=True), mock.patch.object(core, "run", side_effect=self.iptables),
+                  mock.patch.object(core.shutil, "which", side_effect=lambda n: "/sbin/iptables" if n == "iptables" else None)):      # igual en cualquier equipo
             p.start(); self.addCleanup(p.stop)
 
     def iptables(self, c, t=20):
