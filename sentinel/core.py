@@ -801,7 +801,21 @@ class Banner:
         if be == "iptables":
             t = "ip6tables" if v6 else "iptables"
             return [t, "-I", "INPUT", "1", "-s", ip, "-m", "comment", "--comment", "sentinel", "-j", "DROP"], [t, "-D", "INPUT", "-s", ip, "-m", "comment", "--comment", "sentinel", "-j", "DROP"]
-        return ["ufw", "insert", "1", "deny", "from", ip, "to", "any", "comment", "sentinel"], ["ufw", "delete", "deny", "from", ip, "to", "any"]
+        # «prepend» pone la regla delante de las demás en IPv4 y en IPv6 («insert 1» falla con IPv6)
+        return ["ufw", "prepend", "deny", "from", ip, "to", "any", "comment", "sentinel"], ["ufw", "delete", "deny", "from", ip, "to", "any"]
+
+    @staticmethod
+    def _ufw_regla(ip: str) -> str:
+        """De quién es la regla de ufw que ya habla de todo lo que venga de esa IP: «» no hay, «sentinel» la puso Sentinel, «usuario» es de otra persona."""
+        rc, out = run(["ufw", "show", "added"], 20)
+        for linea in out.splitlines() if rc == 0 else []:
+            m = re.match(r"ufw (?:allow|deny|reject|limit)(?: in)? from (\S+)(?: to any)?( comment '(.*)')?\s*$", linea.strip())
+            try:
+                if m and ipaddress.ip_network(m.group(1), strict=False) == ipaddress.ip_network(ip, strict=False):
+                    return "sentinel" if m.group(3) == "sentinel" else "usuario"
+            except ValueError:
+                continue
+        return ""
 
     def ban(self, ip: str, reason: str, ttl: int | None = None, manual: bool = False) -> bool:
         ttl = ttl or self.cfg.getint("ban", "ttl_seconds", fallback=86400)
@@ -814,6 +828,10 @@ class Banner:
         be = self.backend()
         if not is_root() or be == "none":
             self.alerter.emit("medium", "ban", "simulado", f"Se habría bloqueado {ip} por {ttl // 3600} h ({reason}); falta permiso de administrador o motor de bloqueo", key=f"sim:{ip}")
+            return False
+        if be == "ufw" and self._ufw_regla(ip) == "usuario":
+            # añadir la nuestra cambiaría la suya, y al caducar la borraríamos: no se toca
+            self.alerter.emit("medium", "ban", "regla_propia", f"{ip} no se bloquea porque ya tienes una regla de ufw sobre esa dirección («ufw show added»): {reason}", key=f"regla:{ip}")
             return False
         cmd, _ = self._cmds(be, ip, ttl)
         if be == "crowdsec":
@@ -849,6 +867,8 @@ class Banner:
     def _release(self, ip: str, be: str) -> None:
         if not is_root() or be in ("crowdsec", "firewalld", "none"):
             return  # CrowdSec y firewalld caducan solos (--duration / --timeout)
+        if be == "ufw" and self._ufw_regla(ip) != "sentinel":
+            return          # ya no está, o ahora es una regla del usuario
         _, undo = self._cmds(be, ip, 0)
         if undo:
             run(undo, 20)
@@ -873,6 +893,8 @@ class Banner:
         if is_root():
             for be in ("pf", "crowdsec", "firewalld", "ufw", "iptables"):
                 if be == "crowdsec" and not shutil.which("cscli"):
+                    continue
+                if be == "ufw" and (not shutil.which("ufw") or self._ufw_regla(ip) != "sentinel"):
                     continue
                 _, undo = self._cmds(be, ip, 0)
                 if undo and shutil.which(undo[0]):

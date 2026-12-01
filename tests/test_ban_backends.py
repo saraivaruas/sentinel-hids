@@ -31,9 +31,48 @@ class BanBackendTests(unittest.TestCase):
         ok, calls = self._ban("iptables", "2001:db8::5")
         self.assertEqual(calls[0][0], "ip6tables")
 
-    def test_ufw_y_crowdsec(self):
-        ok, calls = self._ban("ufw"); self.assertEqual(calls[0][:3], ["ufw", "insert", "1"]); self.assertEqual(calls[1][:2], ["ufw", "delete"])
+    def test_crowdsec(self):
         ok, calls = self._ban("crowdsec"); self.assertEqual(calls[0][:3], ["cscli", "decisions", "add"]); self.assertIn("--reason", calls[0]); self.assertEqual(len(calls), 1)
+
+    def _ufw(self, ip, previas=()):
+        """ufw simulado: recuerda sus reglas y responde a «show added» como el real."""
+        e = Env(); self.addCleanup(e.close)
+        e.cfg.set("ban", "backend", "ufw")
+        reglas, calls = list(previas), []
+        def run(c, t=20):
+            calls.append(c)
+            if c == ["ufw", "show", "added"]:
+                return 0, "Added user rules (see 'ufw status' for running firewall):\n" + "".join(r + "\n" for r in reglas)
+            if c[:2] == ["ufw", "prepend"]:
+                reglas.insert(0, f"ufw deny from {c[4]} comment 'sentinel'")
+            if c[:2] == ["ufw", "delete"]:
+                reglas[:] = [r for r in reglas if f" from {c[4]}" not in r]
+            return 0, ""
+        parches = (mock.patch.object(core, "is_root", return_value=True), mock.patch.object(core, "run", side_effect=run))
+        for p in parches:
+            p.start(); self.addCleanup(p.stop)
+        return core.Banner(e.cfg, e.alerter, e.allow), reglas, calls
+
+    def test_ufw_bloquea_ipv4_e_ipv6_y_al_caducar_borra_solo_lo_suyo(self):
+        for ip in ("203.0.113.9", "2001:db8::5"):
+            b, reglas, calls = self._ufw(ip, ["ufw allow 22/tcp"])
+            self.assertTrue(b.ban(ip, "prueba", 3600))
+            self.assertIn(["ufw", "prepend", "deny", "from", ip, "to", "any", "comment", "sentinel"], calls)
+            b.bans[ip]["until"] = 0; b.expire()
+            self.assertEqual(reglas, ["ufw allow 22/tcp"]); mock.patch.stopall()
+
+    def test_ufw_no_toca_una_regla_del_usuario(self):
+        for regla in ("ufw deny from 203.0.113.9", "ufw allow from 203.0.113.9 comment 'oficina'"):
+            b, reglas, calls = self._ufw("203.0.113.9", [regla])
+            self.assertFalse(b.ban("203.0.113.9", "prueba", 3600)); b.unban("203.0.113.9")
+            self.assertEqual(reglas, [regla]); self.assertEqual([c for c in calls if c[1] in ("prepend", "delete")], []); mock.patch.stopall()
+
+    def test_ufw_no_borra_la_regla_si_el_usuario_la_hizo_suya(self):
+        b, reglas, _ = self._ufw("203.0.113.9")
+        b.ban("203.0.113.9", "prueba", 3600)
+        reglas[:] = ["ufw deny from 203.0.113.9 comment 'para siempre'"]
+        b.bans["203.0.113.9"]["until"] = 0; b.expire()
+        self.assertEqual(len(reglas), 1)
 
     def test_deteccion_automatica(self):
         e = Env()
