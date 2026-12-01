@@ -6,7 +6,7 @@
 ![Linux](https://img.shields.io/badge/platform-Linux-lightgrey)
 ![Zero Python dependencies](https://img.shields.io/badge/python%20dependencies-0-brightgreen)
 
-**Sentinel** is an open-source **host-based intrusion detection system (HIDS)** for Linux. It watches **file integrity**, finds **web shells and reverse shells**, **SSH/sudo brute force**, **port scans** and **suspicious processes**, runs **honeypot** decoy ports, temporarily **blocks attackers**, and warns you with **pop-up alert windows** and a local **graphical dashboard**. Pure Python standard library — no third-party packages. 🇪🇸 [Versión en español](README.md).
+**Sentinel** is an open-source **host-based intrusion detection system (HIDS)** for Linux. It watches **file integrity**, finds **web shells and reverse shells**, **SSH/sudo brute force**, **port scans** and **suspicious processes**, runs **honeypot** decoy ports, temporarily **blocks attackers**, and warns you with **pop-up alert windows** and a local **graphical dashboard**. The engine uses only the Python standard library (no third-party packages); the corner pop-up and the tray icon use GTK (PyGObject) if your system has it, otherwise alerts fall back to `notify-send`. 🇪🇸 [Versión en español](README.md).
 
 ![Sentinel dashboard](docs/panel-resumen-oscuro.png)
 

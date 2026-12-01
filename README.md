@@ -6,7 +6,7 @@
 ![Linux](https://img.shields.io/badge/plataforma-Linux-lightgrey)
 ![Sin dependencias](https://img.shields.io/badge/dependencias%20de%20Python-0-brightgreen)
 
-**Sentinel** es un **sistema de detección de intrusiones para el equipo (HIDS)** de código abierto para Linux: vigila la **integridad de archivos**, detecta **puertas traseras web (webshells)**, **fuerza bruta**, **escaneo de puertos** y **procesos sospechosos**, tiene **señuelos (honeypots)**, bloquea atacantes de forma temporal y te avisa con **ventanas de alerta** y un **panel gráfico**. Escrito en Python, sin librerías externas. 🇬🇧 [English version](README.en.md). 🍎 ¿Tienes un Mac? Hay una [versión para macOS en pruebas](#instalar-en-macos-nuevo-en-pruebas).
+**Sentinel** es un **sistema de detección de intrusiones para el equipo (HIDS)** de código abierto para Linux: vigila la **integridad de archivos**, detecta **puertas traseras web (webshells)**, **fuerza bruta**, **escaneo de puertos** y **procesos sospechosos**, tiene **señuelos (honeypots)**, bloquea atacantes de forma temporal y te avisa con **ventanas de alerta** y un **panel gráfico**. Escrito en Python: el motor usa solo la librería estándar (el aviso en la esquina y el ícono de la bandeja usan GTK si tu sistema lo tiene; si no, los avisos salen por `notify-send`). 🇬🇧 [English version](README.en.md). 🍎 ¿Tienes un Mac? Hay una [versión para macOS en pruebas](#instalar-en-macos-nuevo-en-pruebas).
 
 ![Panel de Sentinel](docs/panel-resumen-oscuro.png)
 
@@ -153,7 +153,7 @@ Seguridad del panel: valida `Host` y `Origin` (contra DNS-rebinding y CSRF), CSP
 
 ## Instalar (baja e instala todo lo necesario)
 
-Sentinel no usa librerías de Python externas. Lo que sí necesita del sistema (inotify, notificaciones, polkit, un motor de bloqueo…) **se instala solo**. Hay cuatro formas:
+El motor de Sentinel no usa librerías de Python externas (el aviso en la esquina y el ícono de la bandeja usan GTK/PyGObject si tu sistema lo tiene; si no, los avisos salen por `notify-send`). Lo que sí necesita del sistema (inotify, notificaciones, polkit, un motor de bloqueo…) **se instala solo**. Hay cuatro formas:
 
 **0. Instalador con ventanas (la más cómoda en un escritorio).** Doble clic en `install-gui.sh` (o en «Instalar Sentinel») o `./install-gui.sh`. Salta una ventana de bienvenida, otra para elegir opciones, la **ventana de autorización del sistema** (donde escribes tu clave de administrador), una barra de avance y, al terminar, una ventana de alerta de prueba y la pregunta de si abrir el panel. Si algo falla muestra el detalle; si cancelas la autorización no cambia nada.
 
