@@ -237,7 +237,7 @@ def _procesos_proc(me: int):
         except OSError:
             continue  # hilo del kernel o sin permiso
         try:
-            comm = open(f"{base}/comm", encoding="utf-8").read().strip()
+            comm = open(f"{base}/comm", encoding="utf-8", errors="replace").read().strip()
         except OSError:
             comm = os.path.basename(exe)
         yield d, comm, exe, (lambda b=base: _es_de_sentinel(b))
@@ -337,7 +337,7 @@ def input_readers(skip: set[str]) -> list[dict]:
                 except OSError:
                     continue
                 if tgt.startswith("/dev/input/event") or tgt == "/dev/uinput":
-                    comm = open(f"/proc/{d}/comm", encoding="utf-8").read().strip()
+                    comm = open(f"/proc/{d}/comm", encoding="utf-8", errors="replace").read().strip()
                     if comm not in skip and not _es_systemd_preparando(f"/proc/{d}", comm):
                         found.append({"pid": int(d), "comm": comm, "dev": tgt})
                     break

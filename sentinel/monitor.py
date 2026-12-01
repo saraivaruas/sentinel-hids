@@ -47,7 +47,7 @@ class Monitor:
     # ---------- vigilante en vivo
     def _watch(self, args: list[str], keep) -> None:
         cmd = ["inotifywait", "-m", "-q", "-e", "close_write,create,delete,move,attrib", "--format", "%w%f", *args]
-        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="surrogateescape")
         self.procs.append(p)
         for ln in p.stdout:  # type: ignore[union-attr]
             path = ln.rstrip("\n")

@@ -83,6 +83,6 @@ def save(days: int = 7, run_lynis: bool = False) -> str:
     d = os.path.join(core.state_dir(), "reports")
     core.ensure_dir(d, 0o750)
     p = os.path.join(d, f"informe-{time.strftime('%Y%m%d-%H%M')}.html")
-    with open(p, "w", encoding="utf-8") as f:
+    with open(p, "w", encoding="utf-8", errors="backslashreplace") as f:
         f.write(build(days, run_lynis))
     return p

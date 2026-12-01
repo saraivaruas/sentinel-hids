@@ -386,11 +386,32 @@ def share_with_adm(path: str) -> None:
         pass
 
 
+def texto_json(obj) -> str:
+    """JSON que siempre se puede guardar en UTF-8. Un nombre de archivo con bytes inválidos se escapa y al leerlo vuelve idéntico."""
+    t = json.dumps(obj, ensure_ascii=False)
+    try:
+        t.encode("utf-8")
+    except UnicodeEncodeError:
+        t = json.dumps(obj)
+    return t
+
+
+def texto_seguro(valor):
+    """Para avisos: los bytes que no son UTF-8 (los puede poner cualquiera en un nombre de archivo o de proceso) se muestran como «\\udcff»."""
+    if isinstance(valor, str):
+        return valor.encode("utf-8", "backslashreplace").decode("utf-8")
+    if isinstance(valor, dict):
+        return {texto_seguro(k): texto_seguro(v) for k, v in valor.items()}
+    if isinstance(valor, (list, tuple)):
+        return [texto_seguro(v) for v in valor]
+    return valor
+
+
 def atomic_write_json(path: str, obj, mode: int = 0o600, share: bool = False) -> None:
     ensure_dir(os.path.dirname(path), 0o750)
     tmp = f"{path}.{os.getpid()}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(obj, f, ensure_ascii=False)
+        f.write(texto_json(obj))
     os.chmod(tmp, 0o640 if share and mode == 0o600 else mode)
     if share:
         share_with_adm(tmp)
@@ -408,7 +429,7 @@ def read_json(path: str, default=None):
 def run(cmd: list[str], timeout: int = 20) -> tuple[int, str]:
     """Ejecuta un comando sin shell; devuelve (código, salida)."""
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+        r = subprocess.run(cmd, capture_output=True, text=True, errors="surrogateescape", timeout=timeout, check=False)      # un nombre raro no puede romper la lectura
         return r.returncode, (r.stdout or "") + (r.stderr or "")
     except (OSError, subprocess.SubprocessError) as e:
         return 127, str(e)
@@ -486,6 +507,7 @@ class Alerter:
             return self._emit(sev, source, kind, msg, key, data)
 
     def _emit(self, sev: str, source: str, kind: str, msg: str, key: str | None, data: dict) -> Event | None:
+        msg, key, data = texto_seguro(msg), texto_seguro(key), texto_seguro(data)
         ev = Event(sev, source, kind, msg, key or f"{source}:{kind}:{msg}", data)
         win = self.cfg.getint("general", "dedupe_seconds", fallback=3600)
         if source == "fim" or (source == "host" and kind in ESTADOS_FIJOS):

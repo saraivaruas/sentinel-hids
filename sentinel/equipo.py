@@ -652,7 +652,7 @@ def aplicar_horario(txt: str, ejecutar=None) -> tuple[bool, str]:
                 os.remove(arch)
         else:
             core.ensure_dir(d, 0o755)
-            with open(arch, "w", encoding="utf-8") as f:
+            with open(arch, "w", encoding="utf-8", errors="backslashreplace") as f:
                 f.write("# Sentinel · horario del informe del equipo (sentinel equipo --horario)\n[Timer]\nOnCalendar=\n" + "".join(f"OnCalendar=*-*-* {h}:00\n" for h in horas))
     except (ValueError, OSError) as e:
         return False, f"No se pudo guardar el horario: {e}"
@@ -668,7 +668,7 @@ def guardar(inf: Informe, cfg=None) -> tuple[str, str]:
     core.share_with_adm(d)                       # el panel (que corre con tu usuario) puede ver cuándo fue el último
     base = os.path.join(d, "equipo-" + time.strftime("%Y%m%d-%H%M"))
     for ext, txt in ((".html", a_html(inf)), (".txt", a_texto(inf))):
-        with open(base + ext, "w", encoding="utf-8") as f:
+        with open(base + ext, "w", encoding="utf-8", errors="backslashreplace") as f:
             f.write(txt)
         os.chmod(base + ext, 0o640)
         core.share_with_adm(base + ext)

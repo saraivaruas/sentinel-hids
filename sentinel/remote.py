@@ -80,7 +80,7 @@ def poll(server: dict, ttl: float = 30.0) -> dict:
         return hit[1]
     res = {"name": server["name"], "target": t, "ok": False, "error": "", "data": None, "at": time.time()}
     try:
-        r = subprocess.run(ssh_command(t), capture_output=True, text=True, timeout=15, check=False, stdin=subprocess.DEVNULL)
+        r = subprocess.run(ssh_command(t), capture_output=True, text=True, errors="replace", timeout=15, check=False, stdin=subprocess.DEVNULL)
         if r.returncode == 0:
             data = json.loads(r.stdout.strip().splitlines()[-1])
             res.update(ok=True, data={k: data.get(k) for k in ("hostname", "version", "level", "why", "alive", "heartbeat_age", "counts24", "bans", "firewall", "senales")})

@@ -370,7 +370,7 @@ class Fim:
             results.append(dict(f, sev=sev, detail=detail))
             avisos.append((f, sev, detail, sigs))
         for f, sev, detail, sigs in self._juntar(avisos):
-            clave = f.get("sha") or hashlib.sha256(f["detail"].encode()).hexdigest()[:12]
+            clave = f.get("sha") or hashlib.sha256(f["detail"].encode("utf-8", "surrogatepass")).hexdigest()[:12]
             self.alerter.emit(sev, "fim", f["kind"], f"{f['path']}: {detail}", key=f"fim:{f['kind']}:{f['path']}:{clave}", path=f["path"], detail=detail, signatures=sigs)
         if aceptadas:
             lista = sorted(set(aceptadas))
@@ -403,7 +403,7 @@ class Fim:
         ahora = core.now()
         memoria = {k: v for k, v in (core.read_json(ruta, {}) or {}).items() if v.get("hasta", 0) > ahora}
         for (kind, cambio, carpeta), lista in grupos.items():
-            ident = hashlib.sha256(f"{kind}|{cambio}|{carpeta}".encode()).hexdigest()[:16]
+            ident = hashlib.sha256(f"{kind}|{cambio}|{carpeta}".encode("utf-8", "surrogatepass")).hexdigest()[:16]
             previos = memoria.get(ident, {}).get("n", 0)
             memoria[ident] = {"n": previos + len(lista), "hasta": ahora + 600}
             if previos + len(lista) <= tope:

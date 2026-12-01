@@ -567,7 +567,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _json(self, obj, code: int = 200) -> None:
-        self._send(code, json.dumps(obj, ensure_ascii=False).encode(), "application/json; charset=utf-8")
+        self._send(code, core.texto_json(obj).encode(), "application/json; charset=utf-8")
 
     def _deny(self, msg: str = "Acceso denegado. Abre el panel con el comando «sentinel ui».") -> None:
         self._send(403, f"<meta charset=utf-8><body style='font:16px system-ui;padding:3rem'><h1>🛡️ Sentinel</h1><p>{msg}</p>".encode(), TYPES[".html"])

@@ -1024,6 +1024,9 @@ def cmd_honeypot(a) -> int:
 
 
 def main(argv=None) -> int:
+    for salida in (sys.stdout, sys.stderr):
+        if hasattr(salida, "reconfigure"):          # imprimir un nombre de archivo con bytes inválidos no puede tumbar el programa
+            salida.reconfigure(errors="backslashreplace")
     p = argparse.ArgumentParser(prog="sentinel", description=f"Sentinel {core.VERSION}: detector de intrusiones y cambios")
     p.add_argument("--pin-stdin", action="store_true", help="lee el PIN de la entrada estándar (lo usa el panel)")
     sub = p.add_subparsers(dest="cmd", required=True)

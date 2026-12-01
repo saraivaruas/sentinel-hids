@@ -148,7 +148,7 @@ class AuthWatch:
             self._follow_mac(stop)
             return
         cmd = ["journalctl", "-f", "-n", "0", "-o", "json", "--output-fields=MESSAGE,SYSLOG_IDENTIFIER,_TRANSPORT,_COMM,_UID,_EXE"]
-        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="replace")
         try:
             for ln in p.stdout:  # type: ignore[union-attr]
                 if stop():
