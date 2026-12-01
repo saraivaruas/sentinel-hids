@@ -18,6 +18,7 @@ Versión para que la página «Endurecimiento» muestre el estado real de cada e
 - **Endurecimiento, «Red» volvía a quedar pendiente con `ufw`:** `ufw` aplica su `/etc/ufw/sysctl.conf` al arrancar y al recargar, y en Ubuntu apaga `log_martians`. Ahora, si `ufw` está activo, la medida dice qué línea la contradice (aunque en ese momento el valor esté bien) y al aplicar ajusta solo esas líneas, con copia; `revertir` repone solo esas líneas y conserva lo que se haya cambiado después en el archivo. Aplicar de nuevo no cambia nada. Es el único archivo del sistema que se edita; si `ufw` usa otro, solo se señala. Un filtro de ruta inversa estricto se respeta. 9 pruebas nuevas.
 - **Modo discreto, el equipo volvía a contestar ping:** `ufw` apagaba el ajuste al arrancar o recargar y volver a aplicar respondía «Ya estaba aplicado». Ahora se ajusta también la línea de `/etc/ufw/sysctl.conf` (al deshacer se repone solo esa), la revisión avisa si no se va a mantener y, si algo lo deshace, el panel lo marca «sin efecto» y aplicar de nuevo lo repone. Si `ufw` usa otro archivo, no se da por puesta y se dice dónde está. Confirmado en un equipo real; 4 pruebas nuevas.
 - La prueba real de instalación en macOS compara ahora SSH con lo que dice `sshd -T` y exige que ninguna medida quede sin efecto ni sin comprobar.
+- La hoja de ruta recoge qué piezas de privacidad de red pasan en la CI y cuáles se han aplicado en un equipo real, y que las versiones publicadas ya incluyen el instalador de Mac.
 
 ## [2.12.3] - 2026-11-29
 
