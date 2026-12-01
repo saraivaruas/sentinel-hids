@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Corregido
+- **Lista de bloqueos pisada entre el vigilante y la terminal:** un bloqueo podía quedar permanente o perderse. Ahora cada cambio toma un candado, parte de lo último guardado y usa temporales propios por hilo; además, los bloqueos de `iptables` y `firewalld` se reponen tras reiniciar. 3 pruebas nuevas.
 - **Bloqueos con `ufw`:** fallaban con direcciones IPv6 y, al caducar, podían borrar un `deny` puesto por el usuario. Ahora se anteponen (`ufw prepend`), si ya hay una regla tuya sobre esa dirección no se toca y solo se borra la que conserva la marca de Sentinel. 3 pruebas nuevas.
 - **Endurecimiento SSH podía dejarte sin acceso:** un `authorized_keys` solo con comentarios contaba como llave, la llave de `root` valía aunque `root` no pudiera entrar y se prohibía `root` cuando era la única forma de acceso. Ahora se exige una llave de verdad de una cuenta que pueda entrar, y cada medida se vuelve a evaluar justo antes de aplicarla. 5 pruebas nuevas.
 - **Cortafuegos, `--endurecer`:** con `ufw` no se revertía (la política por defecto no iba en la copia), en `ip6tables` cortaba IPv6 y denegaba por defecto aunque hubiera fallado algo antes. Ahora la copia incluye `/etc/default/ufw`, se permiten ICMPv6 y DHCPv6, y no se deniega si falla una regla previa o queda un puerto sin abrir. 4 pruebas nuevas.
