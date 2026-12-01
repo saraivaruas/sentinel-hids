@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Corregido
+- **El conector mostraba los nombres de tus otros servidores:** su nombre, dirección, usuario de entrada y nombre de máquina ahora salen como marcadores. 1 prueba nueva.
 - **Algunas direcciones IPv6 no se ocultaban** antes de enviarlas a la IA o al conector, si terminaban una frase o llevaban un rótulo pegado. 2 pruebas nuevas.
 - **El registro de los señuelos no se rotaba:** `logrotate` se lo saltaba por los permisos de su carpeta. 1 prueba nueva y una comprobación en la prueba del paquete.
 - **Los señuelos de Linux no podían escribir su registro:** `/var/log/sentinel` no dejaba pasar a su usuario, así que un toque no quedaba anotado ni avisaba. Ahora puede pasar hasta su carpeta, sin listar ni leer lo demás (como en macOS). 1 prueba nueva y una comprobación en la prueba del paquete.
