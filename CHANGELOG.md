@@ -4,7 +4,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
-## [2.12.4] - 2026-11-29
+## [2.12.4] - 2026-12-01
 
 Versión para que la página «Endurecimiento» muestre el estado real de cada equipo.
 
