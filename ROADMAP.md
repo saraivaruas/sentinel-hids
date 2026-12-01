@@ -16,11 +16,11 @@ Reemplaza a los scripts sueltos (`change-mac.sh` y `change-ip.sh`).
 
 | N.º | Estado | Pieza | Detalle |
 |---|---|---|---|
-| 1.1 | 🟡 | `sentinel identidad estado` | Solo lee: interfaz, MAC actual y de fábrica, IP, si se envía el nombre del equipo y si hay otros programas rotando. Probado en un equipo real; falta confirmar la CI. |
-| 1.2 | 🟡 | `sentinel identidad rotar` y `restaurar` | MAC aleatoria a través de NetworkManager y dirección IP nueva por DHCP, sin enviar el nombre. Si la red deja de responder, vuelve sola a lo anterior. **Probado en un equipo real** (adaptador USB `r8152`) una vez apagado el gancho de `macchanger`; falta confirmar la CI. |
-| 1.3 | 🟡 | Rotación programada | `activar` y `desactivar`, cada cuántas horas, con un temporizador de systemd. Apagado por defecto. **Probado en un equipo real**: activado, y el primer cambio automático (MAC e IP) llegó a las dos horas con la red respondiendo. Las pruebas de la CI pasan, pero con un sistema simulado. |
-| 1.4 | 🟡 | Retirar los scripts antiguos | `sudo sentinel identidad retirar` (con confirmación y copia) y `devolver`. `retirar` **probado en un equipo real**; `devolver` solo con archivos de ejemplo. Falta confirmar la CI. |
-| 1.5 | 🟡 | Apartado en Ajustes del panel | «Privacidad de red»: estado, activar o apagar, intervalo, «Cambiar ahora» y volver a la MAC de fábrica. Hecho y visto en el navegador; falta usar sus botones en un equipo real y que pase por la CI. |
+| 1.1 | 🟡 | `sentinel identidad estado` | Solo lee: interfaz, MAC actual y de fábrica, IP, si se envía el nombre del equipo y si hay otros programas rotando. Probado en un equipo real; sus pruebas simuladas pasan en la CI. |
+| 1.2 | 🟡 | `sentinel identidad rotar` y `restaurar` | MAC aleatoria a través de NetworkManager y dirección IP nueva por DHCP, sin enviar el nombre. Si la red deja de responder, vuelve sola a lo anterior. **Probado en un equipo real** (adaptador USB `r8152`) una vez apagado el gancho de `macchanger`; sus pruebas simuladas pasan en la CI. |
+| 1.3 | 🟡 | Rotación programada | `activar` y `desactivar`, cada cuántas horas, con un temporizador de systemd. Apagado por defecto. **Probado en un equipo real**: activado, y el primer cambio automático (MAC e IP) llegó a las dos horas con la red respondiendo. En la CI solo pasa con un sistema simulado. Un cambio falló por tiempo agotado el 30 de noviembre, al cerrarse la sesión, y se volvió a la identidad anterior. |
+| 1.4 | 🟡 | Retirar los scripts antiguos | `sudo sentinel identidad retirar` (con confirmación y copia) y `devolver`. `retirar` **probado en un equipo real**; `devolver` solo con archivos de ejemplo. Sus pruebas simuladas pasan en la CI. |
+| 1.5 | 🟡 | Apartado en Ajustes del panel | «Privacidad de red»: estado, activar o apagar, intervalo, «Cambiar ahora» y volver a la MAC de fábrica. Hecho y visto en el navegador; sus pruebas simuladas pasan en la CI; falta usar sus botones en un equipo real. |
 
 La IP se obtiene por DHCP: no se inventa una al azar, porque puede chocar con la de otro equipo o quedar fuera del rango de la red.
 
@@ -28,12 +28,12 @@ La IP se obtiene por DHCP: no se inventa una al azar, porque puede chocar con la
 
 | N.º | Estado | Pieza | Detalle |
 |---|---|---|---|
-| 2.1 | 🟡 | Revisión de lo que delata al equipo | Solo lee: nombre por DHCP, LLMNR, mDNS, NetBIOS, SSDP, puertos abiertos, respuesta a ping y anuncios de programas (Syncthing, por ejemplo). Comando `sentinel discrecion`, probado en un equipo real sin permisos de administrador; falta con ellos y que pase por la CI. |
-| 2.2 | 🟡 | No anunciarse | Apagar LLMNR, mDNS y Avahi y no enviar el nombre. Hecho y probado con un sistema simulado; falta un equipo real y la CI. Chrome y Syncthing siguen anunciándose: son ajustes de cada programa. |
+| 2.1 | 🟡 | Revisión de lo que delata al equipo | Solo lee: nombre por DHCP, LLMNR, mDNS, NetBIOS, SSDP, puertos abiertos, respuesta a ping y anuncios de programas (Syncthing, por ejemplo). Comando `sentinel discrecion`, probado en un equipo real sin permisos de administrador; falta con ellos. Sus pruebas simuladas pasan en la CI. |
+| 2.2 | 🟡 | No anunciarse | Apagar LLMNR, mDNS y Avahi y no enviar el nombre. Pruebas simuladas en la CI; aplicado en un equipo real, donde `systemd-resolved` y Avahi dejaron de anunciar. Falta probar `revertir` allí. Chrome y Syncthing siguen anunciándose: son ajustes de cada programa. |
 | 2.3 | 🟡 | No contestar a ping | Solo la petición de eco en IPv4 e IPv6; ARP y el descubrimiento de vecinos se mantienen. Afecta también al ping desde la VPN y el propio equipo. En un equipo real con `ufw` se deshacía solo; corregido y probado con un sistema simulado. Falta comprobar el arreglo en un equipo real. |
 | 2.4 | ⬜ | Entrada cerrada | Con el módulo cortafuegos: nada abierto desde fuera, sin respuesta a lo no pedido. |
-| 2.5 | 🟡 | Modo discreto | `sentinel discrecion aplicar` y `revertir`: aplica 2.2 y 2.3 y se puede deshacer. Falta sumar 2.4 y comprobarlo en un equipo real. |
-| 2.6 | 🟡 | Apartado en Ajustes del panel | «Modo discreto en la red»: hallazgos, elegir medidas y deshacer. Hecho y visto en el navegador; falta usar sus botones en un equipo real y que pase por la CI. |
+| 2.5 | 🟡 | Modo discreto | `sentinel discrecion aplicar` y `revertir`: aplica 2.2 y 2.3 y se puede deshacer. Aplicado en un equipo real (ahí apareció el fallo del ping). Falta sumar 2.4 y probar `revertir`. |
+| 2.6 | 🟡 | Apartado en Ajustes del panel | «Modo discreto en la red»: hallazgos, elegir medidas y deshacer. Hecho y visto en el navegador; sus pruebas simuladas pasan en la CI; falta usar sus botones en un equipo real. |
 
 ### Fase 3: más adelante
 
@@ -76,7 +76,7 @@ La IP se obtiene por DHCP: no se inventa una al azar, porque puede chocar con la
 | 7 | ✅ | Panel | Páginas, acciones, avisos y aplicación en Aplicaciones probados (`mac-instalar`). Falta ver la ventana de contraseña en un Mac con pantalla. |
 | 8 | ✅ | Informe del equipo y auditoría | Todas las secciones propias de macOS, probadas (`mac-instalar`). |
 | 9 | ✅ | Señuelos | Con usuario propio sin privilegios; probados (`mac-instalar`). |
-| 10 | 🟡 | Actualizaciones | Usan el instalador de Mac; hace falta publicar una versión que lo incluya. La actualización **automática** de la 2.12 es solo de Linux: macOS no trae `gpg` para comprobar la firma y no se instala nada sin comprobarla. |
+| 10 | 🟡 | Actualizaciones | Usan el instalador de Mac, que las versiones publicadas ya incluyen; falta probar la actualización en un Mac real. La actualización **automática** de la 2.12 es solo de Linux: macOS no trae `gpg` para comprobar la firma y no se instala nada sin comprobarla. |
 | 11 | ✅ | Endurecimiento guiado | Aplicar y revertir probado en los cuatro tipos de Mac (`mac-instalar`). FileVault solo se revisa. |
 | 12 | 🟡 | Ventana grande de alerta y PIN sin terminal | Con ventanas del sistema; falta verlas en un Mac con pantalla. |
 | 13 | ⬜ | API y app de iOS | La app solo acompaña: alertas, estado de los equipos y bloquear o liberar IPs. iOS no permite que una app vigile el sistema. |
