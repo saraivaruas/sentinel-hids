@@ -530,6 +530,15 @@ class Alerter:
             self._channels(ev)
         return ev
 
+    def olvidar(self, sobra) -> None:
+        """Quita de la memoria de repetidos las claves para las que `sobra(clave)` es cierto: si vuelve a pasar, se avisa otra vez."""
+        with self.lock:
+            claves = [k for k in self.dedupe if sobra(k)]
+            for k in claves:
+                del self.dedupe[k]
+            if claves:
+                self._save_dedupe()
+
     def _prune(self) -> None:
         if len(self.dedupe) > 5000:
             old = sorted(self.dedupe.items(), key=lambda kv: kv[1][0])[:2500]

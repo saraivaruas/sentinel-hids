@@ -262,6 +262,38 @@ class RafagaTests(unittest.TestCase):
         self.assertEqual(clases.count("rafaga"), 1)
         self.assertLessEqual(len(clases), 21)
 
+    def test_otra_tanda_en_la_misma_carpeta_se_vuelve_a_avisar(self):
+        rutas = [self.env.write(f"sitio/img/{i}.png", "x") for i in range(60)]
+        self.v.init()
+        for p in rutas[:30]:
+            os.chmod(p, 0o600)
+        self.v.scan()
+        for p in rutas[30:]:
+            os.chmod(p, 0o600)
+        with mock.patch.object(core, "now", return_value=core.now() + 3600):          # una hora después
+            self.v.scan(); self.v.scan()
+        self.assertEqual([e["kind"] for e in self._avisos()], ["rafaga", "rafaga"])
+
+    def test_si_se_deshace_y_vuelve_a_pasar_se_avisa_otra_vez(self):
+        p = self.env.write("sitio/a.txt", "x"); self.v.init(); modo = os.stat(p).st_mode & 0o777
+        for _ in range(2):
+            os.chmod(p, 0o600); self.v.scan(); self.v.scan()                           # sigue igual: un solo aviso
+            os.chmod(p, modo); self.v.scan()
+        self.assertEqual([e["kind"] for e in self._avisos()], ["perm", "perm"])
+
+    def test_una_tanda_aceptada_que_se_repite_se_avisa(self):
+        rutas = [self.env.write(f"sitio/img/{i}.png", "x") for i in range(30)]
+        self.v.init(); modo = os.stat(rutas[0]).st_mode & 0o777
+        for _ in range(2):
+            for p in rutas:
+                os.chmod(p, 0o600)
+            self.v.scan()
+            for p in rutas:
+                os.chmod(p, modo)
+            self.v.scan()
+            self.v.accept(rutas)
+        self.assertEqual([e["kind"] for e in self._avisos()].count("rafaga"), 2)
+
     def test_pocos_cambios_y_lo_grave_se_avisan_uno_por_uno(self):
         rutas = [self.env.write(f"sitio/{i}.txt", "x") for i in range(30)]
         self.v.init()

@@ -160,6 +160,9 @@ def cambios_rapidos(roots: list[str], excludes: list[str], prev: dict | None, ma
     return {p for p in set(prev) | set(now) if _huella_rapida(prev.get(p)) != _huella_rapida(now.get(p))}, now
 
 
+CAMBIOS = ("added", "removed", "modified", "perm", "owner", "type", "link", "setuid")
+
+
 def diff(old: dict, new: dict, www: list[str] | None = None) -> list[dict]:
     """Diferencias entre dos fotos. Cada una: {kind, path, sev, detail}."""
     www = www or []
@@ -355,6 +358,7 @@ class Fim:
             scope = tuple(r.rstrip("/") for r in roots)
             old_view = {p: v for p, v in old.items() if p in new or any(p == r or p.startswith(r + "/") for r in scope)}
         found = diff(old_view, new, self.www)
+        self._olvidar_resueltos((set(old_view) | set(new)) - {f["path"] for f in found})
         pkg = package_activity()
         malware.start_pass(self.cfg)
         propios = core.read_json(os.path.join(core.state_dir(), "self_changes.json"), {}) or {}
@@ -413,10 +417,31 @@ class Fim:
             self.alerter.emit("info", "fim", "rutina", f"{len(set(aceptadas))} cambio(s) de rutina o exceptuados (paquetes oficiales, cachés comprobadas o carpetas de trabajo): aceptados en la referencia", key=f"fim:rutina:{int(core.now() // 86400)}", paths=sorted(set(aceptadas))[:20])
         return results
 
+    def _olvidar_resueltos(self, iguales: set) -> None:
+        """Lo que vuelve a coincidir con la referencia (se deshizo o se aceptó) deja de contar como «ya avisado»: un cambio nuevo se avisa."""
+        def sobra(clave: str) -> bool:
+            partes = clave.split(":", 2)
+            return len(partes) == 3 and partes[0] == "fim" and partes[1] in CAMBIOS and partes[2].rsplit(":", 1)[0] in iguales
+        self.alerter.olvidar(sobra)
+        ruta = os.path.join(core.state_dir(), "rafagas.json")
+        memoria = core.read_json(ruta, {}) or {}
+        cambiada = False
+        for grupo in memoria.values():
+            vistos = grupo.get("vistos", {})
+            for huella in [h for h, v in vistos.items() if v[0] in iguales]:
+                del vistos[huella]; cambiada = True
+        if cambiada:
+            try:
+                core.atomic_write_json(ruta, memoria)
+            except OSError:
+                pass
+
     def _juntar(self, avisos: list) -> list:
         """Muchos archivos con el mismo cambio en la misma carpeta (un chown -R, una copia, una compilación) son un solo hecho:
         se anota un resumen en vez de miles de avisos. Devuelve los que sí se avisan uno por uno. Nunca junta lo alto, lo
-        crítico ni las puertas traseras."""
+        crítico ni las puertas traseras.
+
+        Lo ya resumido no se repite, pero otra tanda (archivos o contenidos distintos) en la misma carpeta es un aviso nuevo."""
         tope = self.cfg.getint("ruido", "agrupar_desde", fallback=20)
         if tope <= 0:
             return avisos
@@ -433,19 +458,31 @@ class Fim:
             return sueltos
         ruta = os.path.join(core.state_dir(), "rafagas.json")      # la vigilancia en vivo llega por tandas: se recuerda la cuenta unos minutos
         ahora = core.now()
-        memoria = {k: v for k, v in (core.read_json(ruta, {}) or {}).items() if v.get("hasta", 0) > ahora}
+        recordar = self.cfg.getint("ruido", "repetir_cada_horas", fallback=168) * 3600
+        memoria = core.read_json(ruta, {}) or {}
+        for g in memoria.values():
+            g["vistos"] = {h: v for h, v in g.get("vistos", {}).items() if v[1] > ahora}
+        memoria = {k: g for k, g in memoria.items() if g.get("hasta", 0) > ahora or g["vistos"]}
+        huella = lambda f: hashlib.sha256(f"{f['path']}|{f.get('sha') or f['detail']}".encode("utf-8", "surrogatepass")).hexdigest()[:16]
         for (kind, cambio, carpeta), lista in grupos.items():
             ident = hashlib.sha256(f"{kind}|{cambio}|{carpeta}".encode("utf-8", "surrogatepass")).hexdigest()[:16]
-            previos = memoria.get(ident, {}).get("n", 0)
-            memoria[ident] = {"n": previos + len(lista), "hasta": ahora + 600}
-            if previos + len(lista) <= tope:
+            g = memoria.setdefault(ident, {"vistos": {}})
+            lista = [a for a in lista if huella(a[0]) not in g["vistos"]]
+            if not lista:
+                continue
+            en_curso = g.get("hasta", 0) > ahora
+            total = (g.get("n", 0) if en_curso else 0) + len(lista)
+            inicio = g.get("inicio") if en_curso else int(ahora * 1000)
+            g.update(n=total, hasta=ahora + 600, inicio=inicio)
+            if total <= tope:
                 sueltos += lista
                 continue
+            g["vistos"].update({huella(a[0]): [a[0]["path"], ahora + recordar] for a in lista})
             sev = max((a[1] for a in lista), key=lambda s: core.SEV[s])
             nombre = {"owner": "cambiaron de dueño", "perm": "cambiaron de permisos", "added": "son nuevos", "modified": "cambiaron", "removed": "se eliminaron"}.get(kind, "cambiaron")
             extra = f" ({cambio})" if kind in ("owner", "perm") else ""
             self.alerter.emit(sev, "fim", "rafaga", f"{carpeta}: muchos archivos {nombre}{extra}. Se anota una sola vez; si fuiste tú, márcalo como normal.",
-                              key=f"fim:rafaga:{ident}", path=carpeta, cambio=kind, paths=[a[0]["path"] for a in lista[:10]])
+                              key=f"fim:rafaga:{ident}:{inicio}", path=carpeta, cambio=kind, paths=[a[0]["path"] for a in lista[:10]])
         try:
             core.atomic_write_json(ruta, memoria)
         except OSError:
