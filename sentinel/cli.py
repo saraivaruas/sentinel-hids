@@ -358,10 +358,15 @@ def cmd_endurecer(a) -> int:
         if r["error"]:
             print(r["error"]); return 1
         siguen = r.get("sin_deshacer") or []
-        print("Revertido: " + (", ".join(r["revertidas"]) or "nada") + "." + ("" if siguen else " Todo quedó como estaba antes."))
+        quedan, fallos = r.get("hasta_reiniciar") or [], r.get("fallos") or []
+        print("Revertido: " + (", ".join(r["revertidas"]) or "nada") + "." + ("" if siguen or quedan or fallos else " Todo quedó como estaba antes."))
+        if quedan:
+            print(col(" ! siguen puestos hasta reiniciar el equipo (el kernel no deja bajarlos en marcha): " + ", ".join(quedan), "aviso"))
+        for orden in fallos:
+            print(col(f" ✖ no se pudo recargar: ejecuta  sudo {orden}", "fallo"))
         for _, titulo in siguen:
             print(col(f" ✖ sigue aplicada: {titulo} — el sistema no dejó deshacerla por comando; cámbiala a mano en Ajustes si la necesitas apagada", "fallo"))
-        return 1 if siguen else 0
+        return 1 if siguen or fallos else 0
     if a.json:
         print(json.dumps([{"id": i.medida.id, "titulo": i.medida.titulo, "estado": i.codigo, "detalle": i.detalle, "riesgo": i.medida.riesgo, "perfil": i.medida.perfil} for i in items], ensure_ascii=False, indent=1))
         return 0

@@ -497,6 +497,12 @@ def _ssh_llaves_cambios(ctx: Contexto):
     return [Cambio("/etc/ssh/sshd_config.d/91-sentinel-solo-llaves.conf", "# Sentinel · SSH solo con llave (se puede borrar este archivo para deshacerlo)\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n")]
 
 
+def _ssh_recargar(ctx: Contexto) -> list:
+    """La unidad se llama «ssh» en Debian y Ubuntu y «sshd» en Fedora, Arch y openSUSE."""
+    hay = lambda n: any(ctx.existe(f"{d}/{n}.service") for d in ("/etc/systemd/system", "/lib/systemd/system", "/usr/lib/systemd/system"))
+    return [["systemctl", "reload", "sshd" if hay("sshd") and not hay("ssh") else "ssh"]]
+
+
 # ---------------------------------------------------------------------------- reglas de auditoría
 AUDIT_REGLAS = """# Sentinel · endurecimiento: reglas de auditoría básicas (CIS)
 -w /etc/passwd -p wa -k identidad
@@ -540,7 +546,7 @@ MEDIDAS = [
            _modulos_estado, _modulos_cambios),
     Medida("ssh-basico", "SSH: sin root, sin X11 y con menos intentos", "Crea un archivo propio de SSH que prohíbe entrar como root y contraseñas vacías, y limita los intentos.",
            "Reduce lo que un atacante puede probar contra tu SSH.", "bajo", "basico", _ssh_basico_estado, _ssh_basico_cambios,
-           lambda ctx: [["systemctl", "reload", "ssh"]], _sshd_comprobar, "Se comprueba con `sshd -t` antes de recargar; si falla se deshace solo."),
+           _ssh_recargar, _sshd_comprobar, "Se comprueba con `sshd -t` antes de recargar; si falla se deshace solo."),
     Medida("actualizaciones-auto", "Instalar solas las actualizaciones de seguridad", "Activa los parches de seguridad automáticos (unattended-upgrades).",
            "La mayoría de los equipos comprometidos lo fueron por un fallo ya corregido que nadie instaló.", "bajo", "recomendado", _auto_estado, _auto_cambios,
            nota="Pueden reiniciar servicios al actualizar; no reinician el equipo."),
@@ -551,7 +557,7 @@ MEDIDAS = [
            "Permite saber quién cambió qué si algo sale mal.", "bajo", "recomendado", _audit_estado, _audit_cambios, lambda ctx: [["augenrules", "--load"]]),
     Medida("ssh-solo-llaves", "SSH: entrar solo con llave, sin contraseña", "Desactiva el ingreso por contraseña en SSH.",
            "Las contraseñas se prueban a la fuerza todo el día; una llave no.", "medio", "estricto", _ssh_llaves_estado, _ssh_llaves_cambios,
-           lambda ctx: [["systemctl", "reload", "ssh"]], _sshd_comprobar, "Solo se aplica si ya hay una llave autorizada; así no te quedas sin acceso."),
+           _ssh_recargar, _sshd_comprobar, "Solo se aplica si ya hay una llave autorizada; así no te quedas sin acceso."),
 ]
 
 
@@ -661,6 +667,9 @@ def aplicar(items: list[Item], ctx: Contexto | None = None, alerter=None) -> dic
                 shutil.copy2(destino, copia)
             previo.append({"ruta": c.ruta, "existia": existia, "copia": copia})
         entrada = {"id": m.id, "archivos": previo}
+        cargados = _sysctl_puestos(ctx, cambios)          # lo que el kernel tiene ahora: borrar el archivo no lo devuelve solo
+        if cargados:
+            entrada["sysctl"] = cargados
         if m.deshacer:
             entrada["deshacer"] = m.deshacer(ctx)        # antes de cambiar nada: depende de cómo está ahora
         manifiesto["medidas"].append(entrada)
@@ -744,6 +753,32 @@ def _restaurar_medida(entrada: dict, ctx: Contexto) -> None:
                 pass
 
 
+def _sysctl_puestos(ctx: Contexto, cambios: list) -> dict:
+    """{parámetro: [valor actual, valor que va a poner Sentinel]} de los que cambian."""
+    out = {}
+    for c in cambios:
+        if c.ruta.startswith("/etc/sysctl.d/"):
+            for linea in c.contenido.splitlines():
+                m = LINEA_SYSCTL.match(linea)
+                if m and ctx.sysctl(m.group(1)) not in ("", m.group(2)):
+                    out[m.group(1)] = [ctx.sysctl(m.group(1)), m.group(2)]
+    return out
+
+
+def _sysctl_reponer(ctx: Contexto, medidas_hechas: list) -> list[str]:
+    """Devuelve al kernel los valores de antes de los parámetros que ya no pide ningún archivo. Retorna los que no se dejan cambiar hasta reiniciar."""
+    pedidos = {m.group(1).replace("/", ".") for ruta in _sysctl_archivos(ctx) for linea in ctx.leer(ruta).splitlines() if (m := LINEA_SYSCTL.match(linea))}
+    quedan = []
+    for entrada in reversed(medidas_hechas):
+        for clave, (antes, puesto) in entrada.get("sysctl", {}).items():
+            if clave in pedidos or ctx.sysctl(clave) != puesto:        # otro archivo ya decidió, o alguien lo cambió después
+                continue
+            ctx.run(["sysctl", "-w", f"{clave}={antes}"], 15)
+            if ctx.sysctl(clave) != antes:
+                quedan.append(clave)
+    return quedan
+
+
 def historial() -> list[str]:
     return sorted(d for d in os.listdir(base_dir()) if os.path.isfile(os.path.join(base_dir(), d, "manifiesto.json"))) if os.path.isdir(base_dir()) else []
 
@@ -766,11 +801,15 @@ def revertir(carpeta: str | None = None, ctx: Contexto | None = None, alerter=No
     for ent in reversed(man["medidas"]):                 # las que son comandos: lo guardado al aplicar
         for cmd in ent.get("deshacer", []):
             ctx.run(cmd, 60)
+    fallos = []
     for i in ids:
         m = por_id.get(i)
         for cmd in (m.despues(ctx) if m and m.despues and not m.deshacer else []):
             if tuple(cmd) not in visto:
-                visto.add(tuple(cmd)); ctx.run(cmd, 60)
+                visto.add(tuple(cmd))
+                if ctx.run(cmd, 60)[0] != 0 and cmd[:2] == ["systemctl", "reload"] and ctx.run(["systemctl", "is-active", cmd[2]], 15)[0] == 0:
+                    fallos.append(" ".join(cmd))
+    hasta_reiniciar = _sysctl_reponer(ctx, man["medidas"])
     # un interruptor puede negarse a volver atrás (macOS reciente no deja apagar Gatekeeper por comando): se mira, no se supone
     siguen = [(m.id, m.titulo) for m in (por_id.get(e["id"]) for e in man["medidas"] if e.get("deshacer")) if m and m.estado(ctx)[0] == APLICADA]
     ids = [i for i in ids if i not in {x for x, _ in siguen}]
@@ -778,4 +817,4 @@ def revertir(carpeta: str | None = None, ctx: Contexto | None = None, alerter=No
     _anotar_sin_fallar(ctx)
     if alerter:
         alerter.emit("info", "endurecer", "revertida", f"Endurecimiento revertido ({nombre}): {', '.join(ids)}", key=f"hard:rev:{nombre}")
-    return {"revertidas": ids, "sin_deshacer": siguen, "error": ""}
+    return {"revertidas": ids, "sin_deshacer": siguen, "hasta_reiniciar": hasta_reiniciar, "fallos": fallos, "error": ""}

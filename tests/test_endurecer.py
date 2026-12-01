@@ -126,6 +126,38 @@ class AplicarTests(Base):
         self.assertEqual(en.historial(), [])                                       # la tanda ya no figura como aplicada
         self.assertEqual(en.revertir(ctx=self.ctx())["error"], "No hay nada que revertir.")
 
+    def kernel(self, fijos=()):
+        """Un kernel simulado: «sysctl --system» carga los archivos y «sysctl -w» cambia un valor, salvo los que no dejan bajarse."""
+        def ejecutar(cmd, timeout=30):
+            self.llamadas.append(cmd)
+            pares = []
+            if cmd == ["sysctl", "--system"]:
+                carpeta = os.path.join(self.raiz, "etc/sysctl.d")
+                for f in sorted(os.listdir(carpeta)) if os.path.isdir(carpeta) else []:
+                    pares += [ln.split("=") for ln in self.leer("/etc/sysctl.d/" + f).splitlines() if "=" in ln and not ln.startswith("#")]
+            elif cmd[:2] == ["sysctl", "-w"] and cmd[2].split("=")[0] not in fijos:
+                pares = [cmd[2].split("=")]
+            for k, v in pares:
+                self.escribir("/proc/sys/" + k.strip().replace(".", "/"), v.strip() + "\n")
+            return self.fallar.get(tuple(cmd), (0, ""))
+        return en.Contexto(self.raiz, ejecutar)
+
+    def test_revertir_devuelve_los_valores_cargados_y_dice_lo_que_no_pudo(self):
+        for fijos, quedan in (((), []), (("kernel.dmesg_restrict",), ["kernel.dmesg_restrict"])):
+            self.sysctl(kernel__randomize_va_space="0", kernel__dmesg_restrict="0")
+            ctx = self.kernel(fijos)
+            en.aplicar(en.plan("basico", ["kernel-proteccion"], ctx=ctx), ctx)
+            self.assertEqual(ctx.sysctl("kernel.dmesg_restrict"), "1")
+            r = en.revertir(ctx=ctx)
+            self.assertEqual(ctx.sysctl("kernel.randomize_va_space"), "0"); self.assertEqual(r["hasta_reiniciar"], quedan)
+
+    def test_ssh_se_recarga_con_el_nombre_de_cada_distribucion(self):
+        self.assertEqual(en._ssh_recargar(self.ctx())[0][2], "ssh")
+        self.escribir("/usr/lib/systemd/system/sshd.service")
+        self.assertEqual(en._ssh_recargar(self.ctx())[0][2], "sshd")
+        self.escribir("/lib/systemd/system/ssh.service")
+        self.assertEqual(en._ssh_recargar(self.ctx())[0][2], "ssh")
+
     def test_las_medidas_bloqueadas_no_se_aplican_y_se_explican(self):
         items = en.plan("recomendado", ["actualizaciones-auto"], ctx=self.ctx())
         self.assertEqual(items[0].codigo, en.BLOQUEADA); self.assertIn("unattended-upgrades", items[0].detalle)
