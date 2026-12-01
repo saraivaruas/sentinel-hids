@@ -103,6 +103,17 @@ class ConectorTests(unittest.TestCase):
             mal, t = self._usar(conector.Conector(), "equipos")
         self.assertFalse(mal); self.assertIn("no respondió", t); self.assertNotIn("a@h", t)
 
+    def test_ni_nombre_ni_direccion_ni_usuario_de_otros_servidores(self):
+        datos = {"hostname": "db-prod.empresa.cl", "senales": [{"msg": "Acceso de despliegue en db-prod desde bastion.empresa.cl"}]}
+        falsos = [{"name": "Base de datos", "target": "despliegue@bastion.empresa.cl:2222", "ok": True, "error": "", "data": datos},
+                  {"name": "web2", "target": "root@web2.empresa.cl", "ok": False, "error": "ssh: connect to host web2.empresa.cl port 22: refused", "data": None}]
+        with mock.patch.object(remote, "poll_all", lambda ttl=0: falsos):
+            mal, texto = self._usar(conector.Conector(), "equipos")
+        self.assertFalse(mal)
+        for dato in ("Base de datos", "bastion.empresa.cl", "db-prod", "despliegue", "web2.empresa.cl", '"web2"'):
+            self.assertNotIn(dato, texto)
+        self.assertIn("SERVIDOR-", texto)
+
 
 if __name__ == "__main__":
     unittest.main()

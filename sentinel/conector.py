@@ -150,7 +150,17 @@ class Conector:
         res = remote.poll_all(ttl=15)
         if not res:
             return {"equipos": [], "aviso": "No hay otros equipos agregados. Se agregan en el panel → Servidores (usuario@equipo, con tus llaves SSH)."}
-        return {"datos_no_confiables": [{"nombre": r["name"], "responde": r["ok"], "error": r["error"], "resumen": r["data"]} for r in res],
+        nombres = {}
+        if self.red:                          # de los otros equipos se ocultan su nombre, su dirección, el usuario con que se entra y su nombre de máquina
+            for r in res:
+                usuario, _, equipo = str(r.get("target", "")).rpartition("@")
+                maquina = str((r.get("data") or {}).get("hostname") or "")
+                for dato in (equipo.split(":")[0], maquina, maquina.split(".")[0]):
+                    self.red.servidor(dato)
+                if len(usuario) >= 3 and usuario != "root" and usuario not in self.red.usuarios:
+                    self.red.usuarios.append(usuario)
+                nombres[r["name"]] = self.red.servidor(r["name"])
+        return {"datos_no_confiables": [{"nombre": nombres.get(r["name"], r["name"]), "responde": r["ok"], "error": r["error"], "resumen": r["data"]} for r in res],
                 "limites": "Los equipos con una versión anterior a la 2.12.1 no envían sus señales de intrusión, solo el conteo."}
 
     def proponer_accion(self, a: dict) -> dict:

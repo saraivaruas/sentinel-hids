@@ -142,6 +142,7 @@ class Redactor:
             except Exception:
                 usuarios = []
         self.usuarios = [u for u in usuarios if len(u) >= 3]
+        self.servidores: set[str] = set()
         h = host if host is not None else socket.gethostname()
         self.host = h if len(h) >= 3 else ""
 
@@ -182,6 +183,12 @@ class Redactor:
             return s.replace(c, self._marca("IP", c), 1)
         return s
 
+    def servidor(self, nombre: str) -> str:
+        """Anota el nombre de otro equipo para ocultarlo también cuando aparezca dentro de un texto; devuelve su marcador."""
+        if len(nombre) >= 3 and nombre.lower() not in ("localhost", "root"):
+            self.servidores.add(nombre)
+        return self._marca("SERVIDOR", nombre) if nombre else ""
+
     def redactar(self, texto: str) -> str:
         t = str(texto)
         t = self.CORREO.sub(lambda m: self._marca("CORREO", m.group(0)), t)
@@ -189,6 +196,8 @@ class Redactor:
         t = self.IPV4.sub(self._ip, t)
         t = self.IPV6.sub(self._ipv6, t)
         t = re.sub(r"/home/[^/\s\"']+", "/home/USUARIO", t)
+        for s in sorted(self.servidores, key=len, reverse=True):
+            t = re.sub(rf"(?<![\w-]){re.escape(s)}(?![\w-])", lambda m: self._marca("SERVIDOR", m.group(0)), t, flags=re.I)
         for u in sorted(self.usuarios, key=len, reverse=True):
             t = re.sub(rf"(?<![\w-]){re.escape(u)}(?![\w-])", lambda m, u=u: self._marca("USUARIO", u), t)
         if self.host:
