@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Corregido
+- **Un vigilante podía morir en silencio:** si la vigilancia en vivo de archivos, la lectura del registro o la captura terminaban, no se avisaba (y la de archivos no volvía). Ahora se avisa, se reinicia y, si insiste, el aviso es alto; el fallo de la revisión diaria también se anota. 4 pruebas nuevas.
 - **Tanda deshecha y repetida enseguida:** completa el arreglo anterior; si una tanda se deshacía y volvía en menos de 10 minutos, seguía sin avisarse.
 - **La reducción de ruido callaba cosas nuevas 7 días:** otra tanda de cambios en la misma carpeta, o un cambio que se deshacía y volvía, no se avisaba. Ahora lo ya avisado sigue sin repetirse, pero una tanda distinta o algo que vuelve a ocurrir genera un aviso. 3 pruebas nuevas.
 - **Procesos que evitaban el aviso:** bastaba nombrar a `sentinel` en la orden, ejecutarse desde memoria (`memfd`) o llamarse `Xorg` para leer el teclado. Ahora solo se calla de Sentinel el aviso de «conviene reiniciarlo», un programa en memoria se avisa como alto y los nombres de `input_ok` solo valen si el archivo es el programa del sistema. Pueden aparecer avisos nuevos de programas instalados en tu carpeta personal que lean el teclado (márcalos como normales). 5 pruebas nuevas.
