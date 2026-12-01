@@ -17,6 +17,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **README: la cantidad de pruebas estaba desactualizada:** decía «100 pruebas, ~12 s» y la suite tiene 752 pruebas que corren en unos 30 s (medido en Linux, sin permisos de administrador). Ahora dice «más de 750 pruebas, ~30 s».
 - **README: el ejemplo de instalación del `.deb` apuntaba a la 2.4.0** (en español y en inglés). Ahora usa `sentinel_*_all.deb` y enlaza a la última publicación en Releases, para que no se desactualice con cada versión.
 - **README: «sin librerías externas» era inexacto** (en español y en inglés): el motor usa solo la librería estándar de Python, pero el aviso en la esquina y el ícono de la bandeja usan GTK (PyGObject) si el sistema lo tiene; si no, el aviso sale por `notify-send`.
+- **README: el comando de «descarga e instalación en un paso»** usaba `bash get-sentinel.sh`, pero el script está en `packaging/get-sentinel.sh`. Corregido en español y en inglés; el ejemplo de la dirección tampoco fija ya la versión 2.0.0.
 
 ## [2.12.5] - 2026-12-01
 
