@@ -192,6 +192,10 @@ class CodigoEnCarpetasExcluidasTests(unittest.TestCase):
         r = self.vigia.scan(paths=[malo])
         self.assertEqual([(h["path"], h["sev"]) for h in r], [(malo, "critical")])
 
+    def test_un_htaccess_en_cache_o_vendor_si_se_avisa(self):
+        rutas = sorted(self.crear(f"{c}/{n}", "AddType application/x-httpd-php .jpg") for c, n in (("cache", ".htaccess"), ("vendor", ".user.ini")))
+        self.assertEqual(sorted(h["path"] for h in self.vigia.scan()), rutas)
+
     def test_el_resto_de_lo_excluido_sigue_sin_mirarse(self):
         self.crear("node_modules/x.php", "<?php system($_GET['c']);"); self.crear("node_modules/uploads/y.php", "<?php system($_GET['c']);")
         self.assertEqual(self.vigia.scan(), [])

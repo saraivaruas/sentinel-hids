@@ -394,7 +394,7 @@ class Fim:
             pendientes.append((f, sev, detail, sigs, rutina))
         # un archivo solo se acepta si TODOS sus cambios son de rutina (si además cambió de dueño o permisos, se avisa)
         callados = {f["path"] for f, _, _, sigs, _ in pendientes if not sigs and f["kind"] != "setuid" and coincide(f["path"], self.excludes) and coincide(f["path"], DE_TERCEROS)
-                    and not coincide(f["path"], ["*/uploads/*"])}
+                    and not coincide(f["path"], ["*/uploads/*"]) and os.path.basename(f["path"]).lower() not in CONFIG_WEB}      # esos permiten ejecutar lo que no parece código
         callados -= {f["path"] for f, _, _, sigs, _ in pendientes if sigs or f["kind"] == "setuid"}
         pendientes = [x for x in pendientes if x[0]["path"] not in callados]
         if callados:
