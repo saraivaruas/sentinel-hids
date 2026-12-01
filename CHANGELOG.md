@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Corregido
+- **Falsa alarma «ofuscación avanzada» en librerías de claves** (phpseclib, `Crypt/RSA.php`): el puntaje contaba como texto escondido los bytes binarios de la estructura de una clave (`\x2a\x86\x48…`, `chr(0)`, `chr(0xFF)`). Ahora solo cuentan las secuencias `\x41` que forman texto legible y los `chr()` de letras y símbolos. 1 prueba nueva.
 - **Falsa alarma «decodificadores anidados» en librerías legítimas:** un mismo decodificador repetido (como `strrev` dentro de `strrev`, que usa PhpSpreadsheet en `NumberFormatter.php`) se marcaba como puerta trasera crítica. Ahora hacen falta al menos dos decodificadores distintos, que es lo que hace el código ofuscado real. 1 prueba nueva.
 
 ## [2.12.5] - 2026-12-01
