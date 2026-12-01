@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Corregido
+- **Unas mil carpetas anidadas rompían la revisión:** cualquier cuenta podía dejar sin revisión de integridad al equipo. Ahora las carpetas se recorren sin recursión, también en la auditoría, el informe y la búsqueda de SUID. 2 pruebas nuevas.
 - **Un vigilante podía morir en silencio:** si la vigilancia en vivo de archivos, la lectura del registro o la captura terminaban, no se avisaba (y la de archivos no volvía). Ahora se avisa, se reinicia y, si insiste, el aviso es alto; el fallo de la revisión diaria también se anota. 4 pruebas nuevas.
 - **Tanda deshecha y repetida enseguida:** completa el arreglo anterior; si una tanda se deshacía y volvía en menos de 10 minutos, seguía sin avisarse.
 - **La reducción de ruido callaba cosas nuevas 7 días:** otra tanda de cambios en la misma carpeta, o un cambio que se deshacía y volvía, no se avisaba. Ahora lo ya avisado sigue sin repetirse, pero una tanda distinta o algo que vuelve a ocurrir genera un aviso. 3 pruebas nuevas.
