@@ -8,6 +8,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **Falsa alarma «ofuscación avanzada» en librerías de claves** (phpseclib, `Crypt/RSA.php`): el puntaje contaba como texto escondido los bytes binarios de la estructura de una clave (`\x2a\x86\x48…`, `chr(0)`, `chr(0xFF)`). Ahora solo cuentan las secuencias `\x41` que forman texto legible y los `chr()` de letras y símbolos. 1 prueba nueva.
 - **Falsa alarma «decodificadores anidados» en librerías legítimas:** un mismo decodificador repetido (como `strrev` dentro de `strrev`, que usa PhpSpreadsheet en `NumberFormatter.php`) se marcaba como puerta trasera crítica. Ahora hacen falta al menos dos decodificadores distintos, que es lo que hace el código ofuscado real. 1 prueba nueva.
 - **README: la cantidad de pruebas estaba desactualizada:** decía «100 pruebas, ~12 s» y la suite tiene 752 pruebas que corren en unos 30 s (medido en Linux, sin permisos de administrador). Ahora dice «más de 750 pruebas, ~30 s».
+- **README: el ejemplo de instalación del `.deb` apuntaba a la 2.4.0** (en español y en inglés). Ahora usa `sentinel_*_all.deb` y enlaza a la última publicación en Releases, para que no se desactualice con cada versión.
 
 ## [2.12.5] - 2026-12-01
 
