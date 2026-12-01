@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Corregido
+- **Cortafuegos, aplicar podía cerrar SSH:** con activación por socket (Ubuntu 22.10 en adelante) el puerto no se reconocía, y una regla por perfil (`OpenSSH`, `Nginx Full`) se cerraba sin mirar qué puertos abre. Ahora se detectan los puertos del socket, de los perfiles, de las listas y de los rangos; lo que no se puede interpretar queda para revisar a mano. Un `ufw limit` ya no se convierte en `allow`. 4 pruebas nuevas.
 - **GitHub no incluía la clave en el `.pkg`:** al publicar una versión (o al lanzar el trabajo a mano) se genera el instalador de macOS con la clave pública, que se exporta en un paso aparte: la máquina Mac nunca recibe la clave privada. El paquete queda como archivo del trabajo, sin firma de Apple. Sin probar todavía en GitHub.
 - **Instalador `.pkg` sin clave de firma:** podía generarse sin `release-key.asc`, y ese Mac actualizaba sin exigir firma. Ahora no se genera sin ella (salvo `SENTINEL_SIN_CLAVE=1`, para pruebas). La prueba en Mac comprueba que la clave quede instalada y que la firma se verifique. 1 prueba nueva.
 - **macOS, un equipo con la clave de firma no podía actualizarse:** macOS no trae `gpg` y toda actualización se rechazaba con «falta gpg». Ahora Sentinel comprueba la firma Ed25519 con su propio verificador (solo verifica; probado contra firmas de `gpg`, claves caducadas y revocadas, y la publicación 2.12.4). En Linux se sigue usando `gpg`. 7 pruebas nuevas.
