@@ -36,8 +36,13 @@ if [ "$1" = "configure" ]; then
       /etc/systemd/system/sentinel-report.service /etc/systemd/system/sentinel-report.timer /etc/systemd/system/sentinel-equipo.service /etc/systemd/system/sentinel-equipo.timer /etc/systemd/system/timers.target.wants/sentinel-equipo.timer /etc/systemd/system/timers.target.wants/sentinel-update.timer /etc/systemd/system/multi-user.target.wants/sentinel-monitor.service \
       /etc/systemd/system/multi-user.target.wants/sentinel-honeypot.service /etc/systemd/system/timers.target.wants/sentinel-scan.timer /etc/systemd/system/timers.target.wants/sentinel-report.timer \
       >/dev/null 2>&1 || true
-    # Sentinel NO abre puertos: apaga los señuelos y retira las reglas de cortafuegos que dejaron versiones anteriores
-    systemctl disable --now sentinel-honeypot.service 2>/dev/null || true
+    # Sentinel NO abre puertos: retira las reglas de cortafuegos que dejaron versiones anteriores. Desde la 2.2.0 los señuelos solo se
+    # encienden a propósito: al actualizar desde una de esas se dejan como estén ($2 = versión que había)
+    if [ -n "${2:-}" ] && dpkg --compare-versions "$2" ge 2.2.0; then
+      systemctl try-restart sentinel-honeypot.service 2>/dev/null || true
+    else
+      systemctl disable --now sentinel-honeypot.service 2>/dev/null || true
+    fi
     # con PIN configurado, el reinicio del servicio por la actualización pide el PIN (si no hay forma de preguntarlo, se reinicia igual tras 20 s con una alerta)
     systemctl try-restart sentinel-monitor.service || true
     ufw status numbered 2>/dev/null | grep -q sentinel-senuelo && for p in $(ufw status numbered | grep sentinel-senuelo | awk -F'[][]' '{print $2}' | sort -rn); do yes | ufw delete "$p" >/dev/null; done || true

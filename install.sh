@@ -127,6 +127,7 @@ paso "1/8 Usuario sin privilegios para los señuelos"
 id sentinel >/dev/null 2>&1 && echo "  ya existe" || do_ useradd --system --no-create-home --shell /usr/sbin/nologin sentinel
 
 paso "2/8 Programa en $DEST (solo root puede modificarlo)"
+ANTERIOR="$(sed -n 's/^VERSION = "\([0-9.]*\)"/\1/p' "$DEST/sentinel/core.py" 2>/dev/null || true)"
 # Con la clave pública instalada solo se aceptan actualizaciones firmadas: la que ya había se conserva (manda sobre la del código)
 CLAVE="$(mktemp)"
 for k in "$DEST/release-key.asc" "$AQUI/packaging/release-key.asc"; do if [ -f "$k" ]; then cp "$k" "$CLAVE"; break; fi; done
@@ -201,11 +202,17 @@ fi
 paso "7/8 Arrancar"
 [ "$HAY_SYSTEMD" = 1 ] && do_ systemctl enable --now sentinel-monitor.service sentinel-scan.timer sentinel-report.timer sentinel-equipo.timer sentinel-update.timer || echo "  (sin systemd: inicia a mano con «sentinel monitor»)"
 
-paso "8/8 Cerrar puertos de señuelos antiguos"
-# Sentinel NUNCA abre puertos: retira las reglas de señuelos que dejaron versiones anteriores y apaga los señuelos
-[ "$HAY_SYSTEMD" = 1 ] && do_ systemctl disable --now sentinel-honeypot.service 2>/dev/null || true
+paso "8/8 Señuelos y puertos de versiones antiguas"
+# Sentinel NUNCA abre puertos: retira las reglas de señuelos que dejaron versiones anteriores. Desde la 2.2.0 los señuelos solo se
+# encienden a propósito, así que al actualizar desde una de esas se dejan como estén
+if [ -n "$ANTERIOR" ] && [ "$(printf '%s\n2.2.0\n' "$ANTERIOR" | sort -V | head -1)" = 2.2.0 ]; then
+  [ "$HAY_SYSTEMD" = 1 ] && do_ systemctl try-restart sentinel-honeypot.service 2>/dev/null || true
+  echo "  Los señuelos quedan como estaban."
+else
+  [ "$HAY_SYSTEMD" = 1 ] && do_ systemctl disable --now sentinel-honeypot.service 2>/dev/null || true
+  echo "  Sentinel no abre ningún puerto: los señuelos quedan apagados."
+fi
 [ "$DRY" = 0 ] && ufw status numbered 2>/dev/null | grep -q sentinel-senuelo && for p in $(ufw status numbered | grep sentinel-senuelo | awk -F'[][]' '{print $2}' | sort -rn); do yes | ufw delete "$p" >/dev/null; done || true
-echo "  Sentinel no abre ningún puerto: los señuelos quedan apagados y se retiraron sus reglas del cortafuegos."
 
 [ "$DRY" = 0 ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || true
 echo; echo "Listo. Comprueba con:  sentinel status   y   sentinel test"
