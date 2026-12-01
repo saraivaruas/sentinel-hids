@@ -5,6 +5,10 @@ set -euo pipefail
 AQUI="$(cd "$(dirname "$0")/../.." && pwd)"
 [ "$(uname -s)" = Darwin ] || { echo "El .pkg solo se puede generar en macOS."; exit 1; }
 VER="$(sed -n 's/^VERSION = "\(.*\)"/\1/p' "$AQUI/sentinel/core.py")"
+# Sin la clave pública, un Mac instalado con este paquete aceptaría actualizaciones sin firma
+if [ ! -f "$AQUI/packaging/release-key.asc" ] && [ -z "${SENTINEL_SIN_CLAVE:-}" ]; then
+  echo "Falta packaging/release-key.asc (la clave pública de las publicaciones): no se genera el paquete. Para uno de prueba sin ella: SENTINEL_SIN_CLAVE=1" >&2; exit 1
+fi
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 # el paquete no deja archivos propios: lleva el programa junto a su script y este llama al instalador de siempre
 mkdir -p "$TMP/scripts/sentinel-src" "$AQUI/dist"

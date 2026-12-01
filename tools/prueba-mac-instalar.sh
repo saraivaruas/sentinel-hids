@@ -129,12 +129,20 @@ for r in /opt/sentinel /etc/sentinel /var/lib/sentinel /var/log/sentinel /usr/lo
 rm -f /Library/LaunchDaemons/com.ejemplo.intruso.plist
 
 echo "== instalador .pkg"
+# la clave de firma tiene que viajar en el paquete; sin la de verdad, en estos equipos se usa la de prueba
+CLAVE="$AQUI/packaging/release-key.asc"; [ -f "$CLAVE" ] || cp "$AQUI/tests/datos/firma/clave.asc" "$CLAVE"
 comprobar "el .pkg se genera" "$AQUI/packaging/macos/build-pkg.sh"
 PKG="$(ls "$AQUI"/dist/sentinel-*-macos.pkg)"
 installer -pkg "$PKG" -target /; comprobar "macOS instala el .pkg" test $? = 0
 comprobar "instalado con el .pkg, el monitor corre" esperar 90 corriendo
 comprobar "sentinel responde" /usr/local/bin/sentinel status
 PROPIO=/opt/sentinel/runtime/bin/python3
+comprobar "el .pkg instala la clave de firma" cmp "$CLAVE" /opt/sentinel/release-key.asc
+comprobar "comprueba la firma sin gpg y rechaza lo alterado" "$PROPIO" -I -c 'import sys; sys.path.insert(0, "/opt/sentinel"); from sentinel import sigcheck
+d = sys.argv[1]; leer = lambda n: open(d + n, "rb").read()
+bien = sigcheck.verify(leer("SHA256SUMS"), leer("SHA256SUMS.asc"), d + "clave.asc")
+mal = sigcheck.verify(leer("SHA256SUMS") + b"x", leer("SHA256SUMS.asc"), d + "clave.asc")
+print(bien, mal); sys.exit(not (bien[0] and not mal[0]))' "$AQUI/tests/datos/firma/"
 comprobar "usa su propio Python, no el de Apple" test "$(cat /opt/sentinel/python)" = "$PROPIO"
 comprobar "el monitor corre con ese Python" sh -c "launchctl print $SVC.monitor | grep -q '$PROPIO'"
 comprobar "es Python 3.12" sh -c "$PROPIO --version | grep -q ' 3\.12'"
@@ -156,6 +164,7 @@ sleep 30
 comprobar "Python no genera avisos por sus propios archivos" sh -c '! grep -q "/opt/sentinel/" /var/log/sentinel/events.jsonl'
 "$AQUI/install-mac.sh" </dev/null >/dev/null; comprobar "actualizar desde el código funciona tras el .pkg" test $? = 0
 comprobar "y conserva el Python propio" test "$(cat /opt/sentinel/python)" = "$PROPIO"
+comprobar "y conserva la clave de firma" cmp "$CLAVE" /opt/sentinel/release-key.asc
 comprobar "sigue corriendo tras actualizar el .pkg" esperar 60 corriendo
 "$AQUI/uninstall-mac.sh" --todo; comprobar "se desinstala después del .pkg" test $? = 0
 comprobar "no queda /opt/sentinel tras el .pkg" test ! -e /opt/sentinel
