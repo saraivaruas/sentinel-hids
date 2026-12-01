@@ -142,19 +142,23 @@ def apply(conf: dict, probar: int = 0) -> list[str]:
     copia = os.path.join(core.state_dir(), "firewall-copia-" + time.strftime("%Y%m%d-%H%M%S"))
     anterior = core.read_json(estado_path())
     core.atomic_write_json(os.path.join(copia, "fw_mac.json"), anterior if anterior and anterior.get("confirmado") else {}, 0o600)
-    error = _cargar(reglas(quiero))
-    if error:
-        return [f"No se aplicó: {error}"]
-    core.atomic_write_json(estado_path(), dict(quiero, confirmado=not probar), 0o600)
-    fw.mark_applied()
-    log = [f"Copia del estado anterior en {copia}", "Puertos abiertos desde fuera: " + (", ".join(map(str, quiero["tcp"] + quiero["udp"])) or "ninguno")]
-    if probar:
+    if probar:          # la red de seguridad va ANTES de cambiar nada: así sirve aunque este proceso se interrumpa
         core.atomic_write_json(fw.pending_path(), {"copy": copia, "deadline": core.now() + probar, "seconds": probar}, 0o640, share=True)
         orden = f"sleep {int(probar)}; exec {shlex.quote(binario)} firewall restaurar --pendiente"
         try:
             subprocess.Popen(["/bin/sh", "-c", orden], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         except OSError:
-            return log + ["No pude programar la reversión automática; deshago los cambios.", *restore(copia)]
+            fw.forget_pending()
+            return ["No se aplicó nada: no pude programar la reversión automática."]
+    error = _cargar(reglas(quiero))
+    if error:
+        if probar:
+            fw.forget_pending()
+        return [f"No se aplicó: {error}"]
+    core.atomic_write_json(estado_path(), dict(quiero, confirmado=not probar), 0o600)
+    fw.mark_applied()
+    log = [f"Copia del estado anterior en {copia}", "Puertos abiertos desde fuera: " + (", ".join(map(str, quiero["tcp"] + quiero["udp"])) or "ninguno")]
+    if probar:
         log.append(f"Cambios aplicados A PRUEBA: confírmalos en {probar} s con  sudo sentinel firewall confirmar  o se revertirán solos.")
     return log
 
@@ -208,13 +212,18 @@ def restore(d: str | None = None, use_pending: bool = False) -> list[str]:
 
 def reafirmar() -> None:
     """Lo llama el monitor: repone las reglas confirmadas tras un reinicio y revierte una prueba que venció sin confirmarse."""
+    if not core.is_root():
+        return
+    p = core.read_json(_fw().pending_path(), None)
+    if p and p.get("deadline", 0) <= core.now():
+        restore(p.get("copy"))
+        return
     e = core.read_json(estado_path())
-    if not e or not core.is_root():
+    if not e:
         return
     if not e.get("confirmado"):
-        p = core.read_json(_fw().pending_path(), None)
-        if not p or p.get("deadline", 0) <= core.now():
-            restore((p or {}).get("copy"))
+        if not p:
+            restore()
         return
     if not activo():
         _cargar(reglas(e))

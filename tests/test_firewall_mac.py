@@ -86,6 +86,21 @@ class PfMacTests(unittest.TestCase):
         self.cargado = ""                                                                # como tras reiniciar
         pf_mac.reafirmar(); self.assertIn("block return", self.cargado)
 
+    def test_una_segunda_prueba_no_pisa_las_reglas_confirmadas(self):
+        firewall.apply(self.e.cfg); antes = self.cargado
+        self.e.cfg.set("firewall", "allow_tcp", "80,8080")
+        with mock.patch.object(pf_mac.time, "strftime", return_value="99999999-000000"):
+            firewall.apply(self.e.cfg, probar=60)
+        self.assertIn("sin confirmar", firewall.apply(self.e.cfg, probar=60)[0])
+        p = core.read_json(firewall.pending_path()); core.atomic_write_json(firewall.pending_path(), dict(p, deadline=core.now() - 1))
+        pf_mac.reafirmar(); self.assertEqual(self.cargado, antes)
+
+    def test_una_aplicacion_interrumpida_tambien_se_revierte(self):
+        with mock.patch.object(pf_mac, "_cargar", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                firewall.apply(self.e.cfg, probar=60)
+        self.assertTrue(firewall.pending()); self.assertTrue(self.popen.called)
+
     def test_restaurar_vuelve_a_las_reglas_confirmadas_anteriores(self):
         firewall.apply(self.e.cfg)
         antes = self.cargado

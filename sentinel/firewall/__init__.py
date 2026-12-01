@@ -175,6 +175,7 @@ def save_snapshot(cfg=None) -> dict:
 
 
 UNIT = "sentinel-fw-revert"
+PRUEBA_MINIMA = 30          # segundos: la reversión se programa antes de cambiar nada y no puede vencer mientras se aplica
 
 
 def pending_path() -> str:
@@ -184,6 +185,13 @@ def pending_path() -> str:
 def pending() -> dict | None:
     p = core.read_json(pending_path(), None)
     return p if p and p.get("deadline", 0) > core.now() else None
+
+
+def forget_pending() -> None:
+    try:
+        os.remove(pending_path())
+    except OSError:
+        pass
 
 
 def _sentinel_bin() -> str:
@@ -196,10 +204,7 @@ def confirm() -> list[str]:
         return pf_mac.confirm()
     p = core.read_json(pending_path(), None)
     core.run(["systemctl", "stop", UNIT + ".timer"])
-    try:
-        os.remove(pending_path())
-    except OSError:
-        pass
+    forget_pending()
     return ["Cambios confirmados: ya no se revertirán."] if p else ["No había cambios pendientes de confirmar."]
 
 
@@ -211,7 +216,9 @@ def restore(d: str | None = None, use_pending: bool = False, cfg=None) -> list[s
         return pf_mac.restore(d, use_pending)
     p = core.read_json(pending_path(), None)
     if use_pending:
-        d = (p or {}).get("copy")
+        if not p:                                           # ya se confirmó o ya se revirtió: no se toca nada
+            return ["No había cambios pendientes de revertir."]
+        d = p.get("copy")
     if not d:
         base = core.state_dir()
         copies = sorted(x for x in os.listdir(base) if x.startswith("firewall-copia-")) if os.path.isdir(base) else []
@@ -223,10 +230,7 @@ def restore(d: str | None = None, use_pending: bool = False, cfg=None) -> list[s
         return ["No hay ufw ni iptables instalado."]
     log = [f"Restaurando desde {d}"] + be.restore(d)
     core.run(["systemctl", "stop", UNIT + ".timer"])
-    try:
-        os.remove(pending_path())
-    except OSError:
-        pass
+    forget_pending()
     mark_applied()
     return log
 
@@ -260,6 +264,11 @@ def watch(cfg, alerter) -> dict | None:
     """Toma la foto del firewall y avisa si alguien cambió las reglas por fuera de Sentinel (programa, otro administrador, un atacante)."""
     if plataforma.ES_MAC:
         pf_mac.reafirmar()          # macOS olvida las reglas al reiniciar; y lo que quedó «a prueba» sin confirmar se revierte
+    else:
+        p = core.read_json(pending_path(), None)
+        if p and p.get("deadline", 0) + 5 <= core.now() and core.is_root():      # el temporizador no llegó a actuar (reinicio, fallo)
+            restore(use_pending=True, cfg=cfg)
+            alerter.emit("medium", "firewall", "prueba_revertida", "Los cambios del cortafuegos a prueba no se confirmaron a tiempo: se volvió a las reglas anteriores", key=f"fw:revert:{int(p.get('deadline', 0))}")
     prev = core.read_json(snapshot_path(), None)
     s = save_snapshot(cfg)
     if not prev or not prev.get("ok") or not s.get("ok"):
@@ -287,6 +296,10 @@ def apply(cfg=None, harden: bool = False, state_dir: str | None = None, conf_dir
     if not core.is_root():
         return ["Necesita administrador: ejecuta  sudo sentinel firewall aplicar"]
     conf = settings(cfg)
+    if os.path.exists(pending_path()):          # una segunda prueba tomaría como «anterior» lo que aún no se confirmó
+        return ["No se aplicó nada: hay cambios a prueba sin confirmar. Acéptalos con  sudo sentinel firewall confirmar  o deshazlos con  sudo sentinel firewall restaurar --pendiente"]
+    if probar:
+        probar = max(probar, PRUEBA_MINIMA)
     if plataforma.ES_MAC:
         return pf_mac.apply(conf, probar)
     be = pick(conf["backend"])
@@ -312,10 +325,20 @@ def apply(cfg=None, harden: bool = False, state_dir: str | None = None, conf_dir
             for fam, tool in iptables.TOOLS:
                 if shutil.which(tool):
                     rc, out = core.run([tool + "-save"])
-                    open(os.path.join(d, f"{tool}.rules"), "w").write(out)
+                    if rc != 0:
+                        raise OSError(0, out.strip()[-160:])
+                    with open(os.path.join(d, f"{tool}.rules"), "w") as fh:
+                        fh.write(out)
     except OSError as e:
         return [f"No se aplicó nada: no pude guardar la copia de las reglas ({e.strerror})"]
     log.append(f"Copia de las reglas en {d}")
+    if probar:          # la red de seguridad va ANTES de cambiar nada: así sirve aunque este proceso se interrumpa
+        core.atomic_write_json(pending_path(), {"copy": d, "deadline": core.now() + probar, "seconds": probar}, 0o640, share=True)
+        core.run(["systemctl", "reset-failed", UNIT + ".service", UNIT + ".timer"])
+        rc, o = core.run(["systemd-run", "--unit", UNIT, "--on-active", f"{probar}s", _sentinel_bin(), "firewall", "restaurar", "--pendiente"])
+        if rc != 0:
+            forget_pending()
+            return log + [f"No se aplicó nada: no pude programar la reversión automática ({o.strip()[-160:]})."]
     for port in p["missing"]:
         rc, out = be.allow(port, "udp" if port in conf["allow_udp"] and port not in conf["allow_tcp"] else "tcp", limit=conf["ssh_limit"] and port in ssh["ports"])
         log.append(f"abrir {port}: {'ok' if rc == 0 else out.strip()}")
@@ -336,11 +359,8 @@ def apply(cfg=None, harden: bool = False, state_dir: str | None = None, conf_dir
         log.append(sv)
     mark_applied()
     if probar:
-        deadline = core.now() + probar
-        core.atomic_write_json(pending_path(), {"copy": d, "deadline": deadline, "seconds": probar}, 0o640, share=True)
-        rc, o = core.run(["systemd-run", "--unit", UNIT, "--on-active", f"{probar}s", _sentinel_bin(), "firewall", "restaurar", "--pendiente"])
-        if rc != 0:                         # sin red de seguridad no se deja nada a medias: se deshace ya
-            log += ["No pude programar la reversión automática; deshago los cambios.", *restore(d, cfg=cfg)]
+        if not os.path.exists(pending_path()):          # venció mientras se aplicaba: lo añadido después también se deshace
+            log += ["La prueba venció mientras se aplicaba; deshago los cambios.", *restore(d, cfg=cfg)]
         else:
             log.append(f"Cambios aplicados A PRUEBA: confírmalos en {probar} s con  sudo sentinel firewall confirmar  o se revertirán solos.")
     return log

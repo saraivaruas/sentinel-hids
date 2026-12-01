@@ -275,12 +275,46 @@ udp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:*
                 pend = firewall.pending()
             self.assertTrue(pend and pend["seconds"] == 60 and os.path.isdir(pend["copy"])); self.assertTrue(any("A PRUEBA" in l for l in log))
 
-    def test_si_no_se_puede_programar_la_reversion_se_deshace(self):
+    def test_si_no_se_puede_programar_la_reversion_no_se_cambia_nada(self):
         with tempfile.TemporaryDirectory() as d:
-            restored = []
-            with mock.patch.object(ufw, "restore", side_effect=lambda x: restored.append(x) or ["ok"]):
-                log, calls = self._apply_prueba(d, run_rc=1)
-            self.assertTrue(restored); self.assertTrue(any("deshago" in l for l in log))
+            log, calls = self._apply_prueba(d, run_rc=1)
+            self.assertEqual([c for c in calls if c[:2] in (["ufw", "allow"], ["ufw", "--force"])], [])
+            self.assertTrue(any("No se aplicó nada" in l for l in log)); self.assertFalse(os.path.exists(os.path.join(d, "fw_pending.json")))
+
+    def test_la_reversion_se_programa_antes_de_cambiar_nada(self):
+        with tempfile.TemporaryDirectory() as d:
+            _, calls = self._apply_prueba(d)
+            primero = next(i for i, c in enumerate(calls) if c[:2] in (["ufw", "allow"], ["ufw", "--force"]))
+            self.assertLess(next(i for i, c in enumerate(calls) if c[0] == "systemd-run"), primero)
+
+    def test_con_una_prueba_sin_confirmar_no_se_aplica_otra(self):
+        with tempfile.TemporaryDirectory() as d:
+            self._apply_prueba(d)
+            with mock.patch.dict(os.environ, {"SENTINEL_STATE": d}):
+                copia = firewall.pending()["copy"]
+            log, calls = self._apply_prueba(d)
+            self.assertIn("sin confirmar", log[0]); self.assertEqual(calls, [])
+            with mock.patch.dict(os.environ, {"SENTINEL_STATE": d}):
+                self.assertEqual(firewall.pending()["copy"], copia)
+
+    def test_el_monitor_revierte_una_prueba_que_nadie_revirtio(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"SENTINEL_STATE": d}):
+            c = os.path.join(d, "firewall-copia-1"); os.makedirs(c)
+            hechas, al = [], mock.Mock()
+            with mock.patch.object(core, "is_root", return_value=True), mock.patch.object(core, "run", return_value=(0, "")), mock.patch.object(firewall, "pick", return_value=ufw), \
+                 mock.patch.object(ufw, "restore", side_effect=lambda x: hechas.append(x) or ["ok"]), mock.patch.object(firewall, "save_snapshot", return_value={"ok": False}):
+                core.atomic_write_json(firewall.pending_path(), {"copy": c, "deadline": core.now() + 50, "seconds": 60})
+                firewall.watch(core.load_config(), al); self.assertEqual(hechas, [])                  # aún está a tiempo
+                core.atomic_write_json(firewall.pending_path(), {"copy": c, "deadline": core.now() - 60, "seconds": 60})     # reinicio: el temporizador se perdió
+                firewall.watch(core.load_config(), al)
+            self.assertEqual(hechas, [c]); self.assertFalse(os.path.exists(firewall.pending_path())); self.assertEqual(al.emit.call_args[0][2], "prueba_revertida")
+
+    def test_la_reversion_programada_sin_pendiente_no_toca_nada(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"SENTINEL_STATE": d}):
+            os.makedirs(os.path.join(d, "firewall-copia-1"))
+            with mock.patch.object(core, "is_root", return_value=True), mock.patch.object(ufw, "restore") as r:
+                self.assertIn("No había", firewall.restore(use_pending=True)[0])
+            self.assertFalse(r.called)
 
     def test_confirmar_cancela_la_reversion(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"SENTINEL_STATE": d}):
