@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Corregido
+- **Candado de los bloqueos:** un miembro del grupo `adm` podía tomarlo y dejar parado al vigilante. Ahora solo lo abre el administrador. 1 prueba nueva.
 - La prueba de instalación en Mac retira la clave de prueba que copia, para que un paquete posterior no salga con ella.
 - **macOS, instalación a medias:** si el permiso del PIN vencía, el instalador se detenía con Sentinel parado. Ahora avisa y termina.
 - **Renombrar el binario evitaba la revisión de shell inversa:** una copia propia llamada `grep` o `python` ya no basta; solo se exceptúan programas del administrador. 1 prueba nueva.
