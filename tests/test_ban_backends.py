@@ -1,3 +1,4 @@
+import threading
 import unittest
 from unittest import mock
 
@@ -98,6 +99,57 @@ class BanBackendTests(unittest.TestCase):
                 self.assertEqual(core.Banner(e.cfg, e.alerter, e.allow).backend(), "pf")
         finally:
             e.close()
+
+
+class ListaCompartidaTests(unittest.TestCase):
+    """El vigilante y los comandos de la terminal usan la misma lista: ninguno puede pisar lo del otro."""
+
+    def setUp(self):
+        self.e = Env(); self.addCleanup(self.e.close)
+        self.e.cfg.set("ban", "backend", "iptables")
+        self.reglas, self.calls = set(), []
+        for p in (mock.patch.object(core, "is_root", return_value=True), mock.patch.object(core, "run", side_effect=self.iptables)):
+            p.start(); self.addCleanup(p.stop)
+
+    def iptables(self, c, t=20):
+        self.calls.append(c)
+        ip = c[c.index("-s") + 1] if "-s" in c else ""
+        if "-I" in c:
+            self.reglas.add(ip)
+        elif "-D" in c:
+            self.reglas.discard(ip)
+        elif "-C" in c:
+            return (0 if ip in self.reglas else 1), ""
+        return 0, ""
+
+    def banner(self):
+        return core.Banner(self.e.cfg, self.e.alerter, self.e.allow)
+
+    def test_no_se_pisan_los_bloqueos_ni_las_liberaciones(self):
+        vigilante, terminal = self.banner(), self.banner()
+        vigilante.ban("203.0.113.9", "a", 3600)
+        terminal.ban("203.0.113.10", "b", 3600)
+        vigilante.ban("203.0.113.11", "c", 3600)
+        self.assertEqual(sorted(core.read_json(vigilante.path)), ["203.0.113.10", "203.0.113.11", "203.0.113.9"])
+        terminal.unban("203.0.113.9")
+        vigilante.ban("203.0.113.12", "d", 3600)
+        self.assertNotIn("203.0.113.9", core.read_json(vigilante.path))                    # no resucita lo liberado
+        self.assertEqual(self.reglas, {"203.0.113.10", "203.0.113.11", "203.0.113.12"})
+
+    def test_cambios_simultaneos_desde_varios_hilos(self):
+        listas = [self.banner() for _ in range(4)]
+        hilos = [threading.Thread(target=lambda b=b, n=n: [b.ban(f"203.0.113.{n * 20 + i}", "x", 3600) for i in range(8)]) for n, b in enumerate(listas)]
+        for h in hilos:
+            h.start()
+        for h in hilos:
+            h.join()
+        self.assertEqual(len(core.read_json(listas[0].path)), 32)
+
+    def test_tras_reiniciar_iptables_se_repone_una_sola_vez(self):
+        b = self.banner(); b.ban("203.0.113.9", "a", 3600)
+        self.assertEqual(b.reafirmar(), [])                                                 # sigue puesta: no se duplica
+        self.reglas.clear()
+        self.assertEqual(b.reafirmar(), ["203.0.113.9"]); self.assertEqual(self.reglas, {"203.0.113.9"})
 
 
 class PfTests(unittest.TestCase):

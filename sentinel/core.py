@@ -6,6 +6,8 @@ SENTINEL_CONF, SENTINEL_STATE y SENTINEL_LOG.
 from __future__ import annotations
 
 import configparser
+import contextlib
+import fcntl
 import fnmatch
 import ipaddress
 import json
@@ -409,7 +411,7 @@ def texto_seguro(valor):
 
 def atomic_write_json(path: str, obj, mode: int = 0o600, share: bool = False) -> None:
     ensure_dir(os.path.dirname(path), 0o750)
-    tmp = f"{path}.{os.getpid()}.tmp"
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"      # dos hilos no pueden escribir el mismo temporal
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(texto_json(obj))
     os.chmod(tmp, 0o640 if share and mode == 0o600 else mode)
@@ -765,7 +767,45 @@ class Banner:
     def __init__(self, cfg: configparser.ConfigParser, alerter: Alerter, allow: Allow, intel=None):
         self.cfg, self.alerter, self.allow, self.intel = cfg, alerter, allow, intel
         self.path = os.path.join(state_dir(), "bans.json")
-        self.bans: dict = read_json(self.path, {}) or {}
+        self.bans: dict = {}
+        self._firma: tuple | None = None
+        self._turno = threading.RLock()
+        self._refrescar()
+
+    def _estado_disco(self) -> tuple:
+        try:
+            st = os.stat(self.path)
+        except OSError:
+            return ()
+        return st.st_ino, st.st_mtime_ns, st.st_size
+
+    def _refrescar(self) -> None:
+        """Relee la lista si otro proceso la cambió (el vigilante y «sentinel ban/unban» comparten el archivo)."""
+        firma = self._estado_disco()
+        if firma != self._firma:
+            self.bans, self._firma = (read_json(self.path, {}) or {}) if firma else {}, firma
+
+    def _guardar(self) -> None:
+        atomic_write_json(self.path, self.bans, share=True)
+        self._firma = self._estado_disco()
+
+    @contextlib.contextmanager
+    def _exclusivo(self):
+        """Un solo proceso e hilo a la vez cambia la lista, partiendo siempre de lo último guardado."""
+        with self._turno:
+            candado = None
+            try:
+                ensure_dir(os.path.dirname(self.path), 0o750)
+                candado = open(self.path + ".lock", "a", encoding="utf-8")
+                fcntl.flock(candado, fcntl.LOCK_EX)
+            except OSError:
+                pass                    # sin permiso para escribir tampoco se va a guardar nada
+            try:
+                self._refrescar()
+                yield
+            finally:
+                if candado:
+                    candado.close()
 
     def backend(self) -> str:
         """Motor de bloqueo: en macOS, pf. En Linux, CrowdSec si está activo; si no firewalld, ufw o iptables (en ese orden)."""
@@ -818,6 +858,10 @@ class Banner:
         return ""
 
     def ban(self, ip: str, reason: str, ttl: int | None = None, manual: bool = False) -> bool:
+        with self._exclusivo():
+            return self._ban(ip, reason, ttl, manual)
+
+    def _ban(self, ip: str, reason: str, ttl: int | None, manual: bool) -> bool:
         ttl = ttl or self.cfg.getint("ban", "ttl_seconds", fallback=86400)
         if self.allow.ip_protected(ip):
             self.alerter.emit("info", "ban", "protegida", f"{ip} no se bloquea (red protegida o en lista blanca): {reason}", key=f"protegida:{ip}")
@@ -844,7 +888,7 @@ class Banner:
         if be == "pf":
             run(["pfctl", "-k", ip], 20)  # corta también las conexiones que ya tenía abiertas
         self.bans[ip] = {"until": now() + ttl, "reason": reason, "backend": be, "since": iso()}
-        atomic_write_json(self.path, self.bans, share=True)
+        self._guardar()
         where = self.intel.geo_text(ip) if self.intel else ""
         if self.intel:
             self.intel.ban_started(ip, now() + ttl, reason, be, manual)
@@ -852,17 +896,31 @@ class Banner:
         return True
 
     def reafirmar(self) -> list[str]:
-        """Vuelve a poner en pf los bloqueos vigentes: macOS los olvida al reiniciar. En Linux no hace nada."""
-        guardados = read_json(self.path, {}) or {}  # del disco: «sentinel» pudo bloquear o liberar desde la terminal
-        activos = [ip for ip, b in guardados.items() if b.get("backend") == "pf" and b["until"] > now()]
-        if not activos or not is_root():
+        """Vuelve a poner los bloqueos vigentes que el sistema olvidó: pf (macOS), iptables y firewalld no los conservan al reiniciar."""
+        if not is_root():
             return []
-        self.bans = guardados
-        error = pf.preparar(run, state_dir())
-        if error:
-            self.alerter.emit("high", "ban", "fallo", f"No pude reponer los bloqueos: {error}", key="banfail:pf")
-            return []
-        return [ip for ip in activos if run(pf.tabla("add", ip), 20)[0] == 0]
+        with self._exclusivo():
+            activos = {ip: b for ip, b in self.bans.items() if b["until"] > now()}
+            repuestos = []
+            en_pf = [ip for ip, b in activos.items() if b.get("backend") == "pf"]
+            if en_pf:
+                error = pf.preparar(run, state_dir())
+                if error:
+                    self.alerter.emit("high", "ban", "fallo", f"No pude reponer los bloqueos: {error}", key="banfail:pf")
+                else:
+                    repuestos += [ip for ip in en_pf if run(pf.tabla("add", ip), 20)[0] == 0]
+            for ip, b in activos.items():
+                be = b.get("backend")
+                if be not in ("iptables", "firewalld"):
+                    continue
+                cmd, undo = self._cmds(be, ip, max(60, int(b["until"] - now())))
+                if be == "iptables":
+                    consulta = ["-C" if x == "-D" else x for x in undo]
+                else:
+                    consulta = ["firewall-cmd", undo[1].replace("--remove-rich-rule=", "--query-rich-rule=", 1)]
+                if run(consulta, 20)[0] == 1 and run(cmd, 20)[0] == 0:        # 1 = «esa regla no está»
+                    repuestos.append(ip)
+            return repuestos
 
     def _release(self, ip: str, be: str) -> None:
         if not is_root() or be in ("crowdsec", "firewalld", "none"):
@@ -874,19 +932,24 @@ class Banner:
             run(undo, 20)
 
     def expire(self) -> list[str]:
-        gone = []
-        for ip, b in list(self.bans.items()):
-            if b["until"] <= now():
-                self._release(ip, b.get("backend", ""))
-                if self.intel:
-                    self.intel.ban_released(ip, "caducó", expired=True)
-                gone.append(ip)
-                del self.bans[ip]
-        if gone:
-            atomic_write_json(self.path, self.bans, share=True)
-        return gone
+        with self._exclusivo():
+            gone = []
+            for ip, b in list(self.bans.items()):
+                if b["until"] <= now():
+                    self._release(ip, b.get("backend", ""))
+                    if self.intel:
+                        self.intel.ban_released(ip, "caducó", expired=True)
+                    gone.append(ip)
+                    del self.bans[ip]
+            if gone:
+                self._guardar()
+            return gone
 
     def unban(self, ip: str, by: str = "usuario") -> bool:
+        with self._exclusivo():
+            return self._unban(ip, by)
+
+    def _unban(self, ip: str, by: str) -> bool:
         b = self.bans.pop(ip, None)
         if self.intel:
             self.intel.ban_released(ip, by)
@@ -899,5 +962,5 @@ class Banner:
                 _, undo = self._cmds(be, ip, 0)
                 if undo and shutil.which(undo[0]):
                     run(undo, 20)
-        atomic_write_json(self.path, self.bans, share=True)
+        self._guardar()
         return b is not None
