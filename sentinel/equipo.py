@@ -354,7 +354,7 @@ class Revision:
         i.sec("Ejecutables recientes en carpetas temporales (2 días)")
         limite, hallados = time.time() - 2 * 86400, []
         for base in TMP_DIRS:
-            for raiz, dirs, files in os.walk(base):
+            for raiz, dirs, files in core.recorrer(base):
                 dirs[:] = [d for d in dirs if not TMP_RUIDO.search(os.path.join(raiz, d))]
                 if raiz.count(os.sep) - base.count(os.sep) > 4:
                     dirs[:] = []
@@ -436,7 +436,7 @@ class Revision:
             pass
         rutas = []
         for d in ("/etc/cron.d", "/etc/cron.daily", "/etc/cron.hourly", "/etc/cron.weekly", "/etc/cron.monthly", "/var/spool/cron/crontabs", "/etc/profile.d", "/etc/xdg/autostart", "/etc/systemd/system"):
-            for raiz, dirs, files in os.walk(d):
+            for raiz, dirs, files in core.recorrer(d):
                 if raiz.count(os.sep) - d.count(os.sep) > 2:
                     dirs[:] = []
                 rutas += [os.path.join(raiz, f) for f in files if not re.match(r"snap[.-]|.*\.mount$|.*\.wants$", f)]

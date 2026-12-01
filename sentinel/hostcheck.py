@@ -192,7 +192,7 @@ def _suid_en_python(roots: list[str]) -> list[str]:
             dev = os.stat(root).st_dev
         except OSError:
             continue
-        for cur, dirs, files in os.walk(root):
+        for cur, dirs, files in core.recorrer(root):
             dirs[:] = [d for d in dirs if d not in SUID_PODA and "/docker/" not in os.path.join(cur, d) + "/"
                        and not os.path.join(cur, d).startswith("/snap/") and _mismo_disco(os.path.join(cur, d), dev)]
             for f in files:

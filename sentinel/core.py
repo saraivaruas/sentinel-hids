@@ -390,6 +390,27 @@ def share_with_adm(path: str) -> None:
         pass
 
 
+def recorrer(raiz: str):
+    """Como os.walk (de arriba abajo, sin seguir enlaces, se puede podar `dirs`) pero sin recursión: una torre de carpetas, que crea
+    cualquiera, no lo rompe (hasta Python 3.11 os.walk falla con unas mil anidadas)."""
+    pila = [raiz]
+    while pila:
+        actual = pila.pop()
+        dirs, files = [], []
+        try:
+            with os.scandir(actual) as it:
+                for e in it:
+                    try:
+                        es_dir = e.is_dir()
+                    except OSError:
+                        es_dir = False
+                    (dirs if es_dir else files).append(e.name)
+        except OSError:
+            continue
+        yield actual, dirs, files
+        pila += [p for p in (os.path.join(actual, d) for d in reversed(dirs)) if not os.path.islink(p)]
+
+
 def texto_json(obj) -> str:
     """JSON que siempre se puede guardar en UTF-8. Un nombre de archivo con bytes inválidos se escapa y al leerlo vuelve idéntico."""
     t = json.dumps(obj, ensure_ascii=False)

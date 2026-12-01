@@ -116,24 +116,27 @@ def snapshot(roots: list[str], excludes: list[str], hash_max: int, old: dict | N
             return
         snap[p] = _entry(p, st, hash_max, old.get(p), rehash)
 
-    def walk(d: str) -> None:
-        add(d)
-        try:
-            with os.scandir(d) as it:
-                for de in it:
-                    p = de.path
-                    try:
-                        es_dir = de.is_dir(follow_symlinks=False)
-                        if skip(p, es_dir):
+    def walk(raiz: str) -> None:
+        pila = [raiz]              # sin recursión: una torre de carpetas anidadas no puede romper la revisión
+        while pila:
+            d = pila.pop()
+            add(d)
+            try:
+                with os.scandir(d) as it:
+                    for de in it:
+                        p = de.path
+                        try:
+                            es_dir = de.is_dir(follow_symlinks=False)
+                            if skip(p, es_dir):
+                                continue
+                            if es_dir:
+                                pila.append(p)
+                            else:
+                                add(p)
+                        except OSError:
                             continue
-                        if es_dir:
-                            walk(p)
-                        else:
-                            add(p)
-                    except OSError:
-                        continue
-        except OSError:
-            return
+            except OSError:
+                continue
 
     for r in roots:
         if os.path.isdir(r) and not os.path.islink(r):

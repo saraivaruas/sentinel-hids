@@ -69,7 +69,7 @@ def c_www(cfg):
     for w in core.csv(cfg.get("fim", "www", fallback="")):
         if not os.path.isdir(w):
             continue
-        for r, ds, fs in os.walk(w):
+        for r, ds, fs in core.recorrer(w):
             ds[:] = [d for d in ds if d not in ("node_modules", ".git", "vendor")]
             for n in ds + fs:
                 p = os.path.join(r, n)
@@ -94,7 +94,7 @@ def c_www(cfg):
 def _ww(bases):
     hits = []
     for base in bases:
-        for r, ds, fs in os.walk(base):
+        for r, ds, fs in core.recorrer(base):
             for n in fs:
                 p = os.path.join(r, n)
                 try:
@@ -180,7 +180,7 @@ def c_home_secrets(cfg):
         if os.path.isdir(p) and os.stat(p).st_mode & 0o007:
             bad.append(f"~/{d} accesible por cualquier usuario")
     skip = {"node_modules", ".git", ".cache", "venv", ".venv", "__pycache__", "vendor", "snap", ".local", ".npm"}
-    for r, ds, fs in os.walk(home):
+    for r, ds, fs in core.recorrer(home):
         ds[:] = [d for d in ds if d not in skip and r.count(os.sep) - home.count(os.sep) < 7]
         for n in fs:
             if n == ".env" or n.startswith(".env."):

@@ -199,7 +199,7 @@ class RevisionMac(equipo.Revision):
         i.sec("Persistencia (programas de arranque, tareas programadas, perfiles de shell)")
         rutas = []
         for d in list(PERSISTENCIA) + [os.path.join(c, "Library", "LaunchAgents") for c in self._casas()]:
-            for raiz, dirs, files in os.walk(d):
+            for raiz, dirs, files in core.recorrer(d):
                 if raiz.count(os.sep) - d.count(os.sep) > 2:
                     dirs[:] = []
                 rutas += [os.path.join(raiz, f) for f in files if f != ".DS_Store"]
