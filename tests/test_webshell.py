@@ -77,6 +77,15 @@ class WebshellTests(unittest.TestCase):
         self.assertEqual(hit(legit), [])
         self.assertTrue(hit("<?php $z = strrev(base64_decode(strrev($d)));"))
 
+    def test_bytes_binarios_no_cuentan_como_texto_escondido(self):
+        # phpseclib (Crypt/RSA.php) escribe identificadores de clave como \\x2a\\x86\\x48… y arma bytes con chr(0), chr(0xFF)…
+        oid = "'\\x2a\\x86\\x48\\x86\\xf7\\x0d\\x01\\x01\\x01'"
+        rsa = "<?php $a = " + oid + "; $b = " + oid + ";\n" + "".join(f"$x{i} = chr({i % 4}) . chr(0xFF);\n" for i in range(20)) + "include $f; $g($h);\n"
+        self.assertEqual(hit(rsa), [])
+        self.assertEqual(hit("<?php $a = '\\777\\777\\777\\777\\777\\777\\777\\777'; include $f;"), [])
+        mal = "<?php $a = '" + "".join(f"\\x{c:02x}" for c in b"system_exec") + "'; $b = '" + "".join(f"\\x{c:02x}" for c in b"base64_decode") + "'; $a($_GET[1]);"
+        self.assertTrue(hit(mal))
+
     def test_callbacks_y_preg_replace_e(self):
         self.assertTrue(hit("<?php array_map('assert', array($_POST['a']));"))
         self.assertTrue(hit("<?php preg_replace('/.*/e', $_POST['c'], '');"))

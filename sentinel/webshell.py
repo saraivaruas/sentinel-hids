@@ -132,6 +132,16 @@ def extended(data: bytes) -> list[str]:
     return out
 
 
+def _tandas_de_texto(data: bytes, rx: bytes, base: int) -> int:
+    """Cuántas secuencias \\x41\\x42… (o en octal) forman texto legible. Las que son bytes binarios (un identificador de clave RSA, por ejemplo) no cuentan."""
+    n = 0
+    for m in re.finditer(rx, data):
+        raw = bytes(int(x, base) & 0xFF for x in re.findall(rb"[0-9a-fA-F]{2}" if base == 16 else rb"[0-7]{3}", m.group(0).replace(b"\\x", b"").replace(b"\\", b"")))
+        if sum(chr(c).isalnum() or c in b" ._/-:" for c in raw) / len(raw) >= 0.8:
+            n += 1
+    return n
+
+
 def score(data: bytes) -> tuple[int, list[str]]:
     """Puntúa señales de ofuscación; solo se considera si el archivo además ejecuta algo (eval, system, include, $f()…)."""
     if not SINKS.search(data):
@@ -143,9 +153,9 @@ def score(data: bytes) -> tuple[int, list[str]]:
     longest = max((len(l) for l in data.split(b"\n")), default=0)
     if longest > 3000 and data.count(b" ") / max(len(data), 1) < 0.02:
         pts += 2; why.append("línea enorme sin espacios")
-    if len(re.findall(rb"(?:\\x[0-9a-fA-F]{2}){8,}", data)) >= 2 or len(re.findall(rb"(?:\\[0-7]{3}){8,}", data)) >= 2:
+    if _tandas_de_texto(data, rb"(?:\\x[0-9a-fA-F]{2}){8,}", 16) >= 2 or _tandas_de_texto(data, rb"(?:\\[0-7]{3}){8,}", 8) >= 2:
         pts += 2; why.append("palabras enteras escritas como \\x41")
-    if len(CHR.findall(data)) >= 15:
+    if sum(1 for m in CHR.finditer(data) if 32 <= int(m.group(1), 0) < 127) >= 15:       # chr(0), chr(0xFF)…: bytes binarios (claves, ASN.1), no letras escondidas
         pts += 2; why.append("texto armado con chr()")
     if re.search(rb"\$(?:[Il1]{6,}|[Oo0]{6,}|_{3,}\w*|[a-z]{1,2}[0-9a-f]{8,})\b", data):
         pts += 2; why.append("nombres de variables sin sentido")
