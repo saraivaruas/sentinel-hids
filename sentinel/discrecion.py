@@ -9,12 +9,14 @@ from __future__ import annotations
 import os
 import re
 
-from . import core, identidad, plataforma
+from . import core, endurecer, identidad, plataforma
 from .firewall import exposure
 
 EXPUESTO, DISCRETO, DUDA = "expuesto", "discreto", "por comprobar"
 PROC = "/proc/sys/net"
 UFW = "/etc/ufw"
+RAIZ = "/"                      # raíz desde la que se miran los parámetros que ufw impone (las pruebas la cambian)
+MARCA_UFW = "modo discreto"     # distingue en el archivo de ufw estas líneas de las del endurecimiento
 ARCHIVO_PING = "/etc/sysctl.d/99-sentinel-discrecion.conf"
 ARCHIVO_ANUNCIOS = "/etc/systemd/resolved.conf.d/sentinel-discrecion.conf"
 AVAHI = ["avahi-daemon.service", "avahi-daemon.socket"]
@@ -82,12 +84,23 @@ def puertos(escuchas: list[dict]) -> dict:
     return _item("puertos", titulo, EXPUESTO, lista + ". No veo ufw encendido.")
 
 
+def _ufw_ping(claves) -> tuple:
+    """(contexto, archivo, líneas) con las que ufw volvería a contestar el ping al arrancar o recargar."""
+    ctx = endurecer.Contexto(RAIZ)
+    ruta, lineas = endurecer._ufw_contradice(ctx, {k: "1" for k in claves}, {})
+    return ctx, ruta, lineas
+
+
 def ping(version: int) -> dict:
     ident, titulo = f"ping{version}", f"Respuesta a ping (IPv{version})"
     sysctl = os.path.join(PROC, "ipv4", "icmp_echo_ignore_all") if version == 4 else os.path.join(PROC, "ipv6", "icmp", "echo_ignore_all")
     try:
         with open(sysctl, encoding="ascii") as f:
             if f.read().strip() == "1":
+                clave = "net.ipv4.icmp_echo_ignore_all" if version == 4 else "net.ipv6.icmp.echo_ignore_all"
+                _, ruta, lineas = _ufw_ping([clave])
+                if lineas:
+                    return _item(ident, titulo, DUDA, f"Ahora no contesta, pero ufw volverá a permitirlo al arrancar o recargar ({ruta}).")
                 return _item(ident, titulo, DISCRETO, "El sistema no contesta.")
     except OSError:
         pass
@@ -171,18 +184,50 @@ def _poner_ping(cfg, run):
             continue                                          # el kernel no tiene ese ajuste
     if not previo:
         return False, "este kernel no permite ignorar el ping"
+    ctx, ruta, lineas = _ufw_ping(previo)
+    if lineas and not endurecer._ufw_editable(ctx, ruta):
+        return False, endurecer._ufw_aviso(ctx, ruta, lineas)
     _escribir(ARCHIVO_PING, "".join(f"{k} = 1\n" for k in previo))
     rc, out = run(["sysctl", "-p", ARCHIVO_PING], 20)
     if rc != 0:
         _quitar_ping(previo, run)
         return False, out.strip()
+    cambios = endurecer._ufw_cambios(ctx, {k: "1" for k in previo}, {}, MARCA_UFW)
+    if cambios:
+        try:
+            for c in cambios:
+                endurecer._escribir_cambio(ctx, c)
+        except OSError as e:
+            _quitar_ping(previo, run)
+            return False, f"no pude ajustar {ruta}: {e}"
     return True, previo
 
 
 def _quitar_ping(previo: dict, run):
     _borrar(ARCHIVO_PING)
     errores = [out.strip() for rc, out in (run(["sysctl", "-w", f"{k}={v}"], 20) for k, v in previo.items()) if rc != 0]
+    try:
+        endurecer._reponer_ufw(endurecer.Contexto(RAIZ), MARCA_UFW)
+    except OSError as e:
+        errores.append(f"no pude reponer el archivo de ufw: {e}")
     return not errores, "; ".join(errores)
+
+
+def _ping_vigente() -> bool:
+    """¿La medida sigue surtiendo efecto y se mantendrá tras reiniciar o recargar ufw?"""
+    valores = []
+    for rel in ECO.values():
+        try:
+            with open(os.path.join(PROC, rel), encoding="ascii") as f:
+                valores.append(f.read().strip())
+        except OSError:
+            continue
+    return os.path.exists(ARCHIVO_PING) and all(v == "1" for v in valores) and not _ufw_ping(ECO)[2]
+
+
+def sin_efecto() -> list[str]:
+    """Medidas anotadas como puestas que algo ha deshecho: volver a aplicarlas las repone."""
+    return ["ping"] if "ping" in aplicadas() and not _ping_vigente() else []
 
 
 def _resolved_bien(run) -> tuple[bool, str]:
@@ -228,28 +273,48 @@ ENLACES_AVAHI = ["/etc/systemd/system/multi-user.target.wants/avahi-daemon.servi
                  "/etc/systemd/system/dbus-org.freedesktop.Avahi.service"]
 
 
-def _aceptar_cambios(cfg, alerter) -> None:
-    identidad._aceptar_cambios(cfg, alerter, ENLACES_AVAHI)
+def _vigilados(medidas) -> dict:
+    """{medida: archivos vigilados que cambiarán al ponerla o quitarla}. Se calcula antes: solo se acepta lo que Sentinel va a tocar."""
+    rutas = {"anuncios": ENLACES_AVAHI} if "anuncios" in medidas else {}
+    if "ping" in medidas:
+        ctx = endurecer.Contexto(RAIZ)
+        if _ufw_ping(ECO)[2] or f"# Sentinel · {MARCA_UFW}:" in ctx.leer(endurecer.UFW_SYSCTL):
+            rutas["ping"] = [ctx.ruta(endurecer.UFW_SYSCTL)]
+    return rutas
+
+
+def _marcar(vigilados: dict) -> None:
+    if vigilados:
+        identidad._marcar_cambios([r for rutas in vigilados.values() for r in rutas])
+
+
+def _aceptar_cambios(cfg, alerter, vigilados: dict, hechas: list) -> None:
+    rutas = [r for m in hechas for r in vigilados.get(m, [])]
+    if rutas:
+        identidad._aceptar_cambios(cfg, alerter, rutas)
 
 
 def aplicar(cfg, alerter, solo: list[str] | None = None, run=core.run) -> dict:
     if plataforma.ES_MAC:
         return {"ok": False, "mensaje": "El modo discreto todavía no está disponible en macOS."}
     aplicado, hechas, fallos = _guardado(), [], []
-    if "anuncios" in _elegidas(solo):
-        identidad._marcar_cambios(ENLACES_AVAHI)
+    vigilados = _vigilados(_elegidas(solo))
+    _marcar(vigilados)
+    caidas = sin_efecto()
     for m in _elegidas(solo):
-        if m in aplicado:
-            continue                                          # no se pisa lo que había antes de la primera vez
+        if m in aplicado and m not in caidas:
+            continue
         ok, dato = _ACCIONES[m][0](cfg, run)
         if ok:
-            aplicado[m] = dato
+            aplicado.setdefault(m, dato)                      # no se pisa lo que había antes de la primera vez
             _guardar(aplicado)
             hechas.append(m)
         else:
+            if m in aplicado:                                 # no se puede reponer: se quita del todo para no darla por puesta
+                _ACCIONES[m][1](aplicado.pop(m), run)
+                _guardar(aplicado)
             fallos.append(f"{MEDIDAS[m]}: {dato or 'sin detalle'}")
-    if "anuncios" in hechas:
-        _aceptar_cambios(cfg, alerter)
+    _aceptar_cambios(cfg, alerter, vigilados, hechas)
     partes = []
     if hechas:
         partes.append("Modo discreto aplicado: " + "; ".join(MEDIDAS[m].lower() for m in hechas) + ".")
@@ -265,8 +330,8 @@ def aplicar(cfg, alerter, solo: list[str] | None = None, run=core.run) -> dict:
 
 def revertir(cfg, alerter, solo: list[str] | None = None, run=core.run) -> dict:
     aplicado, hechas, fallos = _guardado(), [], []
-    if "anuncios" in _elegidas(solo) and "anuncios" in aplicado:
-        identidad._marcar_cambios(ENLACES_AVAHI)
+    vigilados = _vigilados([m for m in _elegidas(solo) if m in aplicado])
+    _marcar(vigilados)
     for m in _elegidas(solo):
         if m not in aplicado:
             continue
@@ -277,8 +342,7 @@ def revertir(cfg, alerter, solo: list[str] | None = None, run=core.run) -> dict:
             hechas.append(m)
         else:
             fallos.append(f"{MEDIDAS[m]}: {motivo or 'sin detalle'}")
-    if "anuncios" in hechas:
-        _aceptar_cambios(cfg, alerter)
+    _aceptar_cambios(cfg, alerter, vigilados, hechas)
     if not hechas and not fallos:
         return {"ok": True, "mensaje": "No hay nada que deshacer."}
     msg = " ".join(([("Modo discreto deshecho: " + "; ".join(MEDIDAS[m].lower() for m in hechas) + ".")] if hechas else []) + (["No se pudo: " + "; ".join(fallos)] if fallos else []))

@@ -207,8 +207,8 @@ class Data:
         """Apartado «Modo discreto» de Ajustes: qué delata al equipo y qué medidas hay puestas (solo lectura)."""
         from . import discrecion
         r = discrecion.revisar(core.load_config())
-        puestas = discrecion.aplicadas()
-        return {**r, "medidas": [{"id": k, "titulo": v, "aplicada": k in puestas} for k, v in discrecion.MEDIDAS.items()]}
+        puestas, caidas = discrecion.aplicadas(), discrecion.sin_efecto()
+        return {**r, "medidas": [{"id": k, "titulo": v, "aplicada": k in puestas, "sin_efecto": k in caidas} for k, v in discrecion.MEDIDAS.items()]}
 
     def endurecer(self, perfil: str) -> dict:
         """Lo que muestra la página «Endurecimiento»: cada medida con su estado (solo lectura; no cambia nada)."""

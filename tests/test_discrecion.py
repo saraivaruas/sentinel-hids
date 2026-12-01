@@ -27,7 +27,7 @@ class DiscrecionTests(unittest.TestCase):
         self.escribir(self.ufw, "ufw.conf", "ENABLED=yes\n"); self.escribir(self.ufw, "before.rules", REGLAS4); self.escribir(self.ufw, "before6.rules", REGLAS6)
         self.estado = {"error": "", "metodo": "auto", "envia_nombre": True}
         for p in (mock.patch.object(plataforma, "ES_MAC", False), mock.patch.object(discrecion, "PROC", self.proc), mock.patch.object(discrecion, "UFW", self.ufw),
-                  mock.patch.object(identidad, "estado", lambda cfg, run=None: self.estado)):
+                  mock.patch.object(discrecion, "RAIZ", self.env.dir), mock.patch.object(identidad, "estado", lambda cfg, run=None: self.estado)):
             p.start(); self.addCleanup(p.stop)
 
     def escribir(self, base, rel, texto):
@@ -87,7 +87,7 @@ class ModoDiscretoTests(unittest.TestCase):
     def setUp(self):
         self.env = helpers.Env(); self.addCleanup(self.env.close)
         d = self.env.dir
-        self.proc = os.path.join(d, "proc"); os.makedirs(os.path.join(self.proc, "ipv4")); os.makedirs(os.path.join(self.proc, "ipv6", "icmp"))
+        self.proc = os.path.join(d, "proc", "sys", "net"); os.makedirs(os.path.join(self.proc, "ipv4")); os.makedirs(os.path.join(self.proc, "ipv6", "icmp"))
         for rel, v in (("ipv4/icmp_echo_ignore_all", "0\n"), ("ipv6/icmp/echo_ignore_all", "1\n")):
             with open(os.path.join(self.proc, rel), "w") as f:
                 f.write(v)
@@ -95,7 +95,7 @@ class ModoDiscretoTests(unittest.TestCase):
         self.calls, self.fallan, self.avahi = [], set(), "active"
         self.perfil = {"ipv4.dhcp-send-hostname": "yes", "ipv6.dhcp-send-hostname": "yes"}
         for p in (mock.patch.object(plataforma, "ES_MAC", False), mock.patch.object(discrecion, "PROC", self.proc), mock.patch.object(discrecion, "ARCHIVO_PING", self.ping),
-                  mock.patch.object(discrecion, "ARCHIVO_ANUNCIOS", self.res), mock.patch.object(identidad, "GANCHO", "/no/existe/gancho"), mock.patch.object(identidad, "estado", lambda cfg, run=None: {"error": "", "conexion": "uuid-1"})):
+                  mock.patch.object(discrecion, "ARCHIVO_ANUNCIOS", self.res), mock.patch.object(discrecion, "RAIZ", d), mock.patch.object(identidad, "GANCHO", "/no/existe/gancho"), mock.patch.object(identidad, "estado", lambda cfg, run=None: {"error": "", "conexion": "uuid-1"})):
             p.start(); self.addCleanup(p.stop)
 
     def run_(self, c, t=20):
@@ -154,6 +154,58 @@ class ModoDiscretoTests(unittest.TestCase):
         self.fallan = {"sysctl"}
         r = self.aplicar()
         self.assertFalse(r["ok"]); self.assertEqual(discrecion.aplicadas(), ["nombre", "anuncios"]); self.assertFalse(os.path.exists(self.ping))
+
+    UFW_ORIGINAL = "net/ipv4/icmp_echo_ignore_broadcasts=1\nnet/ipv4/icmp_echo_ignore_all=0\n"
+
+    def ufw(self, texto=None, elegido="/etc/ufw/sysctl.conf"):
+        for rel, contenido in (("etc/ufw/ufw.conf", "ENABLED=yes\n"), ("etc/default/ufw", f"IPT_SYSCTL={elegido}\n"), (elegido.lstrip("/"), texto or self.UFW_ORIGINAL)):
+            ruta = os.path.join(self.env.dir, rel); os.makedirs(os.path.dirname(ruta), exist_ok=True)
+            with open(ruta, "w") as f:
+                f.write(contenido)
+        return os.path.join(self.env.dir, elegido.lstrip("/"))
+
+    def kernel(self, v4):
+        with open(os.path.join(self.proc, "ipv4/icmp_echo_ignore_all"), "w") as f:
+            f.write(v4 + "\n")
+
+    def leer(self, ruta):
+        with open(ruta) as f:
+            return f.read()
+
+    def test_ping_ajusta_la_linea_de_ufw_y_al_deshacer_la_repone(self):
+        ruta = self.ufw()
+        self.assertTrue(self.aplicar(["ping"])["ok"])
+        self.assertEqual(self.leer(ruta), self.UFW_ORIGINAL.replace("net/ipv4/icmp_echo_ignore_all=0\n",
+                         "# Sentinel · modo discreto: antes «net/ipv4/icmp_echo_ignore_all=0»\nnet/ipv4/icmp_echo_ignore_all=1\n"))
+        with open(ruta, "a") as f:
+            f.write("net/ipv4/ip_forward=1\n")                                               # cambio posterior: se conserva
+        self.assertTrue(self.revertir()["ok"])
+        self.assertEqual(self.leer(ruta), self.UFW_ORIGINAL + "net/ipv4/ip_forward=1\n")
+
+    def test_aplicar_de_nuevo_repone_el_ping_si_algo_lo_deshizo(self):
+        ruta = self.ufw()
+        self.aplicar(["ping"]); self.kernel("1"); ajustado = self.leer(ruta)
+        self.assertEqual(discrecion.sin_efecto(), [])
+        self.calls.clear()
+        self.assertEqual(self.aplicar(["ping"])["mensaje"], "Ya estaba aplicado."); self.assertEqual(self.calls, [])
+        self.ufw(); self.kernel("0")                                                          # ufw reinstalado y recargado
+        self.assertEqual(discrecion.sin_efecto(), ["ping"])
+        r = self.aplicar(["ping"])
+        self.assertTrue(r["ok"]); self.assertIn("aplicado", r["mensaje"]); self.assertEqual(self.leer(ruta), ajustado)
+        self.assertEqual(discrecion._guardado()["ping"]["net.ipv4.icmp_echo_ignore_all"], "0")       # lo de antes de la primera vez
+        self.revertir(); self.assertEqual(self.leer(ruta), self.UFW_ORIGINAL)
+
+    def test_si_ufw_usa_otro_archivo_no_se_da_por_puesta(self):
+        ruta = self.ufw(elegido="/etc/mi-red.conf")
+        r = self.aplicar(["ping"])
+        self.assertFalse(r["ok"]); self.assertIn("/etc/mi-red.conf", r["mensaje"])
+        self.assertEqual(discrecion.aplicadas(), []); self.assertFalse(os.path.exists(self.ping)); self.assertEqual(self.leer(ruta), self.UFW_ORIGINAL)
+
+    def test_la_revision_avisa_de_que_ufw_lo_desharia(self):
+        self.ufw(); self.kernel("1")
+        with mock.patch.object(discrecion, "PROC", self.proc):
+            h = discrecion.ping(4)
+        self.assertEqual(h["estado"], "por comprobar"); self.assertIn("/etc/ufw/sysctl.conf", h["detalle"])
 
     def test_medida_desconocida(self):
         with self.assertRaises(ValueError):

@@ -618,10 +618,10 @@
     if (d.error) hall.appendChild(el("p", "hint", d.error));
     (d.hallazgos || []).forEach((h) => hall.appendChild(el("p", "hint", (h.estado === "expuesto" ? "✖ " : h.estado === "discreto" ? "✔ " : "? ") + h.titulo + ": " + h.detalle)));
     d.medidas.forEach((m) => {
-      const l = el("label", "hint chk"), c = el("input"); c.type = "checkbox"; c.value = m.id; c.checked = true; c.disabled = m.aplicada || !!d.error;
-      l.appendChild(c); l.appendChild(document.createTextNode(m.titulo + (m.aplicada ? " (activa)" : ""))); med.appendChild(l);
+      const l = el("label", "hint chk"), c = el("input"); c.type = "checkbox"; c.value = m.id; c.checked = true; c.disabled = (m.aplicada && !m.sin_efecto) || !!d.error;
+      l.appendChild(c); l.appendChild(document.createTextNode(m.titulo + (m.sin_efecto ? " (sin efecto: actívala de nuevo)" : m.aplicada ? " (activa)" : ""))); med.appendChild(l);
     });
-    $("#dc-on").disabled = !!d.error || puestas === d.medidas.length; $("#dc-off").hidden = !puestas;
+    $("#dc-on").disabled = !!d.error || (puestas === d.medidas.length && !d.medidas.some((m) => m.sin_efecto)); $("#dc-off").hidden = !puestas;
   }
   $("#dc-on").addEventListener("click", async (e) => {
     const btn = e.currentTarget, ids = [...document.querySelectorAll("#dc-med input:checked:not(:disabled)")].map((c) => c.value);
