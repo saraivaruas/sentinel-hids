@@ -23,6 +23,8 @@ from sentinel import core, ia, ui
 assert ia.Redactor(usuarios=["ana"], host="h1").redactar("ana 203.0.113.5").count("203") == 0
 PY
 ok "módulos importables y el redactor de IA oculta IPs"
+su -s /bin/sh sentinel -c 'echo prueba >> /var/log/sentinel/decoy/prueba' && rm /var/log/sentinel/decoy/prueba && ok "los señuelos pueden escribir su registro" || fallo "los señuelos no pueden escribir su registro"
+su -s /bin/sh sentinel -c 'ls /var/log/sentinel' >/dev/null 2>&1 && fallo "el usuario de los señuelos puede listar los registros" || ok "los señuelos no pueden listar los registros"
 echo "== actualizar sin perder la configuración"
 echo "# MARCA-DEL-USUARIO" >> /etc/sentinel/sentinel.conf
 echo "clave-smtp" > /etc/sentinel/smtp.pass; chmod 600 /etc/sentinel/smtp.pass
