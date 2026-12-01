@@ -155,7 +155,7 @@ def _ufw_aviso(ctx: Contexto, ruta: str, lineas: dict) -> str:
     return f"ufw lo cambia al arrancar o recargar: {donde}; {arreglo}"
 
 
-def _ufw_cambios(ctx: Contexto, valores: dict, conservar: dict) -> list:
+def _ufw_cambios(ctx: Contexto, valores: dict, conservar: dict, marca: str = "endurecimiento") -> list:
     ruta, lineas = _ufw_contradice(ctx, valores, conservar)
     if not lineas or not _ufw_editable(ctx, ruta):
         return []
@@ -166,8 +166,25 @@ def _ufw_cambios(ctx: Contexto, valores: dict, conservar: dict) -> list:
         fin = partes[n - 1][len(cuerpo):] or "\n"
         actual = ctx.sysctl(k)
         nuevo = actual if actual in conservar.get(k, ()) else valores[k]
-        partes[n - 1] = f"# Sentinel · endurecimiento: antes «{cuerpo.strip()}»{fin}{cuerpo[:LINEA_SYSCTL.match(cuerpo).start(2)]}{nuevo}{fin}"
+        partes[n - 1] = f"# Sentinel · {marca}: antes «{cuerpo}»{fin}{cuerpo[:LINEA_SYSCTL.match(cuerpo).start(2)]}{nuevo}{fin}"
     return [Cambio(ruta, "".join(partes), os.stat(ctx.ruta(ruta)).st_mode & 0o777)]
+
+
+def _ufw_reponer(texto: str, marca: str = "endurecimiento") -> str:
+    """Deshace solo las líneas que ajustó Sentinel con esa marca: lo que se haya cambiado después en el archivo se conserva."""
+    aviso = re.compile(rf"# Sentinel · {re.escape(marca)}: antes «(.*)»$")
+    clave = lambda linea: (m.group(1).replace("/", ".") if (m := LINEA_SYSCTL.match(linea)) else "")
+    partes, fuera, i = texto.splitlines(keepends=True), [], 0
+    while i < len(partes):
+        m = aviso.match(partes[i].rstrip("\r\n"))
+        if m and i + 1 < len(partes) and clave(partes[i + 1].rstrip("\r\n")) == clave(m.group(1)) != "":
+            ajustada = partes[i + 1]
+            fuera.append(m.group(1) + ajustada[len(ajustada.rstrip("\r\n")):])
+            i += 2
+        else:
+            fuera.append(partes[i])
+            i += 1
+    return "".join(fuera)
 
 
 def _sysctl_anulan(ctx: Contexto, aceptables: dict, propio: str) -> str:
@@ -561,13 +578,7 @@ def aplicar(items: list[Item], ctx: Contexto | None = None, alerter=None) -> dic
         manifiesto["medidas"].append(entrada)
         _guardar_json(os.path.join(carpeta, "manifiesto.json"), manifiesto)          # el manifiesto se guarda ANTES de tocar nada
         for c in it.cambios:
-            destino = ctx.ruta(c.ruta)
-            core.ensure_dir(os.path.dirname(destino), 0o755)
-            tmp = destino + ".sentinel-tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                f.write(c.contenido)
-            os.chmod(tmp, c.modo)
-            os.replace(tmp, destino)
+            _escribir_cambio(ctx, c)
             rutas_todas.append(c.ruta)
         _marcar_cambio_propio(rutas_todas)
         for cmd in (m.despues(ctx) if m.despues else []):
@@ -606,10 +617,37 @@ def _anotar_sin_fallar(ctx: Contexto) -> None:
         pass
 
 
+def _escribir_cambio(ctx: Contexto, c: Cambio) -> None:
+    destino = ctx.ruta(c.ruta)
+    core.ensure_dir(os.path.dirname(destino), 0o755)
+    tmp = destino + ".sentinel-tmp"
+    with open(tmp, "w", encoding="utf-8", newline="") as f:
+        f.write(c.contenido)
+    os.chmod(tmp, c.modo)
+    os.replace(tmp, destino)
+
+
+def _reponer_ufw(ctx: Contexto, marca: str = "endurecimiento") -> bool:
+    """Quita del archivo de ufw los ajustes puestos con esa marca. True si cambió algo."""
+    destino = ctx.ruta(UFW_SYSCTL)
+    try:
+        with open(destino, encoding="utf-8", newline="") as f:
+            texto = f.read()
+    except (OSError, UnicodeDecodeError):
+        return False
+    repuesto = _ufw_reponer(texto, marca)
+    if repuesto == texto:
+        return False
+    _escribir_cambio(ctx, Cambio(UFW_SYSCTL, repuesto, os.stat(destino).st_mode & 0o777))
+    return True
+
+
 def _restaurar_medida(entrada: dict, ctx: Contexto) -> None:
     for a in entrada["archivos"]:
         destino = ctx.ruta(a["ruta"])
-        if a["existia"] and a["copia"] and os.path.exists(a["copia"]):
+        if a["ruta"] == UFW_SYSCTL:             # es de ufw y puede haber cambiado después: no se pisa con la copia
+            _reponer_ufw(ctx)
+        elif a["existia"] and a["copia"] and os.path.exists(a["copia"]):
             shutil.copy2(a["copia"], destino)
         else:
             try:

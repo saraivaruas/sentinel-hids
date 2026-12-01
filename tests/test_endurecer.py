@@ -228,6 +228,12 @@ class UfwTests(Base):
         self.assertEqual(en.revertir(ctx=self.ctx())["revertidas"], ["kernel-red"])
         self.assertEqual(self.leer(self.RUTA), self.ORIGINAL)
 
+    def test_revertir_conserva_lo_que_se_cambio_despues_en_el_archivo(self):
+        self.aplicar()
+        self.escribir(self.RUTA, self.leer(self.RUTA) + "net/ipv4/ip_forward=1\n")
+        en.revertir(ctx=self.ctx())
+        self.assertEqual(self.leer(self.RUTA), self.ORIGINAL + "net/ipv4/ip_forward=1\n")
+
     def test_con_ufw_apagado_no_se_mira_ni_se_toca(self):
         self.escribir("/etc/ufw/ufw.conf", "ENABLED=no\n")
         i = self.estado("kernel-red")
