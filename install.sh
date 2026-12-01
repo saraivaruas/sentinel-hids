@@ -127,7 +127,12 @@ paso "1/8 Usuario sin privilegios para los señuelos"
 id sentinel >/dev/null 2>&1 && echo "  ya existe" || do_ useradd --system --no-create-home --shell /usr/sbin/nologin sentinel
 
 paso "2/8 Programa en $DEST (solo root puede modificarlo)"
+# Con la clave pública instalada solo se aceptan actualizaciones firmadas: la que ya había se conserva (manda sobre la del código)
+CLAVE="$(mktemp)"
+for k in "$DEST/release-key.asc" "$AQUI/packaging/release-key.asc"; do if [ -f "$k" ]; then cp "$k" "$CLAVE"; break; fi; done
 do_ rm -rf "$DEST"; do_ mkdir -p "$DEST"
+if [ -s "$CLAVE" ]; then do_ install -m 644 "$CLAVE" "$DEST/release-key.asc"; fi
+rm -f "$CLAVE"
 do_ cp -a "$AQUI/sentinel" "$AQUI/bin" "$AQUI/yara" "$AQUI/README.md" "$DEST/"
 do_ find "$DEST" -name __pycache__ -prune -exec rm -rf {} +
 do_ chown -R root:root "$DEST"; do_ chmod -R go-w "$DEST"
