@@ -194,6 +194,8 @@ if [ -f /var/lib/sentinel/fim_baseline.json ]; then
            /etc/systemd/system/sentinel-*.service /etc/systemd/system/sentinel-*.timer /etc/systemd/system/*.target.wants/sentinel-*; do
     if [ -e "$f" ]; then PROPIOS+=("$f"); fi
   done
+  # con PIN configurado se pregunta una sola vez, y sirve para aceptar los archivos y para reiniciar el vigilante
+  do_ timeout 120 /usr/local/bin/sentinel pin autorizar || true
   do_ /usr/local/bin/sentinel baseline accept "${PROPIOS[@]}" || echo "  Aviso: sin el PIN no se aceptaron los archivos nuevos; Sentinel avisará de ellos. Cuando puedas: sudo sentinel baseline accept $DEST"
 else
   do_ /usr/local/bin/sentinel baseline init || echo "  Aviso: no se creó la referencia. Créala con:  sudo sentinel baseline init"
@@ -201,6 +203,7 @@ fi
 
 paso "7/8 Arrancar"
 [ "$HAY_SYSTEMD" = 1 ] && do_ systemctl enable --now sentinel-monitor.service sentinel-scan.timer sentinel-report.timer sentinel-equipo.timer sentinel-update.timer || echo "  (sin systemd: inicia a mano con «sentinel monitor»)"
+[ "$HAY_SYSTEMD" = 1 ] && do_ systemctl try-restart sentinel-monitor.service || true          # «enable --now» no reinicia el que ya corría con la versión anterior
 
 paso "8/8 Señuelos y puertos de versiones antiguas"
 # Sentinel NUNCA abre puertos: retira las reglas de señuelos que dejaron versiones anteriores. Desde la 2.2.0 los señuelos solo se
