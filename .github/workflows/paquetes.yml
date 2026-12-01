@@ -126,6 +126,49 @@ jobs:
           manifest-path: packaging/flatpak/io.github.saraivaruas.sentinel.yml
           cache-key: flatpak-${{ github.sha }}-2
 
+  clave-publica:
+    name: Clave pública de las publicaciones
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    outputs:
+      hay: ${{ steps.clave.outputs.hay }}
+    steps:
+      - name: Exportarla del secreto
+        id: clave
+        env:
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+        run: |
+          if [ -z "$APT_GPG_PRIVATE_KEY" ]; then echo "Sin secreto APT_GPG_PRIVATE_KEY no se genera el .pkg (ver packaging/PUBLICAR.md)"; exit 0; fi
+          mkdir -p ~/.gnupg && chmod 700 ~/.gnupg
+          echo "$APT_GPG_PRIVATE_KEY" | gpg --batch --import
+          HUELLA="$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr:/ {print $10; exit}')"
+          gpg --armor --export "$HUELLA" > release-key.asc
+          echo "hay=yes" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.clave.outputs.hay == 'yes'
+        with:
+          name: clave-publica
+          path: release-key.asc
+
+  pkg-mac:
+    name: Instalador .pkg de macOS (con la clave de firma)
+    needs: [clave-publica]
+    if: needs.clave-publica.outputs.hay == 'yes'
+    runs-on: macos-15                  # aquí solo llega la clave pública
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v4
+        with:
+          name: clave-publica
+          path: packaging
+      - name: Generar el .pkg (sin firma de Apple)
+        run: ./packaging/macos/build-pkg.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sentinel-pkg-macos
+          path: dist/sentinel-*-macos.pkg
+          if-no-files-found: error
+
   repo-apt:
     name: Repositorio APT firmado
     if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
