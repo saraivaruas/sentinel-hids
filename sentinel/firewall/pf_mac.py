@@ -143,7 +143,7 @@ def apply(conf: dict, probar: int = 0) -> list[str]:
     anterior = core.read_json(estado_path())
     core.atomic_write_json(os.path.join(copia, "fw_mac.json"), anterior if anterior and anterior.get("confirmado") else {}, 0o600)
     if probar:          # la red de seguridad va ANTES de cambiar nada: así sirve aunque este proceso se interrumpa
-        core.atomic_write_json(fw.pending_path(), {"copy": copia, "deadline": core.now() + probar, "seconds": probar}, 0o640, share=True)
+        core.atomic_write_json(fw.pending_path(), {"v": 2, "copy": copia, "deadline": core.now() + probar, "seconds": probar}, 0o640, share=True)
         orden = f"sleep {int(probar)}; exec {shlex.quote(binario)} firewall restaurar --pendiente"
         try:
             subprocess.Popen(["/bin/sh", "-c", orden], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -215,6 +215,9 @@ def reafirmar() -> None:
     if not core.is_root():
         return
     p = core.read_json(_fw().pending_path(), None)
+    if _fw().prueba_abandonada(p) and (core.read_json(estado_path()) or {}).get("confirmado"):
+        _fw().forget_pending()                  # de una versión anterior y con algo confirmado después: no se pisa
+        p = None
     if p and p.get("deadline", 0) <= core.now():
         restore(p.get("copy"))
         return

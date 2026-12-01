@@ -95,6 +95,12 @@ class PfMacTests(unittest.TestCase):
         p = core.read_json(firewall.pending_path()); core.atomic_write_json(firewall.pending_path(), dict(p, deadline=core.now() - 1))
         pf_mac.reafirmar(); self.assertEqual(self.cargado, antes)
 
+    def test_un_pendiente_antiguo_no_quita_lo_confirmado(self):
+        firewall.apply(self.e.cfg); antes = self.cargado
+        core.atomic_write_json(firewall.pending_path(), {"copy": "/no/existe", "deadline": core.now() - 86400, "seconds": 90})
+        pf_mac.reafirmar()
+        self.assertEqual(self.cargado, antes); self.assertIsNone(core.read_json(firewall.pending_path()))
+
     def test_una_aplicacion_interrumpida_tambien_se_revierte(self):
         with mock.patch.object(pf_mac, "_cargar", side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):

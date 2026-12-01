@@ -182,6 +182,14 @@ def pending_path() -> str:
     return os.path.join(core.state_dir(), "fw_pending.json")
 
 
+PRUEBA_ANTIGUA = 3600
+
+
+def prueba_abandonada(p: dict | None) -> bool:
+    """¿Un pendiente que dejó una versión anterior (sin marca «v») y venció hace rato? Restaurar su copia pisaría todo lo hecho desde entonces."""
+    return bool(p) and p.get("v") != 2 and p.get("deadline", 0) + PRUEBA_ANTIGUA < core.now()
+
+
 def pending() -> dict | None:
     p = core.read_json(pending_path(), None)
     return p if p and p.get("deadline", 0) > core.now() else None
@@ -216,7 +224,9 @@ def restore(d: str | None = None, use_pending: bool = False, cfg=None) -> list[s
         return pf_mac.restore(d, use_pending)
     p = core.read_json(pending_path(), None)
     if use_pending:
-        if not p:                                           # ya se confirmó o ya se revirtió: no se toca nada
+        if prueba_abandonada(p):
+            forget_pending()
+        if not p or prueba_abandonada(p):                   # ya se confirmó, se revirtió o es de hace mucho: no se toca nada
             return ["No había cambios pendientes de revertir."]
         d = p.get("copy")
     if not d:
@@ -266,7 +276,10 @@ def watch(cfg, alerter) -> dict | None:
         pf_mac.reafirmar()          # macOS olvida las reglas al reiniciar; y lo que quedó «a prueba» sin confirmar se revierte
     else:
         p = core.read_json(pending_path(), None)
-        if p and p.get("deadline", 0) + 5 <= core.now() and core.is_root():      # el temporizador no llegó a actuar (reinicio, fallo)
+        if prueba_abandonada(p) and core.is_root():
+            forget_pending()
+            alerter.emit("medium", "firewall", "prueba_antigua", "Quedaba sin cerrar una prueba del cortafuegos de una versión anterior. No se cambió ninguna regla: revisa que estén como quieres", key=f"fw:vieja:{int(p.get('deadline', 0))}")
+        elif p and p.get("deadline", 0) + 5 <= core.now() and core.is_root():      # el temporizador no llegó a actuar (reinicio, fallo)
             restore(use_pending=True, cfg=cfg)
             alerter.emit("medium", "firewall", "prueba_revertida", "Los cambios del cortafuegos a prueba no se confirmaron a tiempo: se volvió a las reglas anteriores", key=f"fw:revert:{int(p.get('deadline', 0))}")
     prev = core.read_json(snapshot_path(), None)
@@ -296,6 +309,8 @@ def apply(cfg=None, harden: bool = False, state_dir: str | None = None, conf_dir
     if not core.is_root():
         return ["Necesita administrador: ejecuta  sudo sentinel firewall aplicar"]
     conf = settings(cfg)
+    if prueba_abandonada(core.read_json(pending_path(), None)):
+        forget_pending()
     if os.path.exists(pending_path()):          # una segunda prueba tomaría como «anterior» lo que aún no se confirmó
         return ["No se aplicó nada: hay cambios a prueba sin confirmar. Acéptalos con  sudo sentinel firewall confirmar  o deshazlos con  sudo sentinel firewall restaurar --pendiente"]
     if probar:
@@ -333,7 +348,7 @@ def apply(cfg=None, harden: bool = False, state_dir: str | None = None, conf_dir
         return [f"No se aplicó nada: no pude guardar la copia de las reglas ({e.strerror})"]
     log.append(f"Copia de las reglas en {d}")
     if probar:          # la red de seguridad va ANTES de cambiar nada: así sirve aunque este proceso se interrumpa
-        core.atomic_write_json(pending_path(), {"copy": d, "deadline": core.now() + probar, "seconds": probar}, 0o640, share=True)
+        core.atomic_write_json(pending_path(), {"v": 2, "copy": d, "deadline": core.now() + probar, "seconds": probar}, 0o640, share=True)
         core.run(["systemctl", "reset-failed", UNIT + ".service", UNIT + ".timer"])
         rc, o = core.run(["systemd-run", "--unit", UNIT, "--on-active", f"{probar}s", _sentinel_bin(), "firewall", "restaurar", "--pendiente"])
         if rc != 0:

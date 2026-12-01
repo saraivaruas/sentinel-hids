@@ -356,6 +356,18 @@ udp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:*
                 firewall.watch(core.load_config(), al)
             self.assertEqual(hechas, [c]); self.assertFalse(os.path.exists(firewall.pending_path())); self.assertEqual(al.emit.call_args[0][2], "prueba_revertida")
 
+    def test_una_prueba_abandonada_por_una_version_anterior_no_pisa_las_reglas(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"SENTINEL_STATE": d}):
+            c = os.path.join(d, "firewall-copia-1"); os.makedirs(c)
+            al = mock.Mock()
+            with mock.patch.object(core, "is_root", return_value=True), mock.patch.object(core, "run", return_value=(0, "")), mock.patch.object(firewall, "pick", return_value=ufw), \
+                 mock.patch.object(ufw, "restore") as restaurar, mock.patch.object(firewall, "save_snapshot", return_value={"ok": False}):
+                for accion in (lambda: firewall.watch(core.load_config(), al), lambda: firewall.restore(use_pending=True)):
+                    core.atomic_write_json(firewall.pending_path(), {"copy": c, "deadline": core.now() - 86400, "seconds": 90})
+                    accion()
+                    self.assertFalse(os.path.exists(firewall.pending_path()))
+            self.assertFalse(restaurar.called); self.assertEqual(al.emit.call_args[0][2], "prueba_antigua")
+
     def test_la_reversion_programada_sin_pendiente_no_toca_nada(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"SENTINEL_STATE": d}):
             os.makedirs(os.path.join(d, "firewall-copia-1"))
