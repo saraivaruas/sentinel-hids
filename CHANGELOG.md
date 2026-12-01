@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Corregido
+- **macOS, instalación a medias:** si el permiso del PIN vencía, el instalador se detenía con Sentinel parado. Ahora avisa y termina.
 - **Renombrar el binario evitaba la revisión de shell inversa:** una copia propia llamada `grep` o `python` ya no basta; solo se exceptúan programas del administrador. 1 prueba nueva.
 - **Avalancha de avisos al actualizar:** el código que ya había en `uploads` salía archivo por archivo en la primera revisión. Ahora se anota con un solo aviso para revisarlo; lo que parezca una puerta trasera sigue siendo crítico. Sustituye a la advertencia de la entrada de `uploads`. 1 prueba nueva.
 - **`.htaccess` en `cache` o `vendor`:** se aceptaban sin avisar, aunque permiten ejecutar archivos que no parecen código. 1 prueba nueva.
