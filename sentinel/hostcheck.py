@@ -332,15 +332,21 @@ def _es_del_administrador(pid: str) -> bool:
         return False
 
 
-def _es_programa_del_sistema(base: str, comm: str) -> bool:
-    """¿El proceso es de verdad el programa que dice su nombre? Cualquiera puede llamarse «Xorg»: el archivo que ejecuta tiene que llamarse así,
-    ser del administrador y no poder cambiarlo otros."""
+def programa_protegido(base: str) -> str:
+    """El archivo que ejecuta ese proceso, solo si es del administrador y no pueden cambiarlo otros; «» si no."""
     try:
         exe = os.readlink(f"{base}/exe").replace(" (deleted)", "")
         st = os.stat(f"{base}/exe")
     except OSError:
-        return False
-    return st.st_uid == 0 and not st.st_mode & 0o022 and os.path.basename(exe)[:15] == comm[:15]      # el núcleo corta el nombre a 15 letras
+        return ""
+    return exe if st.st_uid == 0 and not st.st_mode & 0o022 else ""
+
+
+def _es_programa_del_sistema(base: str, comm: str) -> bool:
+    """¿El proceso es de verdad el programa que dice su nombre? Cualquiera puede llamarse «Xorg»: el archivo que ejecuta tiene que llamarse así,
+    ser del administrador y no poder cambiarlo otros."""
+    exe = programa_protegido(base)
+    return bool(exe) and os.path.basename(exe)[:15] == comm[:15]      # el núcleo corta el nombre a 15 letras
 
 
 LANZADOR = b'import sys; sys.path.insert(0, sys.argv[1]); sys.argv[0] = "sentinel"; from sentinel.cli import main; sys.exit(main(sys.argv[2:]))'      # el de bin/sentinel
@@ -352,10 +358,9 @@ def es_sentinel_en_marcha(pid: str) -> bool:
     try:
         with open(f"/proc/{pid}/cmdline", "rb") as f:
             argv = f.read().split(b"\x00")
-        exe = os.path.basename(os.readlink(f"/proc/{pid}/exe"))
     except OSError:
         return False
-    return exe.startswith("python") and argv[1:5] == [b"-I", b"-c", LANZADOR, os.fsencode(RAIZ)]
+    return os.path.basename(programa_protegido(f"/proc/{pid}")).startswith("python") and argv[1:5] == [b"-I", b"-c", LANZADOR, os.fsencode(RAIZ)]
 
 
 def input_readers(skip: set[str], del_sistema: set[str] = frozenset()) -> list[dict]:

@@ -312,10 +312,6 @@ class Revision:
                 cmd = open(f"/proc/{d}/cmdline", "rb").read().replace(b"\x00", b" ").decode("utf-8", "replace")[:300]
             except OSError:
                 continue
-            try:
-                exe = os.path.basename(os.readlink(f"/proc/{d}/exe").replace(" (deleted)", ""))
-            except OSError:
-                exe = ""
             if comm in TOOLS:
                 i.hall("ALTO", "shell reversa", f"Herramienta de túnel o shell en ejecución: PID {d} ({comm})"); n += 1
                 continue
@@ -329,7 +325,7 @@ class Revision:
                         i.hall("ALTO", "shell reversa", f"PID {d} ({comm}) tiene un socket TCP como entrada o salida estándar (fd{fd})"); n += 1
                         break
             # buscadores y avisos llevan el patrón como texto; se reconoce el programa real, no lo que diga la línea de comandos
-            if RSH_RE.search(cmd) and exe not in LLEVAN_TEXTO and not hostcheck.es_sentinel_en_marcha(d) and not solo_destinos_locales(cmd):
+            if RSH_RE.search(cmd) and os.path.basename(hostcheck.programa_protegido(f"/proc/{d}")) not in LLEVAN_TEXTO and not hostcheck.es_sentinel_en_marcha(d) and not solo_destinos_locales(cmd):
                 i.hall("ALTO", "shell reversa", f"Línea de comandos con patrón de shell reversa: PID {d} ({comm}); comando: {' '.join(cmd.split())[:140]}"); n += 1
         if not n:
             i.linea("Sin indicadores de shell reversa.")
