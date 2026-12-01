@@ -76,7 +76,7 @@ La IP se obtiene por DHCP: no se inventa una al azar, porque puede chocar con la
 | 7 | ✅ | Panel | Páginas, acciones, avisos y aplicación en Aplicaciones probados (`mac-instalar`). Falta ver la ventana de contraseña en un Mac con pantalla. |
 | 8 | ✅ | Informe del equipo y auditoría | Todas las secciones propias de macOS, probadas (`mac-instalar`). |
 | 9 | ✅ | Señuelos | Con usuario propio sin privilegios; probados (`mac-instalar`). |
-| 10 | 🟡 | Actualizaciones | Usan el instalador de Mac, que las versiones publicadas ya incluyen; falta probar la actualización en un Mac real. La actualización **automática** de la 2.12 es solo de Linux: macOS no trae `gpg` para comprobar la firma y no se instala nada sin comprobarla. |
+| 10 | 🟡 | Actualizaciones | Usan el instalador de Mac, que las versiones publicadas ya incluyen; falta probar la actualización en un Mac real. La actualización **automática** de la 2.12 es solo de Linux: en macOS no está activada. La firma ya se comprueba en el Mac sin `gpg`, con un verificador propio (falta probarlo en la CI de Mac). |
 | 11 | ✅ | Endurecimiento guiado | Aplicar y revertir probado en los cuatro tipos de Mac (`mac-instalar`). FileVault solo se revisa. |
 | 12 | 🟡 | Ventana grande de alerta y PIN sin terminal | Con ventanas del sistema; falta verlas en un Mac con pantalla. |
 | 13 | ⬜ | API y app de iOS | La app solo acompaña: alertas, estado de los equipos y bloquear o liberar IPs. iOS no permite que una app vigile el sistema. |
