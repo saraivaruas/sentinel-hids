@@ -37,9 +37,10 @@ class ReferenciaInstaladoresTests(unittest.TestCase):
         for script, inicio, fin in PASOS:
             self.assertEqual(self.correr(script, inicio, fin, False)[2], ["baseline", "init"], script)
 
-    def test_sin_el_pin_la_instalacion_en_linux_termina(self):
-        r, _, _ = self.correr(*PASOS[0], True, salida=2)
-        self.assertEqual(r.returncode, 0, r.stderr); self.assertIn("Aviso", r.stdout); self.assertIn("SIGUIO", r.stdout)
+    def test_sin_el_pin_la_instalacion_termina(self):
+        for paso in PASOS:
+            r, _, _ = self.correr(*paso, True, salida=2)
+            self.assertEqual(r.returncode, 0, r.stderr); self.assertIn("Aviso", r.stdout); self.assertIn("SIGUIO", r.stdout)
 
 
 if __name__ == "__main__":

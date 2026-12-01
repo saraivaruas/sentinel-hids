@@ -137,8 +137,8 @@ if [ -e /var/lib/sentinel/fim_baseline.json ]; then
   for f in /usr/local/bin/sentinel /Library/LaunchDaemons/io.github.saraivaruas.sentinel*.plist /Library/LaunchAgents/io.github.saraivaruas.sentinel*.plist; do
     if [ -e "$f" ]; then PROPIOS+=("$f"); fi
   done
-  do_ "$DEST/bin/sentinel" baseline accept "${PROPIOS[@]}"
-else do_ "$DEST/bin/sentinel" baseline init; fi
+  do_ "$DEST/bin/sentinel" baseline accept "${PROPIOS[@]}" || echo "  Aviso: sin el PIN no se aceptaron los archivos nuevos; Sentinel avisará de ellos. Cuando puedas: sudo sentinel baseline accept $DEST"
+else do_ "$DEST/bin/sentinel" baseline init || echo "  Aviso: no se creó la referencia. Créala con:  sudo sentinel baseline init"; fi
 
 paso "5/5 Arrancar"
 # el icono aparece ya para quien está usando el equipo (y solo, al iniciar sesión, para los demás)
