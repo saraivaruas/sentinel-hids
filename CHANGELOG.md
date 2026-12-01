@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Corregido
+- **Renombrar el binario evitaba la revisión de shell inversa:** una copia propia llamada `grep` o `python` ya no basta; solo se exceptúan programas del administrador. 1 prueba nueva.
 - **Avalancha de avisos al actualizar:** el código que ya había en `uploads` salía archivo por archivo en la primera revisión. Ahora se anota con un solo aviso para revisarlo; lo que parezca una puerta trasera sigue siendo crítico. Sustituye a la advertencia de la entrada de `uploads`. 1 prueba nueva.
 - **`.htaccess` en `cache` o `vendor`:** se aceptaban sin avisar, aunque permiten ejecutar archivos que no parecen código. 1 prueba nueva.
 - **Inicios de sesión web, ajuste:** un 200 en `/api/…` o `/auth/…` es un acceso correcto y ya no cuenta; las redirecciones (así fallan muchas aplicaciones) vuelven a contar, con el triple de intentos antes de bloquear. 2 pruebas nuevas.
