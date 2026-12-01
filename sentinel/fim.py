@@ -426,10 +426,13 @@ class Fim:
         ruta = os.path.join(core.state_dir(), "rafagas.json")
         memoria = core.read_json(ruta, {}) or {}
         cambiada = False
-        for grupo in memoria.values():
+        for ident, grupo in list(memoria.items()):
             vistos = grupo.get("vistos", {})
-            for huella in [h for h, v in vistos.items() if v[0] in iguales]:
+            sobran = [h for h, v in vistos.items() if v[0] in iguales]
+            for huella in sobran:
                 del vistos[huella]; cambiada = True
+            if sobran and not vistos:          # se deshizo la tanda entera: la próxima es otra, aunque llegue enseguida
+                del memoria[ident]
         if cambiada:
             try:
                 core.atomic_write_json(ruta, memoria)
