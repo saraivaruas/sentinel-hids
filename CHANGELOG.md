@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Corregido
+- **Desinstalar dejaba bloqueos puestos y purgar borraba las copias** para deshacer los cambios. Ahora los desinstaladores quitan los bloqueos, dicen qué cambios siguen en el sistema y guardan sus copias en `/var/backups/sentinel-cambios-…` (orden nueva `sentinel despedida`). Los cambios no se deshacen solos. 4 pruebas nuevas.
 - **Revertir el endurecimiento decía que todo volvía a como estaba** y los parámetros del kernel seguían puestos. Ahora se devuelven, se dice cuáles requieren reiniciar y qué recarga falló; en Fedora, Arch y openSUSE se recarga `sshd`. 2 pruebas nuevas.
 - **El conector mostraba los nombres de tus otros servidores:** su nombre, dirección, usuario de entrada y nombre de máquina ahora salen como marcadores. 1 prueba nueva.
 - **Algunas direcciones IPv6 no se ocultaban** antes de enviarlas a la IA o al conector, si terminaban una frase o llevaban un rótulo pegado. 2 pruebas nuevas.
