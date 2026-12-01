@@ -176,6 +176,82 @@ class AnuladoTests(Base):
         self.assertEqual(en.aplicar(en.plan("basico", ["kernel-red"], ctx=ctx), ctx)["sin_efecto"], [])
 
 
+class UfwTests(Base):
+    """ufw aplica su propio archivo de parámetros al arrancar y al recargar: si contradice la medida, hay que ajustarlo o volverá a quedar pendiente."""
+
+    RUTA = "/etc/ufw/sysctl.conf"
+    ORIGINAL = "# de ufw\nnet/ipv4/conf/all/accept_redirects=0\n# Don't log Martian Packets\nnet/ipv4/conf/all/log_martians=0\nnet/ipv4/conf/default/log_martians=0\n"
+
+    def setUp(self):
+        super().setUp()
+        self.sysctl(net__ipv4__conf__all__log_martians="0", net__ipv4__conf__all__accept_redirects="0")
+        self.escribir("/etc/ufw/ufw.conf", "ENABLED=yes\n")
+        self.escribir("/etc/default/ufw", "IPT_SYSCTL=/etc/ufw/sysctl.conf\n")
+        self.escribir(self.RUTA, self.ORIGINAL)
+
+    def arrancar(self):
+        """`sysctl --system` y después ufw, que lee su archivo."""
+        def ejecutar(cmd, timeout=30):
+            self.sysctl(net__ipv4__conf__all__log_martians="1")
+            return 0, ""
+        return en.Contexto(self.raiz, ejecutar)
+
+    def aplicar(self):
+        ctx = self.arrancar()
+        return en.aplicar(en.plan("basico", ["kernel-red"], ctx=ctx), ctx)
+
+    def test_nombra_la_linea_de_ufw_y_solo_ajusta_esa(self):
+        i = self.estado("kernel-red")
+        self.assertIn("ufw lo cambia al arrancar o recargar: /etc/ufw/sysctl.conf (línea 4: net.ipv4.conf.all.log_martians)", i.detalle)
+        self.assertEqual([c.ruta for c in i.cambios], ["/etc/sysctl.d/99-sentinel-red.conf", self.RUTA])
+        self.assertEqual(i.cambios[1].contenido, self.ORIGINAL.replace("net/ipv4/conf/all/log_martians=0\n",
+                         "# Sentinel · endurecimiento: antes «net/ipv4/conf/all/log_martians=0»\nnet/ipv4/conf/all/log_martians=1\n"))
+        self.assertEqual(self.leer(self.RUTA), self.ORIGINAL)                                  # el plan no cambia nada
+
+    def test_aunque_ahora_este_bien_queda_pendiente_si_ufw_lo_va_a_deshacer(self):
+        self.sysctl(net__ipv4__conf__all__log_martians="1")
+        i = self.estado("kernel-red")
+        self.assertEqual(i.codigo, en.PENDIENTE); self.assertIn("ahora está bien, pero no se mantendrá", i.detalle)
+
+    def test_aplicar_dos_veces_deja_lo_mismo(self):
+        r = self.aplicar()
+        self.assertEqual(r["aplicadas"], ["kernel-red"]); self.assertEqual(r["sin_efecto"], [])
+        primero = self.leer(self.RUTA)
+        self.assertIn(self.RUTA, core.read_json(os.path.join(core.state_dir(), "self_changes.json"))["paths"])
+        self.assertEqual(self.estado("kernel-red").codigo, en.APLICADA)
+        self.assertEqual(self.aplicar()["aplicadas"], []); self.assertEqual(self.leer(self.RUTA), primero)
+        self.sysctl(net__ipv4__conf__all__log_martians="0")                                    # otro lo cambia en caliente: se vuelve a aplicar
+        self.assertEqual(self.aplicar()["aplicadas"], ["kernel-red"]); self.assertEqual(self.leer(self.RUTA), primero)
+
+    def test_revertir_repone_el_archivo_de_ufw(self):
+        self.aplicar()
+        self.assertEqual(en.revertir(ctx=self.ctx())["revertidas"], ["kernel-red"])
+        self.assertEqual(self.leer(self.RUTA), self.ORIGINAL)
+
+    def test_con_ufw_apagado_no_se_mira_ni_se_toca(self):
+        self.escribir("/etc/ufw/ufw.conf", "ENABLED=no\n")
+        i = self.estado("kernel-red")
+        self.assertNotIn("ufw", i.detalle); self.assertEqual([c.ruta for c in i.cambios], ["/etc/sysctl.d/99-sentinel-red.conf"])
+
+    def test_el_filtro_estricto_se_respeta_tambien_en_ufw(self):
+        self.sysctl(net__ipv4__conf__all__log_martians="1", net__ipv4__conf__all__rp_filter="1")
+        self.escribir(self.RUTA, "net/ipv4/conf/all/rp_filter=1\n")
+        self.assertEqual(self.estado("kernel-red").codigo, en.APLICADA)
+        self.escribir(self.RUTA, "net/ipv4/conf/all/rp_filter=0\n")
+        self.assertIn("net/ipv4/conf/all/rp_filter=1\n", self.estado("kernel-red").cambios[1].contenido)
+
+    def test_manda_la_ultima_linea_de_cada_parametro(self):
+        self.sysctl(net__ipv4__conf__all__log_martians="1")
+        self.escribir(self.RUTA, "net/ipv4/conf/all/log_martians=0\nnet/ipv4/conf/all/log_martians=1\n")
+        self.assertEqual(self.estado("kernel-red").codigo, en.APLICADA)
+
+    def test_otro_archivo_elegido_en_ufw_se_nombra_pero_no_se_edita(self):
+        self.escribir("/etc/default/ufw", 'IPT_SYSCTL="/etc/mi-red.conf"\n'); self.escribir("/etc/mi-red.conf", "net/ipv4/conf/all/log_martians=0\n")
+        i = self.estado("kernel-red")
+        self.assertIn("/etc/mi-red.conf (línea 1", i.detalle); self.assertIn("Sentinel no edita ese archivo", i.detalle)
+        self.assertEqual([c.ruta for c in i.cambios], ["/etc/sysctl.d/99-sentinel-red.conf"])
+
+
 class SshTests(Base):
     def test_sin_servidor_ssh_no_aplica_aunque_quede_un_sshd_config_suelto(self):
         self.escribir("/etc/ssh/sshd_config", "PasswordAuthentication no\n")                  # sobró de un sshd desinstalado

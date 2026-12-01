@@ -4,6 +4,7 @@ Principios (pensado para equipos de otras personas, donde un error hace daño re
   - NADA se aplica solo: primero un plan (solo lectura) que explica cada medida en lenguaje claro y su riesgo.
   - Cada medida escribe archivos propios (drop-ins en /etc/sysctl.d, /etc/modprobe.d, /etc/ssh/sshd_config.d…); nunca edita los del sistema,
     así que revertir es borrar lo nuestro. Antes de tocar algo se guarda una copia y un manifiesto en /var/lib/sentinel/endurecer/.
+    Única excepción: ufw aplica su /etc/ufw/sysctl.conf por encima de todo lo demás, así que ahí se ajustan solo las líneas que contradicen la medida (revertir repone el archivo).
   - Una medida con comprobación (p. ej. `sshd -t`) que falla se revierte sola; las que podrían dejarte fuera (SSH sin contraseña) solo se aplican si es seguro.
   - Tres perfiles acumulativos: básico (sin efectos visibles), recomendado (CIS nivel 1) y estricto (para servidores: puede cambiar hábitos).
 Fuentes de las medidas: CIS Benchmarks (Ubuntu/Debian), Lynis y el Kernel Self Protection Project. No es una certificación.
@@ -114,6 +115,61 @@ def _sysctl_archivos(ctx: Contexto) -> list[str]:
     return [por_nombre[n] for n in sorted(por_nombre)] + ["/etc/sysctl.conf"]
 
 
+LINEA_SYSCTL = re.compile(r"\s*-?([\w./-]+)\s*=\s*(.*?)\s*$")
+UFW_SYSCTL = "/etc/ufw/sysctl.conf"
+
+
+def _ufw_sysctl(ctx: Contexto) -> str:
+    """El archivo de parámetros que ufw aplica al arrancar y al recargar (pisa a los de sysctl.d). «» si ufw está apagado o no usa ninguno."""
+    if not re.search(r"""(?mi)^\s*ENABLED\s*=\s*["']?yes""", ctx.leer("/etc/ufw/ufw.conf")):
+        return ""
+    usados = re.findall(r"""(?m)^\s*IPT_SYSCTL=["']?([^"'\s#]*)""", ctx.leer("/etc/default/ufw"))
+    return usados[-1] if usados else ""
+
+
+def _ufw_contradice(ctx: Contexto, valores: dict, tolerar: dict) -> tuple[str, dict]:
+    """(archivo, {número de línea: parámetro}) de las líneas con las que ufw dejaría mal algún ajuste de esta medida."""
+    ruta = _ufw_sysctl(ctx)
+    if not ruta or ruta == "/etc/sysctl.conf":          # ese ya lo revisa _sysctl_anulan
+        return "", {}
+    lineas, ultimo = [], {}
+    for n, linea in enumerate(ctx.leer(ruta).splitlines(), 1):
+        m = LINEA_SYSCTL.match(linea)
+        k = m.group(1).replace("/", ".") if m else ""
+        if k in valores and ctx.sysctl(k):
+            bueno = m.group(2) in (valores[k], *tolerar.get(k, ()))
+            ultimo[k] = bueno                              # gana la última línea de cada parámetro
+            if not bueno:
+                lineas.append((n, k))
+    return ruta, {n: k for n, k in lineas if not ultimo[k]}
+
+
+def _ufw_editable(ctx: Contexto, ruta: str) -> bool:
+    """Solo se toca el archivo propio de ufw, y solo si se puede reescribir sin alterar nada más."""
+    return ruta == UFW_SYSCTL and "\ufffd" not in ctx.leer(ruta)
+
+
+def _ufw_aviso(ctx: Contexto, ruta: str, lineas: dict) -> str:
+    donde = f"{ruta} ({'línea' if len(lineas) == 1 else 'líneas'} {', '.join(map(str, sorted(lineas)))}: {', '.join(sorted(set(lineas.values())))})"
+    arreglo = "al aplicar, Sentinel ajusta solo eso, con copia" if _ufw_editable(ctx, ruta) else "comenta ahí ese ajuste (Sentinel no edita ese archivo)"
+    return f"ufw lo cambia al arrancar o recargar: {donde}; {arreglo}"
+
+
+def _ufw_cambios(ctx: Contexto, valores: dict, conservar: dict) -> list:
+    ruta, lineas = _ufw_contradice(ctx, valores, conservar)
+    if not lineas or not _ufw_editable(ctx, ruta):
+        return []
+    with open(ctx.ruta(ruta), encoding="utf-8", newline="") as f:
+        partes = f.read().splitlines(keepends=True)
+    for n, k in lineas.items():
+        cuerpo = partes[n - 1].rstrip("\r\n")
+        fin = partes[n - 1][len(cuerpo):] or "\n"
+        actual = ctx.sysctl(k)
+        nuevo = actual if actual in conservar.get(k, ()) else valores[k]
+        partes[n - 1] = f"# Sentinel · endurecimiento: antes «{cuerpo.strip()}»{fin}{cuerpo[:LINEA_SYSCTL.match(cuerpo).start(2)]}{nuevo}{fin}"
+    return [Cambio(ruta, "".join(partes), os.stat(ctx.ruta(ruta)).st_mode & 0o777)]
+
+
 def _sysctl_anulan(ctx: Contexto, aceptables: dict, propio: str) -> str:
     """Qué archivo, leído después del de Sentinel (`propio`), deja mal alguno de estos parámetros. «» si ninguno: entonces aplicar la medida basta.
 
@@ -121,7 +177,7 @@ def _sysctl_anulan(ctx: Contexto, aceptables: dict, propio: str) -> str:
     ultima: dict = {}
     for ruta in _sysctl_archivos(ctx):
         for n, linea in enumerate(ctx.leer(ruta).splitlines(), 1):
-            m = re.match(r"\s*-?([\w./-]+)\s*=\s*(.*?)\s*$", linea)
+            m = LINEA_SYSCTL.match(linea)
             if m and m.group(1).replace("/", ".") in aceptables:
                 ultima[m.group(1).replace("/", ".")] = (m.group(2), ruta, n)
     sitios: dict = {}
@@ -148,9 +204,11 @@ def _sysctl_estado(valores: dict, archivo: str, tolerar: dict | None = None):
                 aceptables[k] = (v, *tolerar.get(k, ()))
         if not any(ctx.sysctl(k) for k in valores):
             return NO_APLICA, "este kernel no tiene esos parámetros"
-        if not mal:
+        ruta_ufw, lineas_ufw = _ufw_contradice(ctx, valores, tolerar)
+        if not mal and not lineas_ufw:
             return APLICADA, "ya está así"
-        return PENDIENTE, "; ".join(mal[:4]) + (" …" if len(mal) > 4 else "") + _sysctl_anulan(ctx, aceptables, archivo)
+        detalle = "; ".join(mal[:4]) + (" …" if len(mal) > 4 else "") + _sysctl_anulan(ctx, aceptables, archivo) if mal else "ahora está bien, pero no se mantendrá"
+        return PENDIENTE, detalle + (" · " + _ufw_aviso(ctx, ruta_ufw, lineas_ufw) if lineas_ufw else "")
     return estado
 
 
@@ -165,7 +223,7 @@ def _sysctl_cambios(archivo: str, valores: dict, cabecera: str, conservar: dict 
             if actual:
                 lineas.append(f"{k} = {actual if actual in conservar.get(k, ()) else v}\n")
         txt = f"# Sentinel · endurecimiento: {cabecera}\n# Para quitarlo: sudo sentinel endurecer revertir\n" + "".join(lineas)
-        return [Cambio(f"/etc/sysctl.d/{archivo}", txt)]
+        return [Cambio(f"/etc/sysctl.d/{archivo}", txt)] + _ufw_cambios(ctx, valores, conservar)
     return cambios
 
 
@@ -375,7 +433,7 @@ MEDIDAS = [
     Medida("kernel-red", "Red: ignorar redirecciones y rutas falsas", "Ajusta 12 parámetros de la red del sistema: no aceptar redirecciones ICMP ni rutas de origen, activar las «syncookies» y anotar paquetes imposibles.",
            "Evita que alguien en tu red te desvíe el tráfico (man-in-the-middle) o te tumbe con una inundación de conexiones.", "ninguno", "basico",
            _sysctl_estado(SYSCTL_RED, "99-sentinel-red.conf", ESTRICTOS_RED),_sysctl_cambios("99-sentinel-red.conf", SYSCTL_RED, "red", ESTRICTOS_RED), lambda ctx: [["sysctl", "--system"]],
-           nota="Si el filtro de ruta inversa está apagado, se pone en modo flexible (2) para no romper VPN como Tailscale; si ya está en estricto (1), se respeta."),
+           nota="Si el filtro de ruta inversa está apagado, se pone en modo flexible (2) para no romper VPN como Tailscale; si ya está en estricto (1), se respeta. Si ufw contradice alguno en /etc/ufw/sysctl.conf, se ajustan solo esas líneas."),
     Medida("kernel-proteccion", "Kernel: ocultar direcciones internas y proteger archivos temporales", "Esconde direcciones de memoria del kernel, restringe `dmesg`, protege enlaces y archivos en carpetas compartidas y desactiva BPF para usuarios sin privilegios.",
            "Dificulta que un programa malicioso ya dentro de tu cuenta escale a administrador.", "ninguno", "basico",
            _sysctl_estado(SYSCTL_KERNEL, "99-sentinel-kernel.conf", TOLERAR_KERNEL),_sysctl_cambios("99-sentinel-kernel.conf", SYSCTL_KERNEL, "kernel"), lambda ctx: [["sysctl", "--system"]]),
