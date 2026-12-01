@@ -168,5 +168,19 @@ class PanelTests(unittest.TestCase):
         self.assertFalse(core.EDITABLE[("ia", "api_url")]("http://x.com")); self.assertFalse(core.EDITABLE[("ia", "modo")]("nube"))
 
 
+class OcultarIPv6Tests(unittest.TestCase):
+    def test_se_ocultan_aunque_lleven_algo_pegado(self):
+        r = ia.Redactor(usuarios=[], host="")
+        for texto, ip in (("desde 2001:db8::5.", "2001:db8::5"), ("falló 2001:db8::1:", "2001:db8::1"), ("IP:2001:db8::7", "2001:db8::7"), ("x.2001:db8::9", "2001:db8::9"),
+                          ("ssh::2001:db8::4", "2001:db8::4"), ("[2001:db8::a]:443", "2001:db8::a"), ("fe80::1%eth0", "fe80::1"), ("addr=2001:db8:85a3::8a2e:370:7334.", "2001:db8:85a3::8a2e:370:7334")):
+            salida = r.redactar(texto)
+            self.assertNotIn(ip, salida, texto); self.assertIn(ip, r.mapa.values(), texto); self.assertEqual(r.restaurar(salida), texto)
+
+    def test_lo_que_no_es_una_direccion_se_deja(self):
+        r = ia.Redactor(usuarios=[], host="")
+        for texto in ("a las 12:34:56", "std::string y foo::bar", "versión 1.2.3", "::", "dead:beef"):
+            self.assertEqual(r.redactar(texto), texto)
+
+
 if __name__ == "__main__":
     unittest.main()

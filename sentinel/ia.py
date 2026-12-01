@@ -127,7 +127,7 @@ class Redactor:
     """Cambia IPs, correos, usuarios, nombre del equipo y claves por marcadores (IP-1, USUARIO-1…) y los restaura en la respuesta."""
 
     IPV4 = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
-    IPV6 = re.compile(r"(?<![\w:.])[0-9A-Fa-f:]{3,45}(?![\w:.])")           # candidatos; solo se ocultan los que ipaddress acepta como IPv6
+    IPV6 = re.compile(r"[0-9A-Fa-f:.]{3,60}")           # candidatos; solo se oculta lo que ipaddress acepta como IPv6
     CORREO = re.compile(r"[\w.+-]{1,64}@[\w.-]{1,120}\.[A-Za-z]{2,}")
     SECRETO = re.compile(r"\b(?=[A-Za-z0-9+/_=-]*\d)(?=[A-Za-z0-9+/_=-]*[A-Za-z])[A-Za-z0-9+/_=-]{24,}\b")
     MAC = re.compile(r"\b(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\b")
@@ -161,12 +161,33 @@ class Redactor:
             return s                                  # p. ej. versiones «1.2.3.4567»: no es una IP
         return self._marca("IP", s)
 
+    def _ipv6(self, m) -> str:
+        """Oculta la dirección aunque lleve pegados el punto final de la frase, dos puntos o un rótulo («IP:2001:db8::7»)."""
+        s, t = m.group(0), m.string
+        if s.count(":") < 2:
+            return s
+        ini, fin = 0, len(s)
+        if m.start() and (t[m.start() - 1].isalpha() or t[m.start() - 1] == "_"):      # «std::»: lo pegado a una palabra es parte de ella
+            ini = min(i for i, c in enumerate(s) if c in ":.")
+        if m.end() < len(t) and (t[m.end()].isalpha() or t[m.end()] == "_"):
+            fin = max(i for i, c in enumerate(s) if c in ":.") + 1
+        nucleo = s[ini:fin]
+        for c in (nucleo, nucleo.strip("."), nucleo.rstrip(":."), nucleo.lstrip(":."), nucleo.strip(":.")):
+            if not c.replace(":", ""):
+                continue
+            try:
+                ipaddress.IPv6Address(c)
+            except ValueError:
+                continue
+            return s.replace(c, self._marca("IP", c), 1)
+        return s
+
     def redactar(self, texto: str) -> str:
         t = str(texto)
         t = self.CORREO.sub(lambda m: self._marca("CORREO", m.group(0)), t)
         t = self.MAC.sub("MAC-oculta", t)
         t = self.IPV4.sub(self._ip, t)
-        t = self.IPV6.sub(lambda m: self._ip(m) if m.group(0).count(":") >= 2 else m.group(0), t)
+        t = self.IPV6.sub(self._ipv6, t)
         t = re.sub(r"/home/[^/\s\"']+", "/home/USUARIO", t)
         for u in sorted(self.usuarios, key=len, reverse=True):
             t = re.sub(rf"(?<![\w-]){re.escape(u)}(?![\w-])", lambda m, u=u: self._marca("USUARIO", u), t)
