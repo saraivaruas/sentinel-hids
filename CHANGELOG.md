@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Corregido
+- **La llave del panel se podía capturar:** si otro programa ocupaba el puerto, `sentinel ui` le abría el navegador con la llave, y esta iba además en la lista de procesos. Ahora se exige que el puerto demuestre ser tu panel, el navegador recibe un permiso de un solo uso y la cookie solo vale para el panel en marcha (tras cerrarlo hay que volver a abrirlo con `sentinel ui`). 4 pruebas nuevas.
 - **Actualizar con los instaladores aceptaba lo alterado:** `install.sh` rehacía la referencia de integridad (y en Mac se aceptaba entera), y con PIN `install.sh` se detenía a la mitad. Ahora solo se aceptan los archivos que escribe el instalador y, sin el PIN, avisa y termina. 3 pruebas nuevas.
 - **Lista de bloqueos pisada entre el vigilante y la terminal:** un bloqueo podía quedar permanente o perderse. Ahora cada cambio toma un candado, parte de lo último guardado y usa temporales propios por hilo; además, los bloqueos de `iptables` y `firewalld` se reponen tras reiniciar. 3 pruebas nuevas.
 - **Bloqueos con `ufw`:** fallaban con direcciones IPv6 y, al caducar, podían borrar un `deny` puesto por el usuario. Ahora se anteponen (`ufw prepend`), si ya hay una regla tuya sobre esa dirección no se toca y solo se borra la que conserva la marca de Sentinel. 3 pruebas nuevas.
