@@ -368,6 +368,28 @@ udp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:*
                     self.assertFalse(os.path.exists(firewall.pending_path()))
             self.assertFalse(restaurar.called); self.assertEqual(al.emit.call_args[0][2], "prueba_antigua")
 
+    def test_un_perfil_que_abre_un_puerto_restringido_se_sustituye(self):
+        txt = "[ 1] OpenSSH                    ALLOW IN    Anywhere\n[ 2] 80,5432/tcp                ALLOW IN    Anywhere\n"
+        reglas = ufw.parse_rules(txt); reglas[0].update(ports={22}, unknown=False)
+        conf = dict(CONF, restrict=firewall.parse_restrict("22=100.64.0.0/10"))
+        p = firewall.plan(reglas, conf, {"ports": [22], "sessions": []})
+        self.assertEqual([r["id"] for r in p["remove"]], [1]); self.assertEqual([r["id"] for r in p["review"]], [2])
+        self.assertTrue(any("sigue abierta a cualquiera" in ln for ln in firewall.describe(p, "ufw")))
+
+    def test_si_no_se_abre_la_sustituta_la_regla_se_deja(self):
+        txt = "[ 1] 22/tcp                     ALLOW IN    Anywhere\n[ 2] 80/tcp                     ALLOW IN    Anywhere\n[ 3] 443/tcp                    ALLOW IN    Anywhere\n"
+        calls = []
+        def run(cmd, timeout=20):
+            calls.append(cmd)
+            if cmd[:2] == ["ufw", "allow"]:
+                return 1, "ERROR"
+            return 0, txt if cmd[:3] == ["ufw", "status", "numbered"] else ""
+        cfg = core.load_config(); cfg.set("firewall", "restrict", "22=100.64.0.0/10")
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(core, "is_root", return_value=True), mock.patch.object(core, "run", side_effect=run), \
+             mock.patch.object(firewall, "pick", return_value=ufw), mock.patch.object(ufw, "outgoing_allowed", return_value=True), mock.patch.object(firewall, "ssh_ports", return_value={"ports": [22], "sessions": []}):
+            log = firewall.apply(cfg, state_dir=d, conf_dirs=[])
+        self.assertFalse(any(c[:3] == ["ufw", "--force", "delete"] for c in calls)); self.assertTrue(any("se deja" in ln for ln in log))
+
     def test_la_reversion_programada_sin_pendiente_no_toca_nada(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"SENTINEL_STATE": d}):
             os.makedirs(os.path.join(d, "firewall-copia-1"))

@@ -808,7 +808,7 @@
     p.remove.forEach((r) => row("−", "Se cerrará: " + r.label, r.comment || "Permite entrar a cualquiera", "aviso"));
     p.missing.forEach((m) => row("+", "Se abrirá el puerto " + m, "Lo pediste en los ajustes (o es el SSH de este equipo)", "info"));
     (p.missing_from || []).forEach(([po, src]) => row("+", "Se abrirá el puerto " + po + " solo desde " + src, "Limitado a ese origen", "info"));
-    p.review.forEach((r) => row("?", "Revisar a mano: " + r.label, "Permite a un equipo concreto (" + r.from + "): no se toca solo", "info"));
+    p.review.forEach((r) => row("?", "Revisar a mano: " + r.label, (/^anywhere/i.test(r.from) ? "Sigue abierta a cualquiera" : "Permite a un equipo concreto (" + r.from + ")") + ": no se toca sola", "info"));
     if (f.ssh.sessions.length) row("✓", "Sesiones SSH abiertas ahora", f.ssh.sessions.join(", ") + " (se mantienen)", "ok");
     if (!n && !p.review.length) row("✓", "El firewall ya está como lo pediste", "", "ok");
     if (!f.safe) row("!", "El tráfico saliente no está permitido", "No se aplica nada para no cortar tus conexiones SSH de despliegue", "fallo");

@@ -109,6 +109,8 @@ def plan(rules: list[dict], conf: dict, ssh: dict, outgoing_ok: bool = True) -> 
                 remove.append(r)
             else:
                 review.append(r)
+        elif r["port"] is None and ports_of(r) and ports_of(r) <= set(restrict) and r["from"].lower().startswith("anywhere"):
+            remove.append(r)                    # todo lo que abre debe quedar limitado a ciertos orígenes
         elif r["port"] is None and ports_of(r) and ports_of(r) & keep_ports:       # perfil, lista o rango que incluye algo que se queda
             (keep if ports_of(r) <= keep_ports - set(restrict) else review).append(r)
         elif r.get("unknown") and not ports_of(r):                                  # no se sabe qué abre: no se cierra a ciegas
@@ -135,7 +137,8 @@ def describe(p: dict, backend: str = "") -> list[str]:
     L += [f"  • se cerrará  {r['label']}  {r['comment']}".rstrip() for r in p["remove"]] or ["  • no hay reglas que cerrar"]
     L += [f"  • se abrirá   {m}/tcp" for m in p["missing"]]
     L += [f"  • se abrirá   {po}/tcp solo desde {src}" for po, src in p.get("missing_from", [])]
-    L += [f"  • revisar a mano (permite a un equipo concreto): {r['label']} desde {r['from']}" for r in p["review"]]
+    motivo = lambda r: "sigue abierta a cualquiera" if r["from"].lower().startswith("anywhere") else "permite a un equipo concreto"
+    L += [f"  • revisar a mano ({motivo(r)}): {r['label']} desde {r['from']}" for r in p["review"]]
     if not p["safe"]:
         L.append("  ! El tráfico saliente no está permitido por defecto: no se aplica nada para no cortar tus despliegues por SSH.")
     return L
@@ -363,7 +366,9 @@ def apply(cfg=None, harden: bool = False, state_dir: str | None = None, conf_dir
         rc, out = be.allow(port, "tcp", src)
         log.append(f"abrir {port} solo desde {src}: {'ok' if rc == 0 else out.strip()}")
         sin_abrir += [port] if rc != 0 else []
-    for r, rc, out in be.delete_all(p["remove"]):
+    cerrar = [r for r in p["remove"] if not ports_of(r) & set(sin_abrir)]          # sin su sustituta abierta, la regla vieja se deja
+    log += [f"se deja {r['label']}: no se pudo abrir lo que la sustituye" for r in p["remove"] if r not in cerrar]
+    for r, rc, out in be.delete_all(cerrar):
         log.append(f"cerrar {r['label']}: {'ok' if rc == 0 else out.strip()}")
     after, _ = be.rules()
     still = {p for r in after if r["action"] in ("ALLOW", "LIMIT") for p in ports_of(r)}
