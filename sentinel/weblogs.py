@@ -21,6 +21,15 @@ RCE = re.compile(r"\$\{jndi:|\$%7bjndi|\$\{\$\{|;\s*(?:wget|curl)\s|\|\s*(?:sh|b
 XSS = re.compile(r"<script|%3cscript|javascript:|onerror\s*=|onload\s*=|<svg[^>]*on\w+=")
 SONDEO = re.compile(r"/wp-login\.php|/xmlrpc\.php|/wp-admin|/phpmyadmin|/pma/|/adminer|/manager/html|/cgi-bin/|/vendor/phpunit|/actuator|/solr/|/jenkins|/console|/boaform|/hnap1|/remote/login|/owa/|/ecp/")
 LOGIN = re.compile(r"login|signin|sign-in|wp-login|xmlrpc|/auth|/session|/token|password")
+FORMULARIO = re.compile(r"login|signin|sign-in|wp-login|xmlrpc|password")      # al fallar suelen volver a mostrar la página (200)
+RECHAZO = (400, 401, 403, 422, 429)
+
+
+def _acceso_fallido(path: str, status: int) -> bool:
+    """¿Esa petición de inicio de sesión salió mal? Las que funcionan (201, 204, redirecciones, o 200 en una API de sesión o «token») no cuentan."""
+    return status in RECHAZO or (status == 200 and bool(FORMULARIO.search(path.split("?")[0])))
+
+
 ESCANERES = re.compile(r"sqlmap|nikto|nmap|masscan|zgrab|dirbuster|gobuster|wpscan|nuclei|acunetix|nessus|openvas|havij|hydra|fuzz faster|ffuf|feroxbuster|burp|w3af|netsparker|metasploit|jaeles", re.I)
 
 
@@ -50,7 +59,7 @@ def classify(r: dict) -> list[str]:
         out.append("web_escaner")
     if SONDEO.search(p) and st in (401, 403, 404, 405, 301, 302) and r["method"] == "GET":
         out.append("web_sondeo")
-    if r["method"] == "POST" and LOGIN.search(p):
+    if r["method"] == "POST" and LOGIN.search(p) and _acceso_fallido(p, st):
         out.append("web_login")
     if st == 404 and not out:
         out.append("web_404")

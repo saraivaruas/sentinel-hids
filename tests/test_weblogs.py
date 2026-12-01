@@ -102,6 +102,19 @@ class ExplicacionTests(unittest.TestCase):
             self.assertTrue(t["nombre"] and t["nino"] and t["sirve"] and t["peligro"], k)
 
 
+class AccesosCorrectosTests(unittest.TestCase):
+    def tipos(self, ruta, estado):
+        return weblogs.classify(weblogs.parse(f'203.0.113.9 - - [01/Dec/2026:10:00:00 -0300] "POST {ruta} HTTP/1.1" {estado} 10 "-" "Mozilla"'))
+
+    def test_usar_la_sesion_con_exito_no_es_fuerza_bruta(self):
+        for ruta, estado in (("/api/auth/refresh", 200), ("/api/session", 200), ("/oauth/token", 200), ("/auth/callback", 204), ("/api/sessions", 201), ("/login", 302), ("/wp-login.php", 302), ("/api/auth", 500)):
+            self.assertNotIn("web_login", self.tipos(ruta, estado), (ruta, estado))
+
+    def test_los_intentos_rechazados_se_siguen_contando(self):
+        for ruta, estado in (("/api/auth", 401), ("/api/session", 403), ("/oauth/token", 400), ("/api/login", 422), ("/auth", 429), ("/login", 200), ("/wp-login.php", 200), ("/xmlrpc.php", 200)):
+            self.assertIn("web_login", self.tipos(ruta, estado), (ruta, estado))
+
+
 class UsuarioConEspaciosTests(unittest.TestCase):
     def test_un_usuario_con_espacios_o_corchetes_no_esconde_la_linea(self):
         for usuario in ("-", "ana", "juan perez", '""', "x [01/Jan/2026:00:00:00 +0000] y", "a\\\"b c"):
