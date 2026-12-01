@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Corregido
+- **Un destinatario con salto de línea dejaba la configuración ilegible.** Ahora ningún ajuste acepta saltos de línea ni caracteres de control. 1 prueba nueva.
 - **«Esto es normal» podía autorizar más de lo que se veía:** un proceso llamado `x,sshd` o con saltos de línea añadía varias entradas, o ajustes, a la configuración. Ahora solo se acepta un valor válido, sin comas ni saltos. 2 pruebas nuevas.
 - Una regla tuya de `ufw` con `log` sobre una dirección ahora también se reconoce y no se toca.
 - **Bloqueo con `ufw` que quedaba para siempre:** si `ufw` no respondía al caducar, se olvidaba el bloqueo pero la regla seguía. Ahora se reintenta. 1 prueba nueva.
