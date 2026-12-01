@@ -558,6 +558,7 @@ def cmd_smtp(a) -> int:
     para = a.para if a.para is not None else (",".join(s["to"]) or (input("Destinatarios, separados por coma: ").strip() if sys.stdin.isatty() else ""))
     if any(h in v["host"] for h in ("gmail.com", "googlemail.com")):
         clave = clave.replace(" ", "")                           # Google las muestra en grupos de 4 con espacios: no son parte de la contraseña
+    habia = mailer.password_present()
     try:
         for k in ("host", "port", "security", "user", "sender"):
             core.set_setting("smtp", k, str(v[k]))
@@ -567,6 +568,8 @@ def cmd_smtp(a) -> int:
             mailer.set_password(clave)
     except (ValueError, OSError) as e:
         print("No se guardó:", e, file=sys.stderr); return 1
+    if habia and not mailer.password_present():
+        print("La contraseña anterior se borró porque cambió el servidor (o el cifrado): vuelve a escribirla.")
     print("Guardado. Probando el envío…")
     _reiniciar_monitor_autorizado()
     ok, msg = mailer.test(core.load_config())

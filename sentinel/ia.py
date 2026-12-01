@@ -102,6 +102,12 @@ def set_clave(valor: str) -> None:
     os.replace(tmp, p)
 
 
+def destino(cfg) -> str:
+    """A qué dirección se enviaría la clave de la API."""
+    s = settings(cfg)
+    return (s["api_url"] or PROVEEDORES.get(s["proveedor"], "")).strip().lower()
+
+
 def quitar_clave() -> None:
     try:
         os.remove(key_path())

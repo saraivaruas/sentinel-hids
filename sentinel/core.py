@@ -308,6 +308,7 @@ def set_setting(section: str, key: str, value: str, path: str | None = None) -> 
     if ok is None or any(ord(c) < 32 or ord(c) == 127 for c in value) or not ok(value):      # un salto de línea dejaría el archivo ilegible
         raise ValueError(f"ajuste no permitido: {section}.{key} = {value!r}")
     path = path or conf_path()
+    antes = load_config(path) if path == conf_path() else None
     txt = open(path, encoding="utf-8").read() if os.path.exists(path) else ""
     m = re.search(rf"^\[{section}\]\s*$", txt, re.M)
     if not m:
@@ -321,6 +322,21 @@ def set_setting(section: str, key: str, value: str, path: str | None = None) -> 
         txt = txt[:m.end()] + sec + txt[stop:]
     with open(path, "w", encoding="utf-8") as f:
         f.write(txt)
+    if antes is not None:
+        _olvidar_secretos(section, antes, load_config(path))
+
+
+def _olvidar_secretos(section: str, antes, despues) -> None:
+    """La contraseña del correo y la clave de la IA se guardaron para un servidor: si cambia, se borran y hay que volver a escribirlas."""
+    if section == "smtp":
+        a, d = (antes.get("smtp", "host", fallback="").strip().lower(), antes.get("smtp", "security", fallback="")), (despues.get("smtp", "host", fallback="").strip().lower(), despues.get("smtp", "security", fallback=""))
+        if a[0] and (a[0] != d[0] or (d[1] == "none" != a[1])):            # otro servidor, o pasar a enviar sin cifrado
+            from . import mailer
+            mailer.clear_password()
+    elif section == "ia":
+        from . import ia
+        if ia.destino(antes) != ia.destino(despues):
+            ia.quitar_clave()
 
 
 # ---- horas de silencio y eventos resueltos
