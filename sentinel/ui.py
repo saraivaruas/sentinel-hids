@@ -1,13 +1,16 @@
 """Panel gráfico de Sentinel: aplicación web local (solo 127.0.0.1) con llave de acceso. Sin internet ni dependencias externas.
 
-Seguridad: escucha solo en loopback; exige la llave (cookie SameSite=Strict); valida Host y Origin (anti DNS-rebinding y CSRF); CSP estricta;
+Seguridad: escucha solo en loopback; exige una cookie (SameSite=Strict) que solo vale para el panel que está corriendo; la llave del usuario nunca se
+pasa al navegador (va un permiso de un solo uso) ni a un puerto que no demuestre ser su panel; valida Host y Origin (anti DNS-rebinding y CSRF); CSP estricta;
 los textos de los eventos (que pueden venir de un atacante) se muestran siempre como texto, nunca como HTML. Las acciones son una lista cerrada
 y las que necesitan permisos de administrador pasan por pkexec (la ventana de clave del sistema)."""
 from __future__ import annotations
 
 import collections
 import glob
+import hashlib
 import hmac
+import http.client
 import http.server
 import ipaddress
 import json
@@ -50,6 +53,34 @@ def load_token() -> str:
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(t)
     return t
+
+
+PERMISO_SEGUNDOS = 120
+SESION_ENV = "SENTINEL_UI_SESION"          # solo para que el reinicio tras actualizar no cierre la ventana abierta
+
+
+def _firmar(token: str, texto: str) -> str:
+    return hmac.new(token.encode(), texto.encode(), hashlib.sha256).hexdigest()
+
+
+def enlace(port: int, token: str) -> str:
+    """La dirección que se le pasa al navegador. Lleva un permiso de un solo uso que caduca: lo que se pasa a un programa lo ve cualquier usuario del equipo."""
+    vence, azar = int(time.time()) + PERMISO_SEGUNDOS, secrets.token_hex(16)
+    return f"http://127.0.0.1:{port}/?b={vence}.{azar}.{_firmar(token, f'permiso:{port}:{vence}:{azar}')}"
+
+
+def es_mi_panel(port: int, token: str) -> bool:
+    """¿Quien escucha en ese puerto conoce la llave de este usuario? Se le pide demostrarlo sin enviársela."""
+    azar = secrets.token_hex(16)
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
+    try:
+        c.request("GET", f"/saludo?n={azar}", headers={"Host": f"127.0.0.1:{port}"})
+        r = c.getresponse()
+        return r.status == 200 and hmac.compare_digest(r.read(200), _firmar(token, f"saludo:{port}:{azar}").encode())
+    except (OSError, http.client.HTTPException):
+        return False
+    finally:
+        c.close()
 
 
 class Data:
@@ -550,7 +581,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return m.group(1) if m else ""
 
     def _authed(self) -> bool:
-        return hmac.compare_digest(self._token(), self.server.token)
+        return hmac.compare_digest(self._token(), self.server.sesion)
 
     def _send(self, code: int, body: bytes, ctype: str, extra: dict | None = None) -> None:
         self.send_response(code)
@@ -578,9 +609,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._deny("Host no permitido.")
         u = urllib.parse.urlparse(self.path)
         q = urllib.parse.parse_qs(u.query)
-        t = (q.get("t") or [""])[0]
-        if t and hmac.compare_digest(t, self.server.token):      # primera visita desde el lanzador: guarda la llave en una cookie y limpia la URL
-            return self._send(302, b"", "text/plain", {"Location": "/", "Set-Cookie": f"sentinel_t={t}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000"})
+        if u.path == "/saludo":          # antes de abrir el navegador, «sentinel ui» comprueba que el puerto lo tiene su panel
+            n = (q.get("n") or [""])[0]
+            if not re.fullmatch(r"[0-9a-f]{32}", n):
+                return self._deny()
+            return self._send(200, _firmar(self.server.token, f"saludo:{self.server.server_address[1]}:{n}").encode(), "text/plain")
+        t, b = (q.get("t") or [""])[0], (q.get("b") or [""])[0]
+        if (t and hmac.compare_digest(t.encode(), self.server.token.encode())) or (b and self.server.usar_permiso(b)):      # primera visita: pone la cookie y limpia la URL
+            return self._send(302, b"", "text/plain", {"Location": "/", "Set-Cookie": f"sentinel_t={self.server.sesion}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000"})
         if not self._authed():
             return self._deny()
         d: Data = self.server.data
@@ -705,7 +741,26 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
     def __init__(self, port: int, token: str, data: Data):
         super().__init__(("127.0.0.1", port), Handler)
         self.token, self.data = token, data
+        # la cookie es de este panel y no la llave: si otro programa la ve (las cookies no distinguen puertos), no sirve para el siguiente
+        self.sesion = os.environ.pop(SESION_ENV, "") or secrets.token_urlsafe(32)
+        self._usados: dict = {}
+        self._turno = threading.Lock()
         self.restart_enabled = True
+
+    def usar_permiso(self, permiso: str) -> bool:
+        m = re.fullmatch(r"(\d{1,12})\.([0-9a-f]{32})\.([0-9a-f]{64})", permiso)
+        if not m:
+            return False
+        vence, azar, firma = int(m.group(1)), m.group(2), m.group(3)
+        ahora = time.time()
+        if not ahora <= vence <= ahora + PERMISO_SEGUNDOS + 5 or not hmac.compare_digest(firma, _firmar(self.token, f"permiso:{self.server_address[1]}:{vence}:{azar}")):
+            return False
+        with self._turno:
+            self._usados = {a: v for a, v in self._usados.items() if v >= ahora}
+            if azar in self._usados:
+                return False
+            self._usados[azar] = vence
+            return True
 
     def schedule_restart(self) -> None:
         """Tras actualizar, el panel vuelve a lanzarse a sí mismo (mismo puerto) para usar la versión nueva."""
@@ -715,6 +770,7 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
         def go():
             try:
                 self.server_close()
+                os.environ[SESION_ENV] = self.sesion
                 os.execv(binp, [binp, "ui", "--sin-abrir", "--port", str(port)])
             except OSError:
                 os._exit(0)
@@ -758,17 +814,19 @@ def watch_updates(srv, every: float = 20.0, core_file: str | None = None) -> Non
 
 def run_ui(port: int = DEFAULT_PORT, open_browser: bool = True, cfg=None) -> int:
     token = load_token()
-    url = f"http://127.0.0.1:{port}/?t={token}"
     try:
         srv = Server(port, token, Data(cfg))
     except OSError:
+        if not es_mi_panel(port, token):
+            print(f"El puerto {port} lo usa un programa que no es tu panel de Sentinel (o un panel de una versión anterior: ciérralo y repite). No se abre el navegador; puedes elegir otro con --port.")
+            return 1
         print(f"El panel ya está abierto en el puerto {port}.")
         if open_browser:
-            open_window(url)
+            open_window(enlace(port, token))
         return 0
     print(f"Panel de Sentinel en http://127.0.0.1:{port}/  (solo este equipo). Ctrl+C para cerrar.")
     if open_browser:
-        threading.Timer(0.6, open_window, args=(url,)).start()
+        threading.Timer(0.6, lambda: open_window(enlace(port, token))).start()
     watch_updates(srv)
     try:
         srv.serve_forever()

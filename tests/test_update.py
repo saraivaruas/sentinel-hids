@@ -172,7 +172,7 @@ class UiUpdateTests(unittest.TestCase):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         h = {"Host": f"127.0.0.1:{self.port}", "Content-Type": "application/json"}
         if cookie:
-            h["Cookie"] = f"sentinel_t={self.token}"
+            h["Cookie"] = f"sentinel_t={self.srv.sesion}"
         c.request(method, path, body=json.dumps(body) if body is not None else None, headers=h)
         r = c.getresponse(); raw = r.read()
         try:

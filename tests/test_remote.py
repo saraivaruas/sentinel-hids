@@ -94,7 +94,7 @@ class ResumenYApiTests(unittest.TestCase):
                 threading.Thread(target=srv.serve_forever, daemon=True).start()
                 def call(method, body=None):
                     c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
-                    c.request(method, "/api/servers", body=json.dumps(body) if body else None, headers={"Host": f"127.0.0.1:{port}", "Cookie": f"sentinel_t={tok}", "Content-Type": "application/json"})
+                    c.request(method, "/api/servers", body=json.dumps(body) if body else None, headers={"Host": f"127.0.0.1:{port}", "Cookie": f"sentinel_t={srv.sesion}", "Content-Type": "application/json"})
                     r = c.getresponse(); return r.status, json.loads(r.read())
                 self.assertEqual(call("GET")[1]["servers"], [])
                 self.assertTrue(call("POST", {"op": "add", "name": "Prod", "target": "deploy@10.0.0.5"})[1]["ok"])

@@ -3,6 +3,7 @@
 
 Se ejecuta como el usuario del equipo (no como root), con Sentinel ya instalado (la CI `mac-instalar`).
 """
+import http.client
 import json
 import os
 import subprocess
@@ -30,10 +31,16 @@ def main() -> int:
         time.sleep(5)
         token = ui.load_token()
         base = f"http://127.0.0.1:{PUERTO}"
+        comprobar("«sentinel ui» reconoce su propio panel", ui.es_mi_panel(PUERTO, token))
+        c = http.client.HTTPConnection("127.0.0.1", PUERTO, timeout=30)
+        c.request("GET", ui.enlace(PUERTO, token)[len(base):])
+        cookie = (c.getresponse().getheader("Set-Cookie") or "").split(";")[0]
+        c.close()
+        comprobar("el permiso de un solo uso abre la sesión", cookie.startswith("sentinel_t="))
 
         def pedir(ruta, cuerpo=None):
             req = urllib.request.Request(base + ruta, data=None if cuerpo is None else json.dumps(cuerpo).encode(),
-                                         headers={"Cookie": f"sentinel_t={token}", "Content-Type": "application/json"})
+                                         headers={"Cookie": cookie, "Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=120) as r:
                 return json.loads(r.read())
         for p in PAGINAS:

@@ -138,7 +138,7 @@ La captura de paquetes se verificó con tráfico real en un contenedor (`tools/p
 
 ## Panel gráfico
 
-Se abre desde el menú de aplicaciones («Sentinel») o con `sentinel ui`, como una ventana de aplicación. Funciona sin internet: es una página local que solo escucha en `127.0.0.1` y exige una llave que se guarda en `~/.config/sentinel/ui_token`.
+Se abre desde el menú de aplicaciones («Sentinel») o con `sentinel ui`, como una ventana de aplicación. Funciona sin internet: es una página local que solo escucha en `127.0.0.1` y exige una llave que se guarda en `~/.config/sentinel/ui_token`. Al navegador no se le pasa la llave sino un permiso de un solo uso; si cierras y vuelves a abrir el panel, ábrelo de nuevo con `sentinel ui`.
 
 - **Resumen:** estado de la protección (Protegido, Para revisar, Requiere atención, Posible intrusión), eventos por gravedad, actividad de 24 horas, servicios, IPs más activas y eventos recientes en vivo.
 - **Eventos:** historial con filtros por gravedad (con conteo), módulo, período y búsqueda; cada fila se abre para ver sus datos.

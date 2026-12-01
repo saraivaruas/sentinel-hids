@@ -33,7 +33,7 @@ class UiIntelTests(unittest.TestCase):
 
     def get(self, path, cookie=True):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
-        c.request("GET", path, headers={"Host": f"127.0.0.1:{self.port}", **({"Cookie": f"sentinel_t={self.token}"} if cookie else {})})
+        c.request("GET", path, headers={"Host": f"127.0.0.1:{self.port}", **({"Cookie": f"sentinel_t={self.srv.sesion}"} if cookie else {})})
         r = c.getresponse(); raw = r.read()
         try:
             return r.status, json.loads(raw or b"null")

@@ -1,9 +1,12 @@
 import http.client
+import io
 import json
 import os
+import socket
 import threading
 import time
 import unittest
+from contextlib import redirect_stdout
 from unittest import mock
 
 from helpers import Env, core
@@ -29,7 +32,7 @@ class UiTests(unittest.TestCase):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
         h = {"Host": host or f"127.0.0.1:{self.port}"}
         if cookie:
-            h["Cookie"] = f"sentinel_t={self.token}"
+            h["Cookie"] = f"sentinel_t={self.srv.sesion}"
         h.update(headers or {})
         c.request(method, path, body=body, headers=h)
         r = c.getresponse()
@@ -45,6 +48,42 @@ class UiTests(unittest.TestCase):
         st, h, _ = self.req("GET", f"/?t={self.token}", cookie=False)
         self.assertEqual(st, 302); self.assertIn("HttpOnly", h["Set-Cookie"]); self.assertIn("SameSite=Strict", h["Set-Cookie"])
         self.assertEqual(self.req("GET", "/?t=mala", cookie=False)[0], 403)
+
+    def test_el_navegador_recibe_un_permiso_de_un_solo_uso_y_no_la_llave(self):
+        url = ui.enlace(self.port, self.token)
+        self.assertNotIn(self.token, url)
+        ruta = url[url.index("/?b="):]
+        st, h, _ = self.req("GET", ruta, cookie=False)
+        self.assertEqual(st, 302); self.assertNotIn(self.token, h["Set-Cookie"]); self.assertIn(self.srv.sesion, h["Set-Cookie"])
+        self.assertEqual(self.req("GET", ruta, cookie=False)[0], 403)                              # ya se usó
+        self.assertEqual(self.req("GET", "/api/overview", headers={"Cookie": f"sentinel_t={self.token}"}, cookie=False)[0], 403)
+
+    def test_un_permiso_caducado_alterado_o_de_otro_puerto_no_vale(self):
+        with mock.patch.object(ui.time, "time", return_value=time.time() - 3600):
+            viejo = ui.enlace(self.port, self.token)
+        otro_puerto, otra_llave = ui.enlace(self.port + 1, self.token), ui.enlace(self.port, "x" * 43)
+        bueno = ui.enlace(self.port, self.token)
+        alterado = bueno[:-1] + ("0" if bueno[-1] != "0" else "1")
+        for url in (viejo, otro_puerto, otra_llave, alterado):
+            self.assertEqual(self.req("GET", url[url.index("/?b="):], cookie=False)[0], 403, url)
+
+    def test_otro_panel_no_acepta_la_cookie_de_este(self):
+        otro = ui.Server(0, self.token, self.srv.data); self.addCleanup(otro.server_close)
+        self.assertNotEqual(otro.sesion, self.srv.sesion)
+
+    def test_solo_se_abre_el_navegador_si_el_puerto_es_del_panel_propio(self):
+        self.assertTrue(ui.es_mi_panel(self.port, self.token))
+        self.assertFalse(ui.es_mi_panel(self.port, "otra-llave-" * 4))
+        ajeno = socket.socket(); ajeno.bind(("127.0.0.1", 0)); ajeno.listen(); self.addCleanup(ajeno.close)
+        recibido = []
+        def responder():
+            c, _ = ajeno.accept()
+            recibido.append(c.recv(4000)); c.sendall(b"HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nsi"); c.close()
+        h = threading.Thread(target=responder, daemon=True); h.start()
+        with mock.patch.object(ui, "open_window") as abrir, redirect_stdout(io.StringIO()) as salida:
+            self.assertEqual(ui.run_ui(ajeno.getsockname()[1], True, self.e.cfg), 1)
+        h.join(5)
+        self.assertFalse(abrir.called); self.assertIn("no es tu panel", salida.getvalue()); self.assertNotIn(self.token.encode(), recibido[0])
 
     def test_host_falso_es_rechazado(self):
         """Anti DNS-rebinding: una página externa que apunta a 127.0.0.1 trae otro Host."""
