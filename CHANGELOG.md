@@ -6,7 +6,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [2.12.4] - 2026-12-01
 
-Versión para que la página «Endurecimiento» muestre el estado real de cada equipo.
+Corrige cuatro fallos graves de seguridad y hace que la página «Endurecimiento» muestre el estado real de cada equipo. Se recomienda actualizar. La ficha del programa lo anuncia.
 
 ### Seguridad
 - **Bloqueos y alertas fabricados desde el registro:** un texto preparado podía hacer bloquear una dirección ajena, inventar avisos o no contar los intentos del atacante. SSH se atiende solo si lo escribe `sshd` como administrador, los bloqueos del cortafuegos solo si los anota el kernel, y la dirección es la que añade `sshd` al final de la línea. 6 pruebas nuevas.
