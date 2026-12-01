@@ -10,6 +10,7 @@ Versión para que la página «Endurecimiento» muestre el estado real de cada e
 
 ### Seguridad
 - **Bloqueos y alertas fabricados desde el registro:** un texto preparado podía hacer bloquear una dirección ajena, inventar avisos o no contar los intentos del atacante. SSH se atiende solo si lo escribe `sshd` como administrador, los bloqueos del cortafuegos solo si los anota el kernel, y la dirección es la que añade `sshd` al final de la línea. 6 pruebas nuevas.
+- **Vigilante ciego por un nombre raro:** un solo archivo o proceso cuyo nombre no fuera UTF-8, que puede crear cualquier cuenta, rompía los avisos, las revisiones y la vigilancia en vivo, y el monitor se reiniciaba una y otra vez. Ahora se registran con los bytes escapados (`\udcff`) y todo sigue funcionando. 6 pruebas nuevas.
 
 ### Corregido
 - **Endurecimiento, SSH «pendiente» para siempre:** la medida leía el archivo principal antes que los incluidos. En Ubuntu, con `Include` arriba y `X11Forwarding yes` más abajo, seguía pendiente aunque SSH ya usara `no`. Ahora la configuración se lee en el mismo orden que `sshd` (gana el primer valor y los bloques `Match` no cuentan). Si el `Include` falta, los archivos sueltos ya no se dan por buenos. 5 pruebas nuevas.
