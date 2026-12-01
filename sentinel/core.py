@@ -305,7 +305,7 @@ EDITABLE = {
 def set_setting(section: str, key: str, value: str, path: str | None = None) -> None:
     """Cambia un valor de sentinel.conf (solo los de EDITABLE, validados) sin tocar el resto del archivo."""
     ok = EDITABLE.get((section, key))
-    if ok is None or not ok(value):
+    if ok is None or any(ord(c) < 32 or ord(c) == 127 for c in value) or not ok(value):      # un salto de línea dejaría el archivo ilegible
         raise ValueError(f"ajuste no permitido: {section}.{key} = {value!r}")
     path = path or conf_path()
     txt = open(path, encoding="utf-8").read() if os.path.exists(path) else ""
