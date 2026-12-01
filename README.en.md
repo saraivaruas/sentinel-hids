@@ -6,7 +6,7 @@
 ![Linux](https://img.shields.io/badge/platform-Linux-lightgrey)
 ![Zero Python dependencies](https://img.shields.io/badge/python%20dependencies-0-brightgreen)
 
-**Sentinel** is an open-source **host-based intrusion detection system (HIDS)** for Linux. It watches **file integrity**, finds **web shells and reverse shells**, **SSH/sudo brute force**, **port scans** and **suspicious processes**, runs **honeypot** decoy ports, temporarily **blocks attackers**, and warns you with **pop-up alert windows** and a local **graphical dashboard**. The engine uses only the Python standard library (no third-party packages); the corner pop-up and the tray icon use GTK (PyGObject) if your system has it, otherwise alerts fall back to `notify-send`. 🇪🇸 [Versión en español](README.md).
+**Sentinel** is an open-source **host-based intrusion detection system (HIDS)** for Linux. It watches **file integrity**, finds **web shells and reverse shells**, **SSH/sudo brute force**, **port scans** and **suspicious processes**, runs **honeypot** decoy ports, temporarily **blocks attackers**, and warns you with **pop-up alert windows** and a local **graphical dashboard**. The engine uses only the Python standard library (no third-party packages); the corner pop-up and the tray icon use GTK (PyGObject) if your system has it, otherwise alerts fall back to `notify-send`. 🇪🇸 [Versión en español](README.md). 🍎 On a Mac? There is a [macOS version in testing](#install-on-macos-new-in-testing).
 
 ![Sentinel dashboard](docs/panel-resumen-oscuro.png)
 
@@ -113,18 +113,144 @@ Limits, on purpose:
 - IPs, users, the host name, personal paths and keys are masked before they are handed over (`--sin-ocultar` to see them). What Claude reads travels to its provider.
 - Claude doesn't watch on its own: it checks when you ask. Continuous monitoring and alerts remain Sentinel's job.
 
+## Where to get it
+
+| Route | What it installs | Status |
+| --- | --- | --- |
+| **APT** (Debian, Ubuntu, Mint…) | Everything: engine, dashboard, timers. Signed repository; the repository's `LEEME.txt` has the 4 installation lines. | Ready (`tools/crear-repo-apt.sh`) |
+| **Snap** (`sentinel-hids`, *classic*) | Everything, with the snap's services. Requires Canonical's approval for *classic*. | Built and tested in CI |
+| **Flatpak** | Only the dashboard, read-only (the engine needs root and Flatpak doesn't allow it). | Built in CI |
+
+Each change is tested by installing, upgrading, removing and purging the `.deb` on Debian 12, Ubuntu 22.04 and Ubuntu 24.04 (`tests/paquete/probar.sh`). Steps to publish to each store (in Spanish): [`packaging/PUBLICAR.md`](packaging/PUBLICAR.md).
+
 ## Install (dependencies are installed for you)
 
+Sentinel's engine uses no external Python libraries. What it does need from the system (inotify, notifications, polkit, a blocking engine…) **is installed for you**. There are four ways:
+
+**0. Windowed installer (the most convenient on a desktop).** Double-click `install-gui.sh` (or "Install Sentinel") or run `./install-gui.sh`. A welcome window appears, then one to choose options, the **system authorization window** (where you type your admin password), a progress bar and, at the end, a test alert window and the question of whether to open the dashboard. If something fails it shows the details; if you cancel the authorization nothing changes.
+
+**1. `.deb` package (Ubuntu, Debian, Mint…) — the simplest.** `apt` resolves and downloads the dependencies:
+
 ```bash
-# Debian/Ubuntu: download the .deb from https://github.com/saraivaruas/sentinel-hids/releases/latest
-sudo apt install ./sentinel_*_all.deb         # apt pulls every dependency
-sudo ./install.sh                             # Ubuntu/Debian, Fedora/RHEL, Arch, openSUSE (add --dry-run to preview)
-./install-gui.sh                              # guided installer with windows (asks for admin authorization in a dialog)
+# Download the .deb from https://github.com/saraivaruas/sentinel-hids/releases/latest
+sudo apt install ./sentinel_*_all.deb
 ```
 
-Then: `sentinel status`, `sentinel test` (an alert window should pop up), `sentinel audit`, `sentinel ui` (dashboard).
+**2. Installer (Ubuntu/Debian, Fedora/RHEL, Arch, openSUSE).** It detects the distribution, works out what is missing, installs it with `apt`, `dnf`, `pacman` or `zypper`, and then installs Sentinel:
+
+```bash
+sudo ./install.sh --dry-run      # first see what it would do, without changing anything
+sudo ./install.sh                # installs dependencies + Sentinel, removes v1 (backup in /root/sentinel-v1-respaldo) and starts it
+```
+
+**3. Download and install in one step**, from any server where you publish the `.tar.gz` (it checks the fingerprint before installing; without a fingerprint it doesn't install):
+
+```bash
+sudo SENTINEL_URL=https://your-server/sentinel-<version>.tar.gz SENTINEL_SHA256=<fingerprint> bash get-sentinel.sh
+```
+
+After installing: `sentinel status`, `sentinel test` (a notification should appear), `sentinel audit` and `sentinel ui` (dashboard).
+
+| Package | Installed if missing | What for |
+|---|---|---|
+| python3 (≥ 3.8), systemd, procps, iproute2, util-linux | always | base |
+| inotify-tools | yes | live file watching |
+| libnotify, polkit | yes | desktop alerts and dashboard actions that ask for your password |
+| logrotate | yes | log rotation |
+| ufw / firewalld / iptables | only if there is no blocking engine | block attackers (installed, **not** enabled) |
+| lynis | yes (where available) | weekly report |
+| CrowdSec | no (optional, [official instructions](https://docs.crowdsec.net/)) | collaborative blocking; if active, Sentinel prefers it |
+
+Blocking engine (`[ban] backend = auto`): CrowdSec → firewalld → ufw (active) → iptables. All with expiry (24 h).
+
+Installer options: `--sin-dependencias` (skip dependencies), `--sin-limpiar` (don't touch v1).
+Uninstall: `sudo apt purge sentinel` or `sudo ./uninstall.sh` (`--todo` also deletes logs and baselines).
+Build a release (package + tarball + fingerprints): `packaging/make-release.sh` → `dist/`.
 
 Requires Python ≥ 3.8 and systemd. Tested in CI on Ubuntu 22.04 and 24.04.
+
+## Install on macOS (new, in testing)
+
+The Mac version passes automated tests on macOS 26 (Tahoe) and 15 (Sequoia), Apple Silicon and Intel, **but it has not yet been used on a Mac with a screen**. Try it first on a non-critical machine.
+
+It is not in the Releases yet: it is installed from the `main` branch, with an administrator account.
+
+```bash
+xcode-select --install                     # once: Python 3, git and the icon compiler
+cd ~
+git clone https://github.com/saraivaruas/sentinel-hids.git
+cd sentinel-hids
+./install-mac.sh --dry-run                 # shows what it would do, without changing anything
+sudo ./install-mac.sh                      # installs and starts
+```
+
+Check with `sentinel status` and `sudo sentinel test`. The dashboard opens with `sentinel ui` or with the **Sentinel** app (Applications folder); a shield with the status stays in the menu bar. For it to read all folders, give "Full Disk Access" to the program the installer names (System Settings > Privacy & Security).
+
+- **Update:** `cd ~/sentinel-hids && git pull && sudo ./install-mac.sh`
+- **Uninstall:** `sudo /opt/sentinel/uninstall-mac.sh` (`--todo` also deletes configuration and logs)
+- **What differs from Linux:** it uses `launchd`, and `pf` for blocking and for the port firewall (try it first with `sudo sentinel firewall aplicar --probar 120`: it can cut screen or file sharing if you don't allow them), plus Mac-specific hardening measures. The PIN warns if someone stops Sentinel, but macOS does not allow preventing it.
+- **`.pkg` installer:** it is built on a Mac with `./packaging/macos/build-pkg.sh` and ships its own Python. Building it needs the release public key in `packaging/release-key.asc` (`SENTINEL_SIN_CLAVE=1` builds a test one, which updates without requiring a signature). It is not yet signed with an Apple certificate or published, so macOS will warn when opening it.
+
+The status of each feature is in the [roadmap](ROADMAP.md) (in Spanish).
+
+## Daily use
+
+The command-line verbs are in Spanish, because the project started in Chile: `aplicar` = apply, `senuelos` = decoys, `endurecer` = harden.
+
+| Command | What for |
+|---|---|
+| `sentinel status` | services, heartbeat, baseline, blocks and latest events |
+| `sentinel events --min medium --horas 48` | see events |
+| `sentinel scan [--deep]` | scan now (exit code 0 clean, 1 medium, 2 high or critical) |
+| `sentinel baseline accept [paths]` | accept a legitimate change as the new baseline |
+| `sentinel trabajo iniciar [--horas 4]` / `terminar` | while you make changes, they are accepted without alerting (asks for the PIN, expires by itself) |
+| `sentinel excepciones [claude]` | see trusted programs and folders, or add Claude |
+| `sentinel historial [borrar]` | see or delete events, attackers and reports |
+| `sentinel bans` / `sentinel bans unban IP` | see or remove blocks |
+| `sentinel allow ip 203.0.113.7` | allow-list (`ip`, `proc`, `port`, `path`) |
+| `sentinel audit` | security posture |
+| `sentinel ui` | opens the dashboard |
+| `sentinel report --lynis` | HTML report (weekly, automatic) with the Lynis index |
+| `sentinel equipo [--enviar] [--rapido]` | full host review with a report; `--aceptar` accepts account and persistence changes as the new baseline (asks for the PIN) |
+| `sentinel smtp estado\|configurar\|importar\|probar\|quitar` | e-mail by SMTP for alerts and reports |
+| `sentinel equipo --horario 08:00,16:00,23:00` | changes the hours of the host report (asks for the PIN) |
+| `sentinel requisitos [--instalar]` | what Sentinel needs and what your host has (✔/✖); offers to install what is missing |
+| `sentinel endurecer plan\|aplicar\|revertir [--perfil basico\|recomendado\|estricto]` | guided, reversible hardening |
+| `sentinel identidad estado` | MAC and IP in use, whether the host name is sent, and other programs that change them |
+| `sudo sentinel identidad activar --cada 2\|desactivar` | changes MAC and IP every so many hours (off by default) |
+| `sudo sentinel discrecion` | what gives this host away on the network: name, announcements, ports and ping (read-only) |
+| `sudo sentinel discrecion aplicar\|revertir [--solo nombre,anuncios,ping]` | discreet mode: don't send the name, turn off system announcements and don't answer ping · undo it |
+| `sudo sentinel identidad retirar\|devolver` | removes scripts, tasks and `macchanger.service` of the old method, with a backup · restores them |
+| `sudo sentinel identidad rotar\|restaurar` | new MAC and IP without sending the name (rolls back if it fails) · go back to the factory MAC |
+
+Configuration: `/etc/sentinel/sentinel.conf` (it starts from `etc/sentinel.conf.example`). Logs: `/var/log/sentinel/`.
+
+## How it's built
+
+```
+sentinel-monitor (root)  ── live file watching (inotify) · journal · honeypots · host review every 5 min · heartbeat
+sentinel-honeypot (user "sentinel", isolated)  ── decoy ports; only writes its own log
+sentinel-scan.timer      ── scan every 30 min and a warning if the monitor stops beating
+sentinel-report.timer    ── report and Lynis every Monday
+```
+
+## Tests
+
+```bash
+cd tests && python3 -m unittest discover -s .     # more than 750 tests, ~30 s, no administrator rights needed
+```
+
+They include the two v1 bugs: file replacement by rename and extraction of the attacker's IP.
+
+## Fewer false alarms and updates (since 2.12)
+
+After updating to 2.12, each host decides in the dashboard, on the **Exceptions** page:
+
+1. **Trusted programs and folders** (they start empty). The "Add Claude" button configures Claude Code and Claude Desktop.
+2. **Work mode**, before installing or changing things on the host.
+3. **Automatic updates**, on by default: they only install signed releases (`[update] auto = no` turns them off).
+
+Anyone on an earlier version must update **once** (`sudo apt update && sudo apt install --only-upgrade sentinel`, or the "Update" button in the dashboard); from then on they arrive by themselves.
 
 ## Limits
 
