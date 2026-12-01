@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Corregido
+- Una regla tuya de `ufw` con `log` sobre una dirección ahora también se reconoce y no se toca.
 - **Bloqueo con `ufw` que quedaba para siempre:** si `ufw` no respondía al caducar, se olvidaba el bloqueo pero la regla seguía. Ahora se reintenta. 1 prueba nueva.
 - **Candado de los bloqueos:** un miembro del grupo `adm` podía tomarlo y dejar parado al vigilante. Ahora solo lo abre el administrador. 1 prueba nueva.
 - La prueba de instalación en Mac retira la clave de prueba que copia, para que un paquete posterior no salga con ella.
