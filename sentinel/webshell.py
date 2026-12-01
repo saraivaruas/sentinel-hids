@@ -34,7 +34,7 @@ DEOB_SIGNATURES = {
     "php: ob_start con función peligrosa": re.compile(rb"ob_start\s*\(\s*['\"](?:assert|system|exec|passthru|shell_exec)['\"]", re.I),
     "php: eval de datos de entrada crudos": re.compile(rb"eval\s*\(\s*(?:file_get_contents\s*\(\s*['\"]php://input['\"]|\$\w+\s*\(\s*file_get_contents\s*\(\s*['\"]php://input)", re.I),
     "php: eval de contenido decodificado": re.compile(rb"eval\s*\(\s*(?:\$\w+|\w+\s*\([^;]{0,120}\))\s*\)\s*;?", re.I),
-    "php: decodificadores anidados": re.compile(rb"(?:base64_decode|gzinflate|gzuncompress|str_rot13|strrev|convert_uudecode|rawurldecode|hex2bin|pack)\s*\([^;]{0,80}(?:base64_decode|gzinflate|gzuncompress|str_rot13|strrev|convert_uudecode|rawurldecode|hex2bin)\s*\([^;]{0,80}(?:base64_decode|gzinflate|gzuncompress|str_rot13|strrev|convert_uudecode|rawurldecode|hex2bin)", re.I),
+    "php: decodificadores anidados": re.compile(rb"(?P<a>base64_decode|gzinflate|gzuncompress|str_rot13|strrev|convert_uudecode|rawurldecode|hex2bin|pack)(?!\s*\([^;]{0,80}(?P=a)\s*\([^;]{0,80}(?P=a))\s*\([^;]{0,80}(?:base64_decode|gzinflate|gzuncompress|str_rot13|strrev|convert_uudecode|rawurldecode|hex2bin)\s*\([^;]{0,80}(?:base64_decode|gzinflate|gzuncompress|str_rot13|strrev|convert_uudecode|rawurldecode|hex2bin)", re.I),
 }
 # «eval de contenido decodificado» solo cuenta si hay un decodificador cerca (evita avisar por eval($x) legítimo en plantillas)
 _DECODER_NEAR = re.compile(rb"base64_decode|gzinflate|gzuncompress|str_rot13|strrev|convert_uudecode|hex2bin|rawurldecode|pack\s*\(", re.I)

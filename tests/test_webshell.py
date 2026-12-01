@@ -71,6 +71,12 @@ class WebshellTests(unittest.TestCase):
     def test_decodificadores_anidados(self):
         self.assertTrue(hit("<?php $z = gzinflate(base64_decode(str_rot13(strrev($d))));"))
 
+    def test_el_mismo_decodificador_repetido_no_es_ofuscacion(self):
+        # PhpSpreadsheet (NumberFormatter.php) invierte texto varias veces dentro de un formato numérico
+        legit = "<?php $r = strrev(self::mascara(strrev($n[1]), strrev($n[2])));"
+        self.assertEqual(hit(legit), [])
+        self.assertTrue(hit("<?php $z = strrev(base64_decode(strrev($d)));"))
+
     def test_callbacks_y_preg_replace_e(self):
         self.assertTrue(hit("<?php array_map('assert', array($_POST['a']));"))
         self.assertTrue(hit("<?php preg_replace('/.*/e', $_POST['c'], '');"))
