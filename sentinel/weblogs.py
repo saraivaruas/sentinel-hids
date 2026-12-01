@@ -11,7 +11,8 @@ import urllib.parse
 
 from . import core
 
-LINE = re.compile(r'^(\S+) \S+ \S+ \[[^\]]+\] "(\S+) (\S+)[^"]*" (\d{3}) \S+(?: "[^"]*" "([^"]*)")?')
+# el usuario lo escribe quien se conecta y puede llevar espacios o corchetes, pero no comillas sin escapar (nginx y apache las escapan)
+LINE = re.compile(r'^(\S+) \S+ (?:""|(?:\\.|[^"\\])*?) \[[^\]]+\] "(\S+) (\S+)[^"]*" (\d{3}) \S+(?: "[^"]*" "([^"]*)")?')
 
 SQLI = re.compile(r"union\s+(?:all\s+)?select|\bor\s+1\s*=\s*1|'\s*or\s*'|information_schema|sleep\s*\(\s*\d|benchmark\s*\(|load_file\s*\(|into\s+outfile|;\s*drop\s+table|extractvalue\s*\(|updatexml\s*\(")
 TRAVERSAL = re.compile(r"\.\./|\.\.\\|/etc/passwd|/etc/shadow|/proc/self|boot\.ini|win\.ini|%00")

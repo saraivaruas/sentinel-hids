@@ -102,5 +102,12 @@ class ExplicacionTests(unittest.TestCase):
             self.assertTrue(t["nombre"] and t["nino"] and t["sirve"] and t["peligro"], k)
 
 
+class UsuarioConEspaciosTests(unittest.TestCase):
+    def test_un_usuario_con_espacios_o_corchetes_no_esconde_la_linea(self):
+        for usuario in ("-", "ana", "juan perez", '""', "x [01/Jan/2026:00:00:00 +0000] y", "a\\\"b c"):
+            r = weblogs.parse(f'203.0.113.9 - {usuario} [01/Dec/2026:10:00:00 -0300] "GET /.env HTTP/1.1" 404 10 "-" "curl"')
+            self.assertEqual(r and (r["ip"], r["method"], r["path"], r["status"]), ("203.0.113.9", "GET", "/.env", 404), usuario)
+
+
 if __name__ == "__main__":
     unittest.main()
