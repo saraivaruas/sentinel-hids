@@ -52,6 +52,37 @@ IPT = """-P INPUT ACCEPT
 """
 
 
+class UfwFalso:
+    """Un ufw con memoria que numera como el real: primero las reglas IPv4 y después las IPv6."""
+
+    def __init__(self, texto):
+        lineas = [l.split("]", 1)[1].strip() for l in texto.splitlines() if l.startswith("[")]
+        self.v4 = [l for l in lineas if "(v6)" not in l]
+        self.v6 = [l for l in lineas if "(v6)" in l]
+        self.calls, self.borradas = [], []
+
+    def texto(self):
+        return "Estado: activo\n\n" + "".join(f"[{n:2}] {l}\n" for n, l in enumerate(self.v4 + self.v6, 1))
+
+    def reglas(self):
+        return {(r["to"], r["from"]) for r in ufw.parse_rules(self.texto())}
+
+    def run(self, cmd, timeout=20):
+        self.calls.append(cmd)
+        if cmd[:3] == ["ufw", "status", "numbered"]:
+            return 0, self.texto()
+        if cmd[:2] in (["ufw", "allow"], ["ufw", "limit"]) and len(cmd) == 3:
+            accion = cmd[1].upper()
+            self.v4.append(f"{cmd[2]:<27}{accion} IN    Anywhere")
+            self.v6.append(f"{cmd[2] + ' (v6)':<27}{accion} IN    Anywhere (v6)")
+        if cmd[:3] == ["ufw", "--force", "delete"]:
+            i = int(cmd[3]) - 1
+            lista = self.v4 if i < len(self.v4) else self.v6
+            self.borradas.append(ufw.parse_rules(self.texto())[i]["to"])
+            del lista[i if lista is self.v4 else i - len(self.v4)]
+        return 0, ""
+
+
 class FirewallTests(unittest.TestCase):
     def plan(self, txt=UFW, ssh=None, conf=CONF, out=True):
         return firewall.plan(ufw.parse_rules(txt), conf, ssh or {"ports": [], "sessions": []}, out)
@@ -86,9 +117,8 @@ class FirewallTests(unittest.TestCase):
             self.assertTrue(all(c.args[0][0] == "ss" for c in run.call_args_list))      # solo lee; no cambia reglas
 
     def test_aplica_en_orden_y_con_copia(self):
-        calls = []
-        def run(cmd, timeout=20):
-            calls.append(cmd); return 0, UFW if cmd[:3] == ["ufw", "status", "numbered"] else ""
+        falso = UfwFalso(UFW)
+        calls, run = falso.calls, falso.run
         with tempfile.TemporaryDirectory() as d, mock.patch.object(core, "is_root", return_value=True), mock.patch.object(core, "run", side_effect=run), \
              mock.patch.object(firewall, "pick", return_value=ufw), mock.patch.object(ufw, "outgoing_allowed", return_value=True):
             f = os.path.join(d, "user.rules"); open(f, "w").write("x")
@@ -97,7 +127,30 @@ class FirewallTests(unittest.TestCase):
         self.assertTrue(log[0].startswith("Copia"))
         ufw_calls = [c for c in calls if c[0] == "ufw" and c[1] in ("allow", "--force")]
         self.assertEqual(ufw_calls[0], ["ufw", "allow", "443/tcp"])
-        self.assertEqual([c[3] for c in ufw_calls if c[1] == "--force"], ["10", "7", "6"])
+        self.assertEqual(falso.borradas, ["2222/tcp (v6)", "5900/tcp", "2222/tcp"])
+
+    def test_abrir_puertos_no_hace_borrar_otra_regla(self):
+        falso = UfwFalso(UFW + "[11] 5900/tcp (v6)              ALLOW IN    Anywhere (v6)\n[12] 22/tcp (v6)                ALLOW IN    Anywhere (v6)\n")
+        conf = dict(CONF, allow_tcp=[22, 80, 443, 8443])
+        antes = falso.reglas()
+        p = firewall.plan(ufw.parse_rules(falso.texto()), conf, {"ports": [], "sessions": []})
+        with mock.patch.object(core, "run", side_effect=falso.run):
+            for puerto in p["missing"]:
+                ufw.allow(puerto)                       # cada puerto nuevo desplaza la numeración de todas las reglas IPv6
+            res = ufw.delete_all(p["remove"])
+        self.assertTrue(all(rc == 0 for _, rc, _ in res))
+        sobran = {(r["to"], r["from"]) for r in p["remove"]}
+        self.assertEqual(sorted(antes - falso.reglas()), sorted(sobran))
+        self.assertIn(("22/tcp (v6)", "Anywhere (v6)"), falso.reglas()); self.assertIn(("443/tcp", "Anywhere"), falso.reglas())
+
+    def test_una_regla_que_ya_no_esta_no_se_borra_por_numero(self):
+        falso = UfwFalso(UFW)
+        r = ufw.parse_rules(UFW)[6]                     # 5900/tcp
+        falso.v4 = [x for x in falso.v4 if not x.startswith("5900/")]
+        antes = falso.reglas()
+        with mock.patch.object(core, "run", side_effect=falso.run):
+            (_, rc, o), = ufw.delete_all([r])
+        self.assertEqual((rc, falso.reglas()), (1, antes)); self.assertIn("no se borró", o)
 
     def test_iptables(self):
         r = iptables.parse_rules(IPT)

@@ -55,11 +55,20 @@ def allow(port: int, proto: str = "tcp", src: str | None = None, limit: bool = F
     return core.run(["ufw", "limit" if limit else "allow", f"{port}/{proto}"])
 
 
+def _same(r: dict) -> tuple:
+    return r["to"], r["action"], r["dir"], r["from"], r["comment"]
+
+
 def delete_all(rs: list[dict]) -> list[tuple[dict, int, str]]:
-    """Borra de mayor a menor número (así los números restantes no cambian mientras se borra)."""
+    """Borra de una en una, releyendo antes el número de cada regla: abrir un puerto, un bloqueo o el borrado anterior renumeran las demás."""
     out = []
     for r in sorted(rs, key=lambda r: -r["id"]):
-        rc, o = core.run(["ufw", "--force", "delete", str(r["id"])]); out.append((r, rc, o))
+        now, err = rules()
+        num = next((x["id"] for x in reversed(now) if _same(x) == _same(r)), None)
+        if num is None:
+            out.append((r, 1, f"no se borró: {err or 'la regla ya no aparece en la lista'}"))
+            continue
+        rc, o = core.run(["ufw", "--force", "delete", str(num)]); out.append((r, rc, o))
     return out
 
 
