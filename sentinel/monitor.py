@@ -59,7 +59,7 @@ class Monitor:
         prev = None
         while not self.stop.is_set():
             try:
-                cambios, prev = fim.cambios_rapidos(self.fim.roots(), self.fim.excludes, prev, self.fim.max_files)
+                cambios, prev = fim.cambios_rapidos(self.fim.roots(), self.fim.excludes, prev, self.fim.max_files, self.fim.codigo)
                 for p in sorted(cambios):
                     if keep(p):
                         self.q.put(p)
@@ -71,7 +71,8 @@ class Monitor:
         ex = self.fim.excludes
 
         def ok(path: str) -> bool:
-            return not any(fnmatch.fnmatch(path, x) for x in ex) and not self.allow.path_ignored(path) and not path.endswith((".swp", ".swx", "~", ".tmp"))
+            excluida = any(fnmatch.fnmatch(path, x) for x in ex) and not self.fim.codigo(path, os.path.isdir(path))
+            return not excluida and not self.allow.path_ignored(path) and not path.endswith((".swp", ".swx", "~", ".tmp"))
 
         if not shutil.which("inotifywait"):
             if not plataforma.ES_MAC:

@@ -160,3 +160,38 @@ class FimTests(unittest.TestCase):
     def test_sin_referencia_avisa(self):
         self.assertEqual(self.f.scan(), [])
         self.assertIn("sin_referencia", [x["kind"] for x in self.e.events()])
+
+
+class CodigoEnCarpetasExcluidasTests(unittest.TestCase):
+    """«uploads», «cache» y «vendor» no se anotan enteras, pero el código que aparezca ahí sí se revisa."""
+
+    def setUp(self):
+        self.e = Env(); self.addCleanup(self.e.close)
+        self.www = os.path.join(self.e.dir, "sitio")
+        for c in ("uploads", "cache", "vendor", "node_modules"):
+            os.makedirs(os.path.join(self.www, c))
+        self.e.cfg.set("fim", "paths", ""); self.e.cfg.set("fim", "www", self.www)
+        self.e.cfg.set("fim", "excludes", "*/node_modules/*,*/cache/*,*/uploads/*,*/vendor/*")
+        self.vigia = fim.Fim(self.e.cfg, self.e.alerter, self.e.allow)
+        self.vigia.init()
+
+    def crear(self, ruta, texto):
+        p = os.path.join(self.www, ruta); os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w") as f:
+            f.write(texto)
+        return p
+
+    def test_se_avisa_de_codigo_en_uploads_y_no_de_las_imagenes(self):
+        php = self.crear("uploads/2026/foto.php", "<?php echo 1;"); self.crear("uploads/2026/foto.jpg", "x"); acceso = self.crear("uploads/.htaccess", "AddType application/x-httpd-php .jpg")
+        self.assertEqual(sorted(h["path"] for h in self.vigia.scan()), sorted([php, acceso]))
+
+    def test_en_cache_y_vendor_solo_se_avisa_de_puertas_traseras(self):
+        limpio = self.crear("vendor/lib/a.php", "<?php class A {}"); self.crear("cache/b.php", "<?php return [];")
+        self.assertEqual(self.vigia.scan(), []); self.assertIn(limpio, self.vigia.load()["files"])
+        malo = self.crear("vendor/lib/a.php", "<?php system($_GET['c']);")
+        r = self.vigia.scan(paths=[malo])
+        self.assertEqual([(h["path"], h["sev"]) for h in r], [(malo, "critical")])
+
+    def test_el_resto_de_lo_excluido_sigue_sin_mirarse(self):
+        self.crear("node_modules/x.php", "<?php system($_GET['c']);"); self.crear("node_modules/uploads/y.php", "<?php system($_GET['c']);")
+        self.assertEqual(self.vigia.scan(), [])

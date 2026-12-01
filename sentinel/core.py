@@ -109,6 +109,8 @@ paths = /etc/passwd,/etc/shadow,/etc/group,/etc/gshadow,/etc/sudoers,/etc/sudoer
 www = /var/www/html
 www_exts = php,phtml,phar,php5,php7,jsp,asp,aspx,cgi,pl,sh,py
 excludes = */node_modules/*,*/.git/*,*/cache/*,*/storage/logs/*,*/storage/framework/*,*.log,*/uploads/*,*/vendor/*
+; de lo excluido en un sitio web, donde igual se revisa el código (vacío = no revisar)
+codigo_en = */uploads/*,*/cache/*,*/vendor/*
 hash_max_mb = 64
 max_files = 300000
 

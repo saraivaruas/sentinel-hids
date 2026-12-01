@@ -81,21 +81,36 @@ def _es_del_agente_ssh(path: str, st: os.stat_result) -> bool:
     return stat.S_ISSOCK(st.st_mode) and "/.ssh/agent/" in path
 
 
-def snapshot(roots: list[str], excludes: list[str], hash_max: int, old: dict | None = None, rehash: bool = False, max_files: int = 300000) -> dict:
-    """Recorre las rutas sin seguir enlaces simbólicos y devuelve {ruta: atributos}."""
+# carpetas excluidas de un sitio web en las que igual se mira el código: ahí suben o esconden las puertas traseras
+CODIGO_EN = "*/uploads/*,*/cache/*,*/vendor/*"
+DE_TERCEROS = ("*/cache/*", "*/vendor/*")             # cambian solas y a montones: solo se avisa si el contenido es de puerta trasera
+CONFIG_WEB = (".htaccess", ".user.ini")               # permiten ejecutar como código lo que no lo parece
+
+
+def coincide(p: str, patrones) -> bool:
+    # «*/.git/*» incluye también la carpeta .git en sí
+    return any(fnmatch.fnmatch(p, x) or fnmatch.fnmatch(p + "/", x) for x in patrones)
+
+
+def snapshot(roots: list[str], excludes: list[str], hash_max: int, old: dict | None = None, rehash: bool = False, max_files: int = 300000, codigo=None) -> dict:
+    """Recorre las rutas sin seguir enlaces simbólicos y devuelve {ruta: atributos}.
+
+    `codigo(ruta, es_carpeta)`: dentro de lo excluido, qué se mira igualmente (las carpetas se recorren pero no se anotan)."""
     snap: dict[str, dict] = {}
     old = old or {}
 
-    def skip(p: str) -> bool:
-        # «*/.git/*» debe excluir también la carpeta .git en sí (y no recorrerla)
-        return any(fnmatch.fnmatch(p, x) or fnmatch.fnmatch(p + "/", x) for x in excludes)
+    def skip(p: str, es_dir: bool) -> bool:
+        return coincide(p, excludes) and not (codigo and codigo(p, es_dir))
 
     def add(p: str) -> None:
-        if len(snap) >= max_files or skip(p):
+        if len(snap) >= max_files:
             return
         try:
             st = os.lstat(p)
         except OSError:
+            return
+        es_dir = stat.S_ISDIR(st.st_mode)
+        if coincide(p, excludes) and (es_dir or skip(p, es_dir)):
             return
         if _es_del_agente_ssh(p, st):
             return
@@ -107,10 +122,11 @@ def snapshot(roots: list[str], excludes: list[str], hash_max: int, old: dict | N
             with os.scandir(d) as it:
                 for de in it:
                     p = de.path
-                    if skip(p):
-                        continue
                     try:
-                        if de.is_dir(follow_symlinks=False):
+                        es_dir = de.is_dir(follow_symlinks=False)
+                        if skip(p, es_dir):
+                            continue
+                        if es_dir:
                             walk(p)
                         else:
                             add(p)
@@ -135,10 +151,10 @@ def _huella_rapida(e: dict | None):
     return (e["type"], e["mode"], e["uid"], e["gid"], e["size"], e["mtime"], e["ino"], e.get("link"))
 
 
-def cambios_rapidos(roots: list[str], excludes: list[str], prev: dict | None, max_files: int = 300000) -> tuple[set[str], dict]:
+def cambios_rapidos(roots: list[str], excludes: list[str], prev: dict | None, max_files: int = 300000, codigo=None) -> tuple[set[str], dict]:
     """Vigilancia en vivo por sondeo (para macOS, que no tiene inotify): compara solo los metadatos (tipo, permisos, dueño, tamaño, fecha, inodo), sin leer ni hashear archivos.
     Devuelve (rutas que cambiaron desde la vez anterior, foto actual). La primera vez (prev=None) no hay con qué comparar y devuelve un conjunto vacío."""
-    now = snapshot(roots, excludes, 0, max_files=max_files)       # hash_max=0: nunca calcula SHA-256
+    now = snapshot(roots, excludes, 0, max_files=max_files, codigo=codigo)       # hash_max=0: nunca calcula SHA-256
     if prev is None:
         return set(), now
     return {p for p in set(prev) | set(now) if _huella_rapida(prev.get(p)) != _huella_rapida(now.get(p))}, now
@@ -295,6 +311,16 @@ class Fim:
         self.hash_max = cfg.getint("fim", "hash_max_mb", fallback=64) * 1024 * 1024
         self.max_files = cfg.getint("fim", "max_files", fallback=300000)
 
+    def codigo(self, p: str, es_dir: bool) -> bool:
+        """¿Esta ruta excluida se mira igualmente porque puede esconder código en un sitio web?"""
+        espiadas = core.csv(self.cfg.get("fim", "codigo_en", fallback=CODIGO_EN))
+        if not any(p.startswith(w.rstrip("/") + "/") for w in self.www) or not coincide(p, espiadas):
+            return False
+        if coincide(p, [x for x in self.excludes if x not in espiadas]):
+            return False
+        nombre = os.path.basename(p).lower()
+        return es_dir or nombre in CONFIG_WEB or os.path.splitext(nombre)[1].lstrip(".") in self.exts
+
     def roots(self) -> list[str]:
         return expand(core.csv(self.cfg.get("fim", "paths", fallback="")) + self.www)
 
@@ -302,7 +328,7 @@ class Fim:
         return core.read_json(self.path)
 
     def init(self) -> int:
-        snap = snapshot(self.roots(), self.excludes, self.hash_max, max_files=self.max_files, rehash=True)
+        snap = snapshot(self.roots(), self.excludes, self.hash_max, max_files=self.max_files, rehash=True, codigo=self.codigo)
         core.atomic_write_json(self.path, {"created": core.iso(), "epoch": core.now(), "files": snap})
         self._meta(core.iso(), len(snap))
         return len(snap)
@@ -321,11 +347,11 @@ class Fim:
         if paths:
             roots = [p for p in paths if os.path.lexists(p)]
             sub_old = {p: v for p, v in old.items() if any(p == r or p.startswith(r.rstrip("/") + "/") for r in paths)}
-            new = snapshot(roots, self.excludes, self.hash_max, old=sub_old, rehash=True, max_files=self.max_files)
+            new = snapshot(roots, self.excludes, self.hash_max, old=sub_old, rehash=True, max_files=self.max_files, codigo=self.codigo)
             old_view = sub_old
         else:
             roots = self.roots()
-            new = snapshot(roots, self.excludes, self.hash_max, old=old, rehash=deep, max_files=self.max_files)
+            new = snapshot(roots, self.excludes, self.hash_max, old=old, rehash=deep, max_files=self.max_files, codigo=self.codigo)
             scope = tuple(r.rstrip("/") for r in roots)
             old_view = {p: v for p, v in old.items() if p in new or any(p == r or p.startswith(r + "/") for r in scope)}
         found = diff(old_view, new, self.www)
@@ -360,6 +386,12 @@ class Fim:
                 rutina = True
             pendientes.append((f, sev, detail, sigs, rutina))
         # un archivo solo se acepta si TODOS sus cambios son de rutina (si además cambió de dueño o permisos, se avisa)
+        callados = {f["path"] for f, _, _, sigs, _ in pendientes if not sigs and f["kind"] != "setuid" and coincide(f["path"], self.excludes) and coincide(f["path"], DE_TERCEROS)
+                    and not coincide(f["path"], ["*/uploads/*"])}
+        callados -= {f["path"] for f, _, _, sigs, _ in pendientes if sigs or f["kind"] == "setuid"}
+        pendientes = [x for x in pendientes if x[0]["path"] not in callados]
+        if callados:
+            self._absorber(base, new, sorted(callados))
         no_rutina = {f["path"] for f, _, _, _, rutina in pendientes if not rutina}
         aceptadas = []
         avisos = []
@@ -443,7 +475,7 @@ class Fim:
         for p in list(files):
             if any(p == r or p.startswith(r.rstrip("/") + "/") for r in paths):
                 del files[p]
-        files.update(snapshot([p for p in paths if os.path.lexists(p)], self.excludes, self.hash_max, rehash=True, max_files=self.max_files))
+        files.update(snapshot([p for p in paths if os.path.lexists(p)], self.excludes, self.hash_max, rehash=True, max_files=self.max_files, codigo=self.codigo))
         core.atomic_write_json(self.path, {"created": base.get("created", core.iso()), "epoch": core.now(), "files": files, "updated": core.iso()})
         self._meta(base.get("created", core.iso()), len(files))
         return len(files)
