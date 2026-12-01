@@ -146,7 +146,7 @@ sudo ./install.sh                # installs dependencies + Sentinel, removes v1 
 **3. Download and install in one step**, from any server where you publish the `.tar.gz` (it checks the fingerprint before installing; without a fingerprint it doesn't install):
 
 ```bash
-sudo SENTINEL_URL=https://your-server/sentinel-<version>.tar.gz SENTINEL_SHA256=<fingerprint> bash get-sentinel.sh
+sudo SENTINEL_URL=https://your-server/sentinel-<version>.tar.gz SENTINEL_SHA256=<fingerprint> bash packaging/get-sentinel.sh
 ```
 
 After installing: `sentinel status`, `sentinel test` (a notification should appear), `sentinel audit` and `sentinel ui` (dashboard).

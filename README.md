@@ -202,7 +202,7 @@ sudo ./install.sh                # instala dependencias + Sentinel, retira la v1
 **3. Descarga e instalación en un paso**, desde cualquier servidor donde publiques el `.tar.gz` (verifica la huella antes de instalar; sin huella no instala):
 
 ```bash
-sudo SENTINEL_URL=https://tu-servidor/sentinel-2.0.0.tar.gz SENTINEL_SHA256=<huella> bash get-sentinel.sh
+sudo SENTINEL_URL=https://tu-servidor/sentinel-<versión>.tar.gz SENTINEL_SHA256=<huella> bash packaging/get-sentinel.sh
 ```
 
 Después de instalar: `sentinel status`, `sentinel test` (debería salir una notificación) y `sentinel audit`.
