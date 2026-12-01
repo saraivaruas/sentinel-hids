@@ -202,7 +202,9 @@ def rotar(cfg, alerter, run=core.run) -> dict:
     if previo is None:
         return {"ok": False, "mensaje": "No pude leer la conexión actual; no se cambió nada."}
     d = _guardado()
-    d["originales"].setdefault(uuid, previo)              # solo la primera vez: es a lo que vuelve «restaurar»
+    discreto = (core.read_json(os.path.join(core.state_dir(), "discrecion.json"), {}) or {}).get("aplicado", {}).get("nombre", {})
+    original = dict(previo, **discreto.get("valores", {})) if discreto.get("conexion") == uuid else previo      # lo que había antes del modo discreto
+    d["originales"].setdefault(uuid, original)            # solo la primera vez: es a lo que vuelve «restaurar»
     d["ultimo_intento"] = core.now()
     core.atomic_write_json(_archivo(), d, share=True)
     ping_antes = _responde(e["puerta"], run, 2)           # hay redes cuya puerta nunca contesta: eso no es un fallo

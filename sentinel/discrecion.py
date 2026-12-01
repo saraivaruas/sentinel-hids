@@ -165,11 +165,15 @@ def _poner_nombre(cfg, run):
     previo = identidad.leer(e["conexion"], NOMBRE, run)
     if previo is None:
         return False, "no pude leer la conexión"
+    original = identidad._guardado()["originales"].get(e["conexion"], {})
+    previo.update({c: original[c] for c in NOMBRE if c in original})          # si la identidad ya se rotó, lo de ahora no es lo del usuario
     rc, out = run(["nmcli", "connection", "modify", e["conexion"], *[x for c in NOMBRE for x in (c, "no")]], 20)
     return (True, {"conexion": e["conexion"], "valores": previo}) if rc == 0 else (False, out.strip())
 
 
 def _quitar_nombre(previo: dict, run):
+    if previo["conexion"] in identidad._guardado()["originales"]:
+        return True, ""          # la identidad sigue rotada y oculta el nombre: se devolverá con «identidad restaurar»
     rc, out = run(["nmcli", "connection", "modify", previo["conexion"], *[x for c in NOMBRE for x in (c, previo["valores"].get(c) or "yes")]], 20)
     return rc == 0, out.strip()
 

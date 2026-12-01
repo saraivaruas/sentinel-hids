@@ -4,7 +4,7 @@ import unittest
 from unittest import mock
 
 import helpers
-from sentinel import cli, core, identidad, plataforma
+from sentinel import cli, core, discrecion, identidad, plataforma
 
 DEV, UUID = "enx0001", "1111-2222"
 FABRICA = "00:e0:4c:00:00:01"
@@ -189,6 +189,40 @@ class RotarTests(unittest.TestCase):
             a = mock.Mock(accion=accion, fn=cli.cmd_identidad, programado=False)
             self.assertEqual(cli._protected(a), protegido, accion)
         self.assertFalse(cli._protected(mock.Mock(accion="rotar", fn=cli.cmd_identidad, programado=True)))   # el temporizador no puede escribir un PIN
+
+
+class NombreSegunElOrdenTests(unittest.TestCase):
+    """Sea cual sea el orden en que se activen y deshagan la rotación y el modo discreto, al final se vuelve a enviar el nombre."""
+
+    def setUp(self):
+        self.env = helpers.Env(); self.addCleanup(self.env.close)
+        self.red = Red()
+        for p in (mock.patch.object(plataforma, "ES_MAC", False), mock.patch.object(identidad, "CRON", ()), mock.patch.object(identidad.time, "sleep")):
+            p.start(); self.addCleanup(p.stop)
+
+    def discreto(self, poner: bool):
+        if poner:
+            ok, dato = discrecion._poner_nombre(self.env.cfg, self.red)
+            core.atomic_write_json(discrecion._archivo(), {"aplicado": {"nombre": dato}})
+        else:
+            ok, _ = discrecion._quitar_nombre(core.read_json(discrecion._archivo())["aplicado"]["nombre"], self.red)
+            core.atomic_write_json(discrecion._archivo(), {"aplicado": {}})
+        self.assertTrue(ok)
+
+    def nombre(self):
+        return self.red.perfil["ipv4.dhcp-send-hostname"], self.red.perfil["ipv6.dhcp-send-hostname"]
+
+    def test_los_cuatro_ordenes(self):
+        rotar = lambda: self.assertTrue(identidad.rotar(self.env.cfg, self.env.alerter, self.red)["ok"])
+        restaurar = lambda: self.assertTrue(identidad.restaurar(self.env.cfg, self.env.alerter, self.red)["ok"])
+        poner, quitar = lambda: self.discreto(True), lambda: self.discreto(False)
+        for pasos in ((rotar, poner, quitar, restaurar), (poner, rotar, quitar, restaurar), (rotar, poner, restaurar, quitar), (poner, rotar, restaurar, quitar)):
+            self.red = Red()
+            for i, paso in enumerate(pasos):
+                paso()
+                if i < 3:
+                    self.assertEqual(self.nombre(), ("no", "no"), (pasos.index(paso), i))      # mientras quede algo activo, no se envía
+            self.assertEqual(self.nombre(), ("yes", "yes"))
 
 
 class ProgramadaTests(unittest.TestCase):
