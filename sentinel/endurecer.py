@@ -563,8 +563,11 @@ def aplicar(items: list[Item], ctx: Contexto | None = None, alerter=None) -> dic
     rutas_todas = []
     for it in pend:
         m = it.medida
+        cambios = it.cambios
+        if any(c.ruta in rutas_todas for c in cambios):    # otra medida de esta tanda ya escribió ese archivo: se parte de como quedó, para no deshacer lo suyo
+            cambios = m.cambios(ctx)
         previo = []
-        for c in it.cambios:
+        for c in cambios:
             destino = ctx.ruta(c.ruta)
             existia = os.path.exists(destino)
             copia = ""
@@ -577,7 +580,7 @@ def aplicar(items: list[Item], ctx: Contexto | None = None, alerter=None) -> dic
             entrada["deshacer"] = m.deshacer(ctx)        # antes de cambiar nada: depende de cómo está ahora
         manifiesto["medidas"].append(entrada)
         _guardar_json(os.path.join(carpeta, "manifiesto.json"), manifiesto)          # el manifiesto se guarda ANTES de tocar nada
-        for c in it.cambios:
+        for c in cambios:
             _escribir_cambio(ctx, c)
             rutas_todas.append(c.ruta)
         _marcar_cambio_propio(rutas_todas)

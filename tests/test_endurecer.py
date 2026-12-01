@@ -234,6 +234,18 @@ class UfwTests(Base):
         en.revertir(ctx=self.ctx())
         self.assertEqual(self.leer(self.RUTA), self.ORIGINAL + "net/ipv4/ip_forward=1\n")
 
+    def test_dos_medidas_de_la_misma_tanda_conservan_los_ajustes_de_ambas(self):
+        self.sysctl(kernel__kptr_restrict="0")
+        original = self.ORIGINAL + "kernel/kptr_restrict=0\n"
+        self.escribir(self.RUTA, original)
+        ctx = self.arrancar()
+        r = en.aplicar(en.plan("basico", ["kernel-red", "kernel-proteccion"], ctx=ctx), ctx)
+        self.assertEqual(r["aplicadas"], ["kernel-red", "kernel-proteccion"])
+        texto = self.leer(self.RUTA)
+        self.assertIn("\nnet/ipv4/conf/all/log_martians=1\n", texto); self.assertIn("\nkernel/kptr_restrict=2\n", texto)
+        en.revertir(ctx=self.ctx())
+        self.assertEqual(self.leer(self.RUTA), original)
+
     def test_con_ufw_apagado_no_se_mira_ni_se_toca(self):
         self.escribir("/etc/ufw/ufw.conf", "ENABLED=no\n")
         i = self.estado("kernel-red")
