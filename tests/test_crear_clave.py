@@ -31,8 +31,11 @@ class CrearClaveTests(unittest.TestCase):
         self.env = dict(os.environ, GNUPGHOME=self.gnupg, PATH=falso + os.pathsep + os.environ["PATH"])
         self.archivo = os.path.join(self.repo, "packaging", "release-key.asc")
 
+    def ejecutar(self, correo, nombre="Prueba", env=None):
+        return subprocess.run([os.path.join(self.repo, "tools", "crear-clave-de-publicacion.sh"), nombre, correo], env=env or self.env, capture_output=True, text=True, timeout=60)
+
     def crear(self, correo, nombre="Prueba"):
-        r = subprocess.run([os.path.join(self.repo, "tools", "crear-clave-de-publicacion.sh"), nombre, correo], env=self.env, capture_output=True, text=True, timeout=60)
+        r = self.ejecutar(correo, nombre)
         self.assertEqual(r.returncode, 0, r.stderr)
         return r.stdout
 
@@ -60,6 +63,30 @@ class CrearClaveTests(unittest.TestCase):
         self.crear("uno@example.cl")
         tipos = subprocess.run(["gpg", "--batch", "--show-keys", "--with-colons", self.archivo], env=self.env, capture_output=True, text=True).stdout
         self.assertFalse([ln for ln in tipos.splitlines() if ln.startswith("sub:")])
+
+    def test_la_segunda_clave_queda_certificada_por_la_primera(self):
+        self.crear("uno@example.cl"); primera = huellas(self.archivo, self.env)[0]
+        self.crear("dos@example.cl"); nueva = huellas(self.archivo, self.env)[1]
+        out = subprocess.run(["gpg", "--batch", "--with-colons", "--check-sigs", nueva], env=self.env, capture_output=True, text=True).stdout
+        emisores = [ln.split(":")[12] for ln in out.splitlines() if ln.startswith("sig:!")]
+        self.assertIn(primera[-16:], [e[-16:] for e in emisores])
+        # y la certificación viaja en el archivo público que se publica
+        importado = os.path.join(self.d, "importado"); os.makedirs(importado); os.chmod(importado, 0o700)
+        env2 = dict(self.env, GNUPGHOME=importado)
+        self.addCleanup(subprocess.run, ["gpgconf", "--homedir", importado, "--kill", "all"], capture_output=True)
+        subprocess.run(["gpg", "--batch", "--import", self.archivo], env=env2, capture_output=True, check=True)
+        out = subprocess.run(["gpg", "--batch", "--with-colons", "--list-sigs", nueva], env=env2, capture_output=True, text=True).stdout
+        self.assertIn(primera[-16:], out.upper())
+
+    def test_sin_la_privada_de_la_primera_falla_y_no_cambia_el_archivo(self):
+        self.crear("uno@example.cl")
+        antes = open(self.archivo, "rb").read()
+        otro = os.path.join(self.d, "otro"); os.makedirs(otro); os.chmod(otro, 0o700)    # un llavero donde la primera no está
+        self.addCleanup(subprocess.run, ["gpgconf", "--homedir", otro, "--kill", "all"], capture_output=True)
+        r = self.ejecutar("dos@example.cl", env=dict(self.env, GNUPGHOME=otro))
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("certificar", r.stderr)
+        self.assertEqual(open(self.archivo, "rb").read(), antes)
 
 
 if __name__ == "__main__":
