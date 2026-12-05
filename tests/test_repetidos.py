@@ -74,6 +74,28 @@ class RepetidosCriticos(unittest.TestCase):
         self.assertNotIn("k0", a.dedupe)
         self.assertIn(f"k{core.TOPE_DEDUPE - 1}", a.dedupe)
 
+    def test_dos_procesos_se_fusionan_y_gana_la_fecha_mas_nueva(self):
+        otro = core.Alerter(self.e.cfg, quiet=True)                                    # como la CLI o el temporizador
+        self.a.emit("high", "t", "k", "uno", key="a")
+        otro.emit("high", "t", "k", "dos", key="b")                                    # escribe sin conocer "a"
+        en_disco = json.load(open(os.path.join(core.state_dir(), "dedupe.json")))
+        self.assertIn("a", en_disco)
+        self.assertIn("b", en_disco)
+        # misma clave con fechas distintas: gana la más nueva
+        self.a.dedupe["z"] = [100.0, 1, 0, 100.0, 3600]
+        otro.dedupe["z"] = [200.0, 5, 0, 200.0, 3600]
+        otro._save_dedupe()
+        self.a._save_dedupe()
+        en_disco = json.load(open(os.path.join(core.state_dir(), "dedupe.json")))
+        self.assertEqual(en_disco["z"][0], 200.0)
+
+    def test_olvidar_no_resucita_claves_desde_el_disco(self):
+        self.a.emit("high", "t", "k", "uno", key="a")
+        self.a.olvidar(lambda k: k == "a")
+        en_disco = json.load(open(os.path.join(core.state_dir(), "dedupe.json")))
+        self.assertNotIn("a", en_disco)
+        self.assertNotIn("a", self.a.dedupe)
+
 
 if __name__ == "__main__":
     unittest.main()

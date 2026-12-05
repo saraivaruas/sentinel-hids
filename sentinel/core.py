@@ -782,11 +782,11 @@ class Alerter:
     def olvidar(self, sobra) -> None:
         """Quita de la memoria de repetidos las claves para las que `sobra(clave)` es cierto: si vuelve a pasar, se avisa otra vez."""
         with self.lock:
-            claves = [k for k in self.dedupe if sobra(k)]
+            claves = {k for k in self.dedupe if sobra(k)}
             for k in claves:
                 del self.dedupe[k]
             if claves:
-                self._save_dedupe()
+                self._save_dedupe(claves)
 
     @staticmethod
     def _vigente(e: list, t: float) -> bool:
@@ -806,9 +806,27 @@ class Alerter:
             for k, _ in viejas:
                 self.dedupe.pop(k, None)
 
-    def _save_dedupe(self) -> None:
+    @staticmethod
+    def _valida(e) -> bool:
+        return isinstance(e, list) and len(e) >= 2 and all(isinstance(x, (int, float)) for x in e)
+
+    def _save_dedupe(self, quitar=()) -> None:
+        """Guarda la memoria de repetidos. El monitor, la CLI y el temporizador la comparten: con un candado se lee lo que hay en disco,
+        se fusiona (para cada clave gana la fecha más nueva) y se escribe, para que uno no pise lo que anotó otro."""
         try:
-            atomic_write_json(self._dedupe_path, self.dedupe)
+            ensure_dir(os.path.dirname(self._dedupe_path), 0o750)
+            with open(self._dedupe_path + ".lock", "a") as cand:
+                os.chmod(self._dedupe_path + ".lock", 0o600)
+                fcntl.flock(cand, fcntl.LOCK_EX)
+                disco = read_json(self._dedupe_path, {})
+                for k, d in (disco.items() if isinstance(disco, dict) else ()):
+                    if k in quitar or not self._valida(d):
+                        continue
+                    m = self.dedupe.get(k)
+                    if m is None or (d[0], d[3] if len(d) > 3 else 0, d[1]) > (m[0], m[3] if len(m) > 3 else 0, m[1]):
+                        self.dedupe[k] = d
+                self._prune()
+                atomic_write_json(self._dedupe_path, self.dedupe)
         except OSError:
             pass
 
