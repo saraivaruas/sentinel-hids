@@ -118,7 +118,7 @@ class WebWatch:
             n = self._count(r["ip"], kind, t)
             limit = {"web_rce": 1, "web_escaner": 1, "web_404": self.n404, "web_login": self.nlogin, "web_login_redir": self.nlogin * REDIRIGE_MAS,
                      "web_sondeo": self.nsondeo}.get(kind, self.nattack)
-            if self.intel and kind not in ("web_404", "web_login_redir"):          # una redirección suelta puede ser alguien entrando
+            if self.intel and not self.allow.ip_protected(r["ip"]) and kind not in ("web_404", "web_login_redir"):          # una redirección suelta puede ser alguien entrando
                 self.intel.attempt(r["ip"], kind, port=80, proto="tcp", detail=f"{r['method']} {r['raw'][:120]} → {r['status']}")
             if n >= limit and t - self.fired.get((r["ip"], kind), 0) > self.win:
                 self.fired[(r["ip"], kind)] = t
