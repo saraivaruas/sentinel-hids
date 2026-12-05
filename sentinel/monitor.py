@@ -45,6 +45,9 @@ class Monitor:
         self._reloj = time.monotonic                         # monotónico: no cuenta el equipo dormido, así que suspender no da falsos avisos
         self._salir = os._exit                               # las pruebas lo cambian
         self._espera_aviso = 20.0
+        self._vigiladas: set[str] | None = None              # raíces que inotify vigila hoy (None: no se usa inotify)
+        self._generacion = 0                                 # sube cada vez que hay que relanzar los vigilantes con otras raíces
+        self._cierre_raices = threading.Lock()
 
     # ---------- latido: permite saber si Sentinel sigue vivo
     def heartbeat(self) -> None:
@@ -136,18 +139,50 @@ class Monitor:
             threading.Thread(target=self._sondeo, args=(ok,), daemon=True).start()
             threading.Thread(target=self._consume, daemon=True).start()
             return True
-        roots = self.fim.roots()
-        dirs = [r for r in roots if os.path.isdir(r) and not os.path.islink(r)]
-        files = {r for r in roots if r not in dirs}
-        parents = sorted({os.path.dirname(f) for f in files})
+        self._vigiladas = set(self.fim.roots())
 
-        vigilar = lambda args, keep: threading.Thread(target=self._guard, args=("de archivos en vivo (si se repite, revisa fs.inotify.max_user_watches)", lambda: self._watch(args, keep)), daemon=True).start()
-        if dirs:
-            vigilar(["-r", *dirs], ok)
-        if parents:
-            vigilar(parents, lambda p: p in files and ok(p))
+        def planes() -> tuple[list[str], set[str], list[str]]:
+            roots = self.fim.roots()
+            dirs = [r for r in roots if os.path.isdir(r) and not os.path.islink(r)]
+            files = {r for r in roots if r not in dirs}
+            return dirs, files, sorted({os.path.dirname(f) for f in files})
+
+        def ciclo(que) -> str | None:
+            """Una vida del vigilante: las raíces se leen en cada arranque, así los vigilantes relanzados ven las que aparecieron después."""
+            gen = self._generacion
+            dirs, files, parents = planes()
+            args, keep = (["-r", *dirs], ok) if que == "dirs" else (parents, lambda p: p in files and ok(p))
+            if not (dirs if que == "dirs" else parents):
+                self.stop.wait(30)                       # no hay nada que vigilar hoy (se borró la carpeta): se espera a que vuelva
+                return "cambio"
+            self._watch(args, keep)
+            self._revisar_raices()                       # si inotifywait terminó porque las raíces cambiaron, no es una caída
+            return "cambio" if self._generacion != gen else None
+
+        for que in ("dirs", "archivos"):
+            threading.Thread(target=self._guard, args=("de archivos en vivo (si se repite, revisa fs.inotify.max_user_watches)", lambda q=que: ciclo(q)), daemon=True).start()
         threading.Thread(target=self._consume, daemon=True).start()
         return True
+
+    def _revisar_raices(self) -> None:
+        """Si aparecieron o desaparecieron raíces vigiladas (un /etc/sudoers.d que se crea después, una carpeta web borrada), relanza los
+        vigilantes de inotify para que las vean, y manda a revisar las nuevas. Sin inotify (macOS) no hace nada: el sondeo ya las relee."""
+        if self._vigiladas is None:
+            return
+        with self._cierre_raices:
+            actuales = set(self.fim.roots())
+            if actuales == self._vigiladas:
+                return
+            nuevas = sorted(actuales - self._vigiladas)
+            self._vigiladas = actuales
+            self._generacion += 1
+        for r in nuevas:
+            self.q.put(r)                                # lo que trae la raíz nueva se compara con la referencia como cualquier cambio
+        for p in list(self.procs):
+            try:
+                p.terminate()                            # cada vigilante termina y «_guard» lo arranca de nuevo, ya con las raíces de hoy
+            except OSError:
+                pass
 
     def _consume(self) -> None:
         while not self.stop.is_set():
@@ -245,6 +280,9 @@ class Monitor:
             self._pruned = t
             self._paso("limpieza", lambda: self.intel.store.prune(self.cfg.getint("intel", "retention_days", fallback=90)))
         self._paso("latido externo", lambda: self._latido_externo(t))
+        if t - ult.get("raices", 0) >= 30:
+            ult["raices"] = t
+            self._paso("raíces vigiladas", self._revisar_raices)
         if t - ult["fw"] >= self.cfg.getint("firewall", "refresh_seconds", fallback=60):
             ult["fw"] = t
 
