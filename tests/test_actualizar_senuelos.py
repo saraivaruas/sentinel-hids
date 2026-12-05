@@ -38,7 +38,7 @@ class SenuelosAlActualizarTests(unittest.TestCase):
     def test_la_version_instalada_se_lee_antes_de_borrarla(self):
         with open(os.path.join(ROOT, "install.sh"), encoding="utf-8") as f:
             texto = f.read()
-        self.assertLess(texto.index('ANTERIOR="$(sed'), texto.index('do_ rm -rf "$DEST"'))
+        self.assertLess(texto.index('ANTERIOR="$(sed'), texto.index('do_ mv "$DEST" "$DEST.viejo"'))      # antes de apartar la carpeta actual
 
 
 if __name__ == "__main__":

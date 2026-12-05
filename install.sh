@@ -133,12 +133,17 @@ ANTERIOR="$(sed -n 's/^VERSION = "\([0-9.]*\)"/\1/p' "$DEST/sentinel/core.py" 2>
 # ya confía en lo que descargó. Solo si este código no la trae se conserva la que había.
 CLAVE="$(mktemp)"
 for k in "$AQUI/packaging/release-key.asc" "$DEST/release-key.asc"; do if [ -f "$k" ]; then cp "$k" "$CLAVE"; break; fi; done
-do_ rm -rf "$DEST"; do_ mkdir -p "$DEST"
-if [ -s "$CLAVE" ]; then do_ install -m 644 "$CLAVE" "$DEST/release-key.asc"; fi
+# Todo se prepara en «$DEST.nuevo» y la carpeta de verdad se cambia casi de golpe: si algo falla antes del cambio, la versión anterior sigue intacta.
+do_ rm -rf "$DEST.nuevo"; do_ mkdir -p "$DEST.nuevo"
+if [ -s "$CLAVE" ]; then do_ install -m 644 "$CLAVE" "$DEST.nuevo/release-key.asc"; fi
 rm -f "$CLAVE"
-do_ cp -a "$AQUI/sentinel" "$AQUI/bin" "$AQUI/yara" "$AQUI/README.md" "$DEST/"
-do_ find "$DEST" -name __pycache__ -prune -exec rm -rf {} +
-do_ chown -R root:root "$DEST"; do_ chmod -R go-w "$DEST"
+do_ cp -a "$AQUI/sentinel" "$AQUI/bin" "$AQUI/yara" "$AQUI/README.md" "$DEST.nuevo/"
+do_ find "$DEST.nuevo" -name __pycache__ -prune -exec rm -rf {} +
+do_ chown -R root:root "$DEST.nuevo"; do_ chmod -R go-w "$DEST.nuevo"
+do_ rm -rf "$DEST.viejo"
+if [ -e "$DEST" ]; then do_ mv "$DEST" "$DEST.viejo"; fi
+do_ mv "$DEST.nuevo" "$DEST"
+do_ rm -rf "$DEST.viejo"
 do_ ln -sf "$DEST/bin/sentinel" /usr/local/bin/sentinel
 
 paso "3/8 Configuración, estado y registros"

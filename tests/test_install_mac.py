@@ -2,10 +2,29 @@ import os
 import plistlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def correr_cambio_de_carpeta(script, aqui, extra=""):
+    """Ejecuta de verdad el tramo «Programa en $DEST» de un instalador sobre una carpeta de prueba (sin root: chown no hace nada). Devuelve (resultado, carpeta de prueba)."""
+    with open(os.path.join(ROOT, script), encoding="utf-8") as f:
+        s = f.read()
+    tramo = s[s.index("# Todo se prepara en"):s.index('do_ ln -sf "$DEST/bin/sentinel"')]
+    d = tempfile.mkdtemp()
+    dest = os.path.join(d, "opt", "sentinel")
+    os.makedirs(dest)
+    with open(os.path.join(dest, "viejo.txt"), "w") as f:
+        f.write("version anterior")
+    guardado = os.path.join(d, "guardado")
+    os.makedirs(guardado)
+    prelude = (f'set -euo pipefail; DRY=0; AQUI="{aqui}"; DEST="{dest}"; GUARDADO="{guardado}"; CLAVE="{guardado}/clave"; : > "$CLAVE"; PY="{sys.executable}"; TMPPY=""; '
+               'do_() { "$@"; }; chown() { :; }; ' + extra + "\n")
+    r = subprocess.run(["bash", "-c", prelude + tramo], capture_output=True, text=True, timeout=60)
+    return r, dest
 
 
 class InstalarMacTests(unittest.TestCase):
@@ -28,7 +47,7 @@ class InstalarMacTests(unittest.TestCase):
     def test_deja_el_desinstalador_junto_al_programa(self):
         s = self.correr("Darwin", "--dry-run").stdout
         copia = next(ln for ln in s.splitlines() if "cp -R" in ln)
-        self.assertIn("uninstall-mac.sh", copia); self.assertTrue(copia.endswith("/opt/sentinel/"))
+        self.assertIn("uninstall-mac.sh", copia); self.assertTrue(copia.endswith("/opt/sentinel.nuevo/"))
         self.assertIn("sudo /opt/sentinel/uninstall-mac.sh", s)                      # y dice cómo usarlo
         self.assertTrue(os.access(os.path.join(ROOT, "uninstall-mac.sh"), os.X_OK))
 
@@ -66,6 +85,31 @@ class InstalarMacTests(unittest.TestCase):
             s = subprocess.run(["bash", os.path.join(d, "install-mac.sh"), "--dry-run"], capture_output=True, text=True, timeout=30, env=dict(os.environ, SENTINEL_FAKE_UNAME="Darwin")).stdout
         self.assertIn("copiar el icono ya compilado", s)
         self.assertIn("compilar sentinel-barra", self.correr("Darwin", "--dry-run").stdout)       # desde el código se sigue compilando
+
+    def test_el_programa_se_prepara_aparte_y_se_cambia_casi_de_golpe(self):
+        s = self.correr("Darwin", "--dry-run").stdout
+        self.assertLess(s.index("mkdir -p /opt/sentinel.nuevo"), s.index("mv /opt/sentinel.nuevo /opt/sentinel"))
+        self.assertTrue(all(ln.rstrip().endswith((".nuevo", ".viejo")) for ln in s.splitlines() if "rm -rf /opt/sentinel" in ln and "__pycache__" not in ln))
+        self.assertIn("precompilar /opt/sentinel", s)
+
+    def test_el_cambio_de_carpeta_reemplaza_y_no_deja_restos(self):
+        r, dest = correr_cambio_de_carpeta("install-mac.sh", ROOT)
+        self.addCleanup(shutil.rmtree, os.path.dirname(os.path.dirname(dest)), True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(os.path.isfile(os.path.join(dest, "sentinel", "core.py")))
+        self.assertFalse(os.path.exists(os.path.join(dest, "viejo.txt")))
+        with open(os.path.join(dest, "python")) as f:
+            self.assertEqual(f.read().strip(), sys.executable)
+        for sufijo in (".nuevo", ".viejo"):
+            self.assertFalse(os.path.exists(dest + sufijo))
+
+    def test_si_falla_la_copia_la_version_anterior_sigue_intacta(self):
+        vacia = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, vacia, True)
+        r, dest = correr_cambio_de_carpeta("install-mac.sh", vacia)
+        self.addCleanup(shutil.rmtree, os.path.dirname(os.path.dirname(dest)), True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertTrue(os.path.isfile(os.path.join(dest, "viejo.txt")))
 
     def test_sin_python_incluido_sigue_usando_el_del_sistema(self):
         s = self.correr("Darwin", "--dry-run").stdout

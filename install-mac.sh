@@ -63,19 +63,25 @@ if [ -n "$TMPPY" ]; then echo "  Python: $DEST/runtime/bin/python3 (propio de Se
 # para poder cambiar de clave: por la ruta de actualización ese código ya se verificó con la clave anterior; en una instalación manual el usuario
 # ya confía en lo que descargó. Solo si este código no la trae se conserva la que había.
 for k in "$AQUI/packaging/release-key.asc" "$DEST/release-key.asc"; do if [ -f "$k" ]; then cp "$k" "$GUARDADO/release-key.asc"; break; fi; done
-do_ rm -rf "$DEST"; do_ mkdir -p "$DEST" /usr/local/bin
-if [ -f "$GUARDADO/release-key.asc" ]; then do_ install -m 644 "$GUARDADO/release-key.asc" "$DEST/release-key.asc"; fi
-do_ cp -R "$AQUI/sentinel" "$AQUI/bin" "$AQUI/yara" "$AQUI/README.md" "$AQUI/uninstall-mac.sh" "$DEST/"
-do_ find "$DEST" -name __pycache__ -prune -exec rm -rf {} +
+# Todo se prepara en «$DEST.nuevo» y la carpeta de verdad se cambia casi de golpe: si algo falla antes del cambio, la versión anterior sigue intacta.
+do_ rm -rf "$DEST.nuevo"; do_ mkdir -p "$DEST.nuevo" /usr/local/bin
+if [ -f "$GUARDADO/release-key.asc" ]; then do_ install -m 644 "$GUARDADO/release-key.asc" "$DEST.nuevo/release-key.asc"; fi
+do_ cp -R "$AQUI/sentinel" "$AQUI/bin" "$AQUI/yara" "$AQUI/README.md" "$AQUI/uninstall-mac.sh" "$DEST.nuevo/"
+do_ find "$DEST.nuevo" -name __pycache__ -prune -exec rm -rf {} +
+PYNUEVO="$PY"      # con qué Python se compila ahora; «$PY» es el que quedará anotado para después del cambio de carpeta
 if [ "$DRY" = 1 ]; then
   [ "$PY" = "$DEST/runtime/bin/python3" ] && echo "  [simulación] instalar el Python incluido en $DEST/runtime"
-elif [ -n "$TMPPY" ]; then mv "$TMPPY/python" "$DEST/runtime"; PY="$DEST/runtime/bin/python3"
+elif [ -n "$TMPPY" ]; then mv "$TMPPY/python" "$DEST.nuevo/runtime"; PYNUEVO="$DEST.nuevo/runtime/bin/python3"; PY="$DEST/runtime/bin/python3"
 fi
-# se compila todo ahora: si Python lo hiciera después, Sentinel vería aparecer archivos nuevos en su propia carpeta
+# se compila todo ahora: si Python lo hiciera después, Sentinel vería aparecer archivos nuevos en su propia carpeta (-d deja «$DEST» como ruta de los archivos compilados)
 if [ "$DRY" = 1 ]; then echo "  [simulación] precompilar $DEST"
-else "$PY" -I -m compileall -q "$DEST" >/dev/null 2>&1 || true; fi
-if [ "$DRY" = 0 ]; then echo "$PY" > "$DEST/python"; fi
-do_ chown -R root:wheel "$DEST"; do_ chmod -R go-w "$DEST"; do_ chmod -R a+rX "$DEST"
+else "$PYNUEVO" -I -m compileall -q -d "$DEST" "$DEST.nuevo" >/dev/null 2>&1 || true; fi
+if [ "$DRY" = 0 ]; then echo "$PY" > "$DEST.nuevo/python"; fi
+do_ chown -R root:wheel "$DEST.nuevo"; do_ chmod -R go-w "$DEST.nuevo"; do_ chmod -R a+rX "$DEST.nuevo"
+do_ rm -rf "$DEST.viejo"
+if [ -e "$DEST" ]; then do_ mv "$DEST" "$DEST.viejo"; fi
+do_ mv "$DEST.nuevo" "$DEST"
+do_ rm -rf "$DEST.viejo"
 do_ ln -sf "$DEST/bin/sentinel" /usr/local/bin/sentinel
 
 paso "2/5 Configuración, estado y registros"

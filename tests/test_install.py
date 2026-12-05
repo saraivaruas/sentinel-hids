@@ -1,6 +1,7 @@
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -11,6 +12,24 @@ def simular(os_id, faltan, *args):
     env = dict(os.environ, SENTINEL_FAKE_OS=os_id, SENTINEL_FAKE_LIKE="", SENTINEL_FAKE_MISSING=faltan)
     r = subprocess.run([os.path.join(ROOT, "install.sh"), "--dry-run", *args], capture_output=True, text=True, env=env, timeout=60)
     return r.returncode, r.stdout
+
+
+def correr_cambio_de_carpeta(script, aqui, extra=""):
+    """Ejecuta de verdad el tramo «Programa en $DEST» de un instalador sobre una carpeta de prueba (sin root: chown no hace nada). Devuelve (resultado, carpeta de prueba)."""
+    with open(os.path.join(ROOT, script), encoding="utf-8") as f:
+        s = f.read()
+    tramo = s[s.index("# Todo se prepara en"):s.index('do_ ln -sf "$DEST/bin/sentinel"')]
+    d = tempfile.mkdtemp()
+    dest = os.path.join(d, "opt", "sentinel")
+    os.makedirs(dest)
+    with open(os.path.join(dest, "viejo.txt"), "w") as f:
+        f.write("version anterior")
+    guardado = os.path.join(d, "guardado")
+    os.makedirs(guardado)
+    prelude = (f'set -euo pipefail; DRY=0; AQUI="{aqui}"; DEST="{dest}"; GUARDADO="{guardado}"; CLAVE="{guardado}/clave"; : > "$CLAVE"; PY="{sys.executable}"; TMPPY=""; '
+               'do_() { "$@"; }; chown() { :; }; ' + extra + "\n")
+    r = subprocess.run(["bash", "-c", prelude + tramo], capture_output=True, text=True, timeout=60)
+    return r, dest
 
 
 class InstallTests(unittest.TestCase):
@@ -63,6 +82,31 @@ class InstallTests(unittest.TestCase):
         rc, out = simular("ubuntu", "inotifywait")
         self.assertEqual(rc, 0); self.assertTrue(all("[simulación]" in l for l in out.splitlines() if l.startswith("  [")))
         self.assertFalse(os.path.exists("/opt/sentinel/sentinel/fim.py") and False)
+
+
+    def test_el_programa_se_prepara_aparte_y_se_cambia_casi_de_golpe(self):
+        rc, out = simular("ubuntu", "inotifywait")
+        self.assertEqual(rc, 0)
+        self.assertLess(out.index("mkdir -p /opt/sentinel.nuevo"), out.index("mv /opt/sentinel.nuevo /opt/sentinel"))
+        # nunca se borra la carpeta de verdad antes de tener la nueva lista
+        self.assertTrue(all(ln.rstrip().endswith((".nuevo", ".viejo")) for ln in out.splitlines() if "rm -rf /opt/sentinel" in ln and "__pycache__" not in ln))
+
+    def test_el_cambio_de_carpeta_reemplaza_y_no_deja_restos(self):
+        r, dest = correr_cambio_de_carpeta("install.sh", ROOT)
+        self.addCleanup(shutil.rmtree, os.path.dirname(os.path.dirname(dest)), True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(os.path.isfile(os.path.join(dest, "sentinel", "core.py")))
+        self.assertFalse(os.path.exists(os.path.join(dest, "viejo.txt")))
+        for sufijo in (".nuevo", ".viejo"):
+            self.assertFalse(os.path.exists(dest + sufijo))
+
+    def test_si_falla_la_copia_la_version_anterior_sigue_intacta(self):
+        vacia = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, vacia, True)
+        r, dest = correr_cambio_de_carpeta("install.sh", vacia)
+        self.addCleanup(shutil.rmtree, os.path.dirname(os.path.dirname(dest)), True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertTrue(os.path.isfile(os.path.join(dest, "viejo.txt")))
 
 
 @unittest.skipUnless(shutil.which("dpkg-deb") and shutil.which("fakeroot"), "falta dpkg-deb o fakeroot")
