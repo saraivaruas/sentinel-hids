@@ -98,6 +98,26 @@ def raices(cfg) -> list[str]:
     return sorted(set(base) | set(extra))
 
 
+def raices_declaradas(cfg) -> list[str]:
+    """Todo lo que la configuración manda vigilar, exista o no hoy (las rutas con comodín quedan sin expandir). Sirve para saber
+    qué parte de la referencia le corresponde a esta revisión: si una raíz entera desapareció, lo suyo se avisa como borrado."""
+    fijas, cuentas = persistencia(cfg)
+    return core.csv(cfg.get("fim", "paths", fallback="")) + core.csv(cfg.get("fim", "www", fallback="")) + fijas + cuentas
+
+
+def alcance(raices: list[str], declaradas: list[str]):
+    """Función «¿está esta ruta dentro de alguna raíz que se revisa?»: las que existen hoy (`raices`) o las declaradas, existan o no."""
+    con_comodin = [d.rstrip("/") for d in declaradas if any(c in d for c in "*?[")]
+    literales = tuple(r.rstrip("/") + "/" for r in raices) + tuple(d.rstrip("/") + "/" for d in declaradas if not any(c in d for c in "*?["))
+    patrones = [(d.count("/"), d) for d in con_comodin]
+
+    def dentro(p: str) -> bool:
+        if p.startswith(literales) or p + "/" in literales:
+            return True
+        return any(fnmatch.fnmatchcase("/".join(p.split("/")[:n + 1]), d) for n, d in patrones)      # solo se llega aquí con lo que no está en ninguna raíz actual
+    return dentro
+
+
 def normalizar(path: str) -> str:
     """En macOS /etc, /var y /tmp son enlaces a /private/...: se quita ese prefijo para que /private/etc/sudoers valga como /etc/sudoers."""
     for d in ("/private/etc", "/private/var", "/private/tmp"):
@@ -622,9 +642,10 @@ class Fim:
         else:
             roots = self.roots()
             new = snapshot(roots, self.excludes, self.hash_max, old=old, rehash=deep, max_files=self.max_files, codigo=self.codigo)
-            scope = tuple(r.rstrip("/") for r in roots)
+            declaradas = raices_declaradas(self.cfg)
             old.update(self._ampliar_referencia(base, new))
-            old_view = {p: v for p, v in old.items() if p in new or any(p == r or p.startswith(r + "/") for r in scope)}
+            dentro = alcance(roots, declaradas)
+            old_view = {p: v for p, v in old.items() if p in new or dentro(p)}      # lo de una raíz borrada entera también cuenta: se avisa como eliminado
         found = diff(old_view, new, self.www)
         con_hallazgo = {f["path"] for f in found}
         al_dia = {p: old_view[p] for p in old_view if p in new and p not in con_hallazgo and old_view[p] != new[p]}      # sin aviso, pero con datos nuevos (ctime, huella parcial...)
