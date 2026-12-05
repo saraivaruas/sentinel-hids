@@ -1,0 +1,66 @@
+"""tools/crear-clave-de-publicacion.sh AÑADE la clave pública nueva a release-key.asc sin borrar la vieja. Se prueba con un GNUPGHOME temporal."""
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def huellas(archivo, env):
+    out = subprocess.run(["gpg", "--batch", "--show-keys", "--with-colons", archivo], env=env, capture_output=True, text=True, check=True).stdout
+    return [ln.split(":")[9] for ln in out.splitlines() if ln.startswith("fpr:")]
+
+
+@unittest.skipUnless(shutil.which("gpg"), "falta gpg")
+class CrearClaveTests(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.d, True)
+        self.repo = os.path.join(self.d, "repo")
+        os.makedirs(os.path.join(self.repo, "tools")); os.makedirs(os.path.join(self.repo, "packaging"))
+        shutil.copy(os.path.join(ROOT, "tools", "crear-clave-de-publicacion.sh"), os.path.join(self.repo, "tools"))
+        self.gnupg = os.path.join(self.d, "gnupg"); os.makedirs(self.gnupg); os.chmod(self.gnupg, 0o700)
+        self.addCleanup(subprocess.run, ["gpgconf", "--homedir", self.gnupg, "--kill", "all"], capture_output=True)
+        # un «gpg» que pone la frase vacía por la línea de órdenes: la prueba no puede abrir el cuadro de la frase secreta
+        falso = os.path.join(self.d, "bin"); os.makedirs(falso)
+        real = shutil.which("gpg")
+        with open(os.path.join(falso, "gpg"), "w") as f:
+            f.write(f'#!/bin/sh\nexec "{real}" --batch --no-tty --pinentry-mode loopback --passphrase "" "$@"\n')
+        os.chmod(os.path.join(falso, "gpg"), 0o755)
+        self.env = dict(os.environ, GNUPGHOME=self.gnupg, PATH=falso + os.pathsep + os.environ["PATH"])
+        self.archivo = os.path.join(self.repo, "packaging", "release-key.asc")
+
+    def crear(self, correo, nombre="Prueba"):
+        r = subprocess.run([os.path.join(self.repo, "tools", "crear-clave-de-publicacion.sh"), nombre, correo], env=self.env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def test_la_segunda_clave_se_anade_sin_borrar_la_primera(self):
+        self.crear("uno@example.cl")
+        primera = huellas(self.archivo, self.env)
+        self.assertEqual(len(primera), 1)
+        salida = self.crear("dos@example.cl")
+        ambas = huellas(self.archivo, self.env)
+        self.assertEqual(len(ambas), 2); self.assertEqual(ambas[0], primera[0])
+        for h in ambas:
+            self.assertIn(h, salida)
+
+    def test_mismo_correo_otra_clave_no_confunde_las_huellas(self):
+        self.crear("uno@example.cl"); self.crear("uno@example.cl", nombre="Prueba renovada")
+        self.assertEqual(len(set(huellas(self.archivo, self.env))), 2)
+
+    def test_el_mensaje_ya_no_dice_que_no_va_a_git_y_recomienda_copias(self):
+        salida = self.crear("uno@example.cl")
+        self.assertNotIn("NO va a git", salida); self.assertIn("SÍ va a git", salida)
+        for pista in ("export-secret-keys", "gen-revoke", "FUERA de este equipo"):
+            self.assertIn(pista, salida)
+
+    def test_la_clave_no_trae_subclaves(self):
+        self.crear("uno@example.cl")
+        tipos = subprocess.run(["gpg", "--batch", "--show-keys", "--with-colons", self.archivo], env=self.env, capture_output=True, text=True).stdout
+        self.assertFalse([ln for ln in tipos.splitlines() if ln.startswith("sub:")])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -2,14 +2,36 @@
 
 Todo lo técnico está listo y se prueba solo en cada cambio (`.github/workflows/paquetes.yml`). Lo que sigue necesita **tus cuentas y tu firma**; yo no las creo ni las uso.
 
-## 1. Repositorio APT firmado (Debian, Ubuntu, Mint… y el Centro de Software)
-1. Crea la clave de firma una vez: `./tools/crear-clave-de-publicacion.sh "Tu Nombre" tu@correo` (tú eliges la frase secreta).
-2. En GitHub → Settings → Secrets → Actions agrega `APT_GPG_PRIVATE_KEY` (salida de `gpg --armor --export-secret-keys <huella>`) y `APT_GPG_PASSPHRASE`.
-3. En Settings → Pages elige la rama `gh-pages`.
-4. Publica una *Release* en GitHub: el trabajo `repo-apt` construye el .deb, firma el repositorio y lo sube a Pages.
+## 1. Publicar una versión y el repositorio APT (firmado en TU equipo)
+**Ninguna clave privada vive en GitHub**: ni en secretos ni en la CI. Las dos firmas (la de `SHA256SUMS` y la del repositorio APT) se hacen en tu equipo, con tu llavero. La CI solo prueba y construye lo que no necesita firma (por ejemplo, el `.pkg` de Mac con la clave pública que va en git).
+
+Una sola vez:
+1. Crea la clave de firma: `./tools/crear-clave-de-publicacion.sh "Tu Nombre" tu@correo` (tú eliges la frase secreta). Añade la clave pública a `packaging/release-key.asc` **sin borrar las que ya estén**; haz commit de ese archivo (es público y va en git).
+2. Guarda una copia de la clave privada y el certificado de revocación **fuera del equipo** (el script te explica cómo con `gpg`; no lo hace por ti).
+3. En GitHub → Settings → Pages elige la rama `gh-pages`.
+
+En cada versión:
+1. Sube la versión en `sentinel/core.py`, haz commit y deja el árbol limpio (`make-release.sh` arma todo desde `HEAD`).
+2. Construye y firma en local: `SENTINEL_SIGN_KEY=<huella> ./packaging/make-release.sh`. Deja en `dist/` el `.deb`, el tarball, `SHA256SUMS` y `SHA256SUMS.asc` (firma desprendida de `SHA256SUMS`).
+3. Crea la Release en GitHub y sube a ella esos cuatro archivos.
+4. Publica el repositorio APT: `./tools/publicar-apt.sh <huella> [<otra-huella> ...]`. Arma el repositorio con el **mismo** `.deb` de la versión (`dist/sentinel_<versión>_all.deb`, no con los demás de `dist/`), lo firma con las claves que le des y deja el commit en la rama local `gh-pages` (con tu nombre y correo de git). Sin `--subir` no sube nada y te dice cómo; con `--subir` hace el `git push`.
+   - Prueba local sin publicar: `./tools/crear-repo-apt.sh --salida /tmp/repo <huella>`.
 5. Tus usuarios instalan con las 4 líneas de `LEEME.txt` (carpeta `apt/`). Desde ahí el Centro de Software lo muestra gracias a `packaging/appstream/…metainfo.xml`.
-   - Prueba local sin publicar: `./tools/crear-repo-apt.sh <huella> /tmp/repo`.
    - Si quieres estar en los repositorios oficiales de Debian/Ubuntu, el camino es un paquete fuente enviado a Debian (mentors.debian.net); el .deb actual es la base.
+
+### Cambio de clave (por qué y cómo)
+Hay que cambiar de clave porque la actual estuvo guardada en GitHub como secreto (`APT_GPG_PRIVATE_KEY`, `APT_GPG_PASSPHRASE`): quien tuviera acceso a la cuenta pudo leerla. Se hace en dos tiempos para no dejar fuera a nadie:
+
+1. **Crea la clave nueva** con `./tools/crear-clave-de-publicacion.sh "Tu Nombre" tu@correo`. Añade su parte pública a `packaging/release-key.asc` y conserva la vieja. Guarda las copias fuera del equipo.
+2. **Haz commit** de `packaging/release-key.asc` (ya con las dos claves públicas).
+3. **Publica la 2.12.6 firmada solo con la clave vieja**: `SENTINEL_SIGN_KEY=E46805D3F897C5C5F09D4CD879D4AF9784AD0C94 ./packaging/make-release.sh`. El repositorio APT sí se firma con las dos: `./tools/publicar-apt.sh E46805D3F897C5C5F09D4CD879D4AF9784AD0C94 <huella-nueva> --subir`.
+4. **Borra los secretos** `APT_GPG_PRIVATE_KEY` y `APT_GPG_PASSPHRASE` en GitHub (Settings → Secrets and variables → Actions). Con eso GitHub deja de guardar ninguna clave privada.
+5. **Desde la versión siguiente, firma con la nueva** (`SENTINEL_SIGN_KEY=<huella-nueva>`; si quieres, con las dos mientras haga falta).
+6. **Más adelante**, cuando los equipos ya tengan la 2.12.6 o posterior, quita la clave vieja de `packaging/release-key.asc` y **revócala** (`gpg --gen-revoke` o el certificado que guardaste; publica la revocación).
+
+**Por qué la 2.12.6 va firmada solo con la vieja.** Los equipos que hoy tienen la 2.12.5 comprueban la firma con `gpg` y exigen que `gpg` termine sin ningún error. Si el `.asc` trae una segunda firma de una clave que esos equipos todavía no conocen, `gpg` la marca como «clave desconocida» y termina con error, aunque la otra firma sea buena: la actualización se rechazaría. Esos equipos aún no tienen la clave nueva (la reciben justamente con la 2.12.6, que trae el `release-key.asc` con las dos), así que a ellos hay que darles una publicación con una sola firma, la que ya conocen. Desde la 2.12.6 el verificador acepta varias firmas (basta una buena de una clave que tenga), y por eso a partir de la siguiente versión ya se puede firmar con la nueva, o con las dos.
+
+El repositorio APT es distinto: `apt` acepta si **al menos una** de las firmas es de una clave de su llavero, así que ahí desde ya se firma con las dos. Además, el `.deb` trae el llavero (`/usr/share/keyrings/sentinel-archive-keyring.gpg`) y, al instalarse, reemplaza la copia que quien usa APT puso en `/etc/apt/keyrings/`: así, cuando retires la clave vieja, esos usuarios ya tendrán la nueva.
 
 ## 2. Snap Store (confinamiento *classic*)
 1. Cuenta en https://snapcraft.io y `snapcraft register sentinel-hids` (si el nombre está tomado, cambia `name:` en `snap/snapcraft.yaml`).
