@@ -17,6 +17,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **El monitor busca shells inversas en cada revisión:** las busca en cada revisión de procesos (cada 5 minutos por omisión), no solo en el informe del equipo unas veces al día. Un aviso alto por proceso; se apaga con `shell_reversa = no` en `[hostcheck]`. El informe del equipo en Linux y en macOS usa la misma comprobación.
 
 ### Cambiado
+- **Las ráfagas de avisos altos de archivos se agrupan:** más de 5 avisos altos en la misma carpeta y la misma revisión salen como un solo aviso con la lista de rutas (`agrupar_altos_desde` en `[ruido]`; 0 lo apaga). Lo crítico y las puertas traseras siguen saliendo de uno en uno.
 - **La vigilancia en vivo gasta mucha menos CPU con referencias grandes:** con 193 000 entradas, una tanda de 500 rutas costaba unos 25 s de CPU. Ahora tarda menos de 0,1 s, gracias a un índice ordenado en memoria que se rehace solo cuando cambia la referencia.
 - **Registros de UFW: un escaneo de puertos desde la red local es un aviso alto:** antes era bajo. Los anuncios por difusión y multidifusión no cuentan como escaneo. No se bloquea ni crea expediente, y el aviso lo dice.
 - **Señuelos: una conexión desde la red local es un aviso alto, como desde fuera:** antes era bajo (`toque_red_local`). Nadie legítimo usa esos puertos, tampoco desde dentro. No se bloquea ni crea expediente, y el aviso lo dice.
