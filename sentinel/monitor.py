@@ -7,6 +7,7 @@ import queue
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 import time
 
@@ -153,6 +154,72 @@ class Monitor:
             pass
         self.stop.set()
 
+    # ---------- bucle principal
+    def _paso(self, nombre: str, fn, gravedad: str = "low") -> bool:
+        """Ejecuta un paso del bucle principal aislado: si falla se registra y el monitor sigue con los demás pasos.
+
+        Un paso que falla varias vueltas seguidas emite un evento (con clave fija para no inundar): si no, un disco lleno
+        o un error permanente pasaría callado, o tumbaría el monitor y systemd lo reiniciaría en bucle sin avisar a nadie."""
+        fallos = self.__dict__.setdefault("_fallos", {})
+        try:
+            fn()
+        except Exception as e:
+            fallos[nombre] = fallos.get(nombre, 0) + 1
+            print(f"sentinel monitor: el paso «{nombre}» falló ({type(e).__name__}: {e})", file=sys.stderr, flush=True)
+            if fallos[nombre] == 3 or (fallos[nombre] > 3 and fallos[nombre] % 60 == 0):
+                try:
+                    self.alerter.emit(gravedad, "monitor", "error", f"El paso «{nombre}» del monitor lleva {fallos[nombre]} vueltas fallando ({type(e).__name__}); el resto sigue funcionando", key=f"mon:paso:{nombre}")
+                except Exception:
+                    pass          # si ni siquiera se puede avisar (disco lleno), queda el registro en el journal
+            return False
+        fallos.pop(nombre, None)
+        return True
+
+    def _vuelta(self) -> None:
+        """Una vuelta del bucle principal: cada paso va en su propio try/except (ver «_paso»)."""
+        t = core.now()
+        ult = self._ult
+        every = self.cfg.getint("hostcheck", "interval_seconds", fallback=300)
+        self._paso("latido", self.heartbeat)
+        self._paso("bloqueos", self.banner.expire)
+        if t - getattr(self, "_upd", 0) > update.TTL:
+            self._upd = t
+            self._paso("actualizaciones", self._buscar_actualizacion)
+        if t - getattr(self, "_pruned", 0) > 86400:
+            self._pruned = t
+            self._paso("limpieza", lambda: self.intel.store.prune(self.cfg.getint("intel", "retention_days", fallback=90)))
+        self._paso("latido externo", lambda: self._latido_externo(t))
+        if t - ult["fw"] >= self.cfg.getint("firewall", "refresh_seconds", fallback=60):
+            ult["fw"] = t
+
+            def fw():
+                self.banner.reafirmar()                      # macOS olvida los bloqueos al reiniciar
+                firewall.watch(self.cfg, self.alerter)       # foto para el panel (nunca con información vieja) y aviso si alguien cambia las reglas por fuera
+            self._paso("firewall", fw)
+        if t - getattr(self, "_endurecer", 0) >= endurecer.ANOTAR_CADA:
+            self._endurecer = t
+            self._paso("endurecimiento", endurecer.anotar_estado)   # lo que solo puede leer un administrador, para la página «Endurecimiento»
+        if t - ult["host"] >= every:
+            ult["host"] = t
+            self._paso("revisión del equipo", lambda: self.host.run(deep=False))
+        if t - ult["fim"] >= 900:
+            ult["fim"] = t
+            self._paso("revisión de integridad", lambda: self.fim.scan())
+        if t - ult["deep"] >= 86400:
+            ult["deep"] = t
+            self._paso("revisión profunda", lambda: (self.fim.scan(deep=True), self.host.run(deep=True)), "medium")
+
+    def _buscar_actualizacion(self) -> None:
+        u = update.check(self.cfg, force=True)
+        if u["available"]:
+            self.alerter.emit("low", "update", "disponible", f"Hay una versión nueva de Sentinel: {u['latest']} (tienes la {u['current']}). Ábrela en el panel para actualizar.", key=f"update:{u['latest']}")
+
+    def _latido_externo(self, t: float) -> None:
+        hb = self.cfg.get("alerts", "heartbeat_url", fallback="")
+        if hb and t - getattr(self, "_hb", 0) >= self.cfg.getint("alerts", "heartbeat_seconds", fallback=300):
+            self._hb = t
+            threading.Thread(target=heartbeat.ping, args=(hb,), daemon=True).start()      # no frena el monitor si el servicio tarda
+
     def run(self) -> None:
         signal.signal(signal.SIGTERM, self._on_term)
         signal.signal(signal.SIGINT, lambda *a: self.stop.set())
@@ -169,62 +236,10 @@ class Monitor:
             t = threading.Thread(target=self._guard, args=(name, fn), daemon=True)
             t.start(); self.threads.append(t)
         self.alerter.emit("info", "monitor", "inicio", f"Sentinel {core.VERSION} iniciado (vigilancia en vivo de archivos: {'sí' if live else 'no, revisión periódica'})", key=f"mon:start:{int(core.now())}")
+        self._ult = {"host": 0.0, "fim": 0.0, "fw": 0.0, "deep": core.now()}
         every = self.cfg.getint("hostcheck", "interval_seconds", fallback=300)
-        last_host = last_fim = last_fw = 0.0
-        last_deep = core.now()
         while not self.stop.is_set():
-            t = core.now()
-            self.heartbeat()
-            self.banner.expire()
-            if t - getattr(self, "_upd", 0) > update.TTL:
-                self._upd = t
-                try:
-                    u = update.check(self.cfg, force=True)
-                    if u["available"]:
-                        self.alerter.emit("low", "update", "disponible", f"Hay una versión nueva de Sentinel: {u['latest']} (tienes la {u['current']}). Ábrela en el panel para actualizar.", key=f"update:{u['latest']}")
-                except Exception:
-                    pass
-            if t - getattr(self, "_pruned", 0) > 86400:
-                self._pruned = t
-                try:
-                    self.intel.store.prune(self.cfg.getint("intel", "retention_days", fallback=90))
-                except Exception:
-                    pass
-            hb = self.cfg.get("alerts", "heartbeat_url", fallback="")
-            if hb and t - getattr(self, "_hb", 0) >= self.cfg.getint("alerts", "heartbeat_seconds", fallback=300):
-                self._hb = t
-                threading.Thread(target=heartbeat.ping, args=(hb,), daemon=True).start()      # no frena el monitor si el servicio tarda
-            if t - last_fw >= self.cfg.getint("firewall", "refresh_seconds", fallback=60):
-                last_fw = t
-                try:
-                    self.banner.reafirmar()                      # macOS olvida los bloqueos al reiniciar
-                    firewall.watch(self.cfg, self.alerter)       # foto para el panel (nunca con información vieja) y aviso si alguien cambia las reglas por fuera
-                except Exception as e:
-                    self.alerter.emit("low", "monitor", "error", f"No pude leer el firewall ({type(e).__name__})", key="mon:err:fw")
-            if t - getattr(self, "_endurecer", 0) >= endurecer.ANOTAR_CADA:
-                self._endurecer = t
-                try:
-                    endurecer.anotar_estado()                    # lo que solo puede leer un administrador, para la página «Endurecimiento»
-                except Exception as e:
-                    self.alerter.emit("low", "monitor", "error", f"No pude comprobar el endurecimiento ({type(e).__name__})", key="mon:err:endurecer")
-            if t - last_host >= every:
-                last_host = t
-                try:
-                    self.host.run(deep=False)
-                except Exception as e:
-                    self.alerter.emit("low", "monitor", "error", f"Revisión del equipo falló ({type(e).__name__})", key="mon:err:host")
-            if t - last_fim >= 900:
-                last_fim = t
-                try:
-                    self.fim.scan()
-                except Exception as e:
-                    self.alerter.emit("low", "monitor", "error", f"Revisión de integridad falló ({type(e).__name__})", key="mon:err:fimscan")
-            if t - last_deep >= 86400:
-                last_deep = t
-                try:
-                    self.fim.scan(deep=True); self.host.run(deep=True)
-                except Exception as e:
-                    self.alerter.emit("medium", "monitor", "error", f"La revisión profunda diaria falló ({type(e).__name__})", key="mon:err:profunda")
+            self._vuelta()
             self.stop.wait(min(10, every))
         for p in self.procs:
             p.terminate()
