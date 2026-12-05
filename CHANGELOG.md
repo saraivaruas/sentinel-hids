@@ -4,6 +4,16 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+## [2.12.6] - 2026-12-05
+
+Primera parte del plan de corrección que salió de la revisión completa del 2026-12-05: la fase A, de seguridad urgente. Se recomienda actualizar.
+
+**Al actualizar:**
+- Si usas el repositorio APT, esta versión deja en tu equipo la clave de firma nueva para las próximas versiones; no tienes que hacer nada.
+- Un equipo instalado sin la clave de firma (desde `git clone` antes de esta versión, o con un `.pkg` de prueba) ya no se actualiza solo: reinstálalo una vez con el `.deb` o con el instalador del `.tar.gz`.
+- Los avisos de archivos pendientes pueden repetirse una vez.
+- En macOS se actualiza con el botón «Actualizar» del panel o con `sudo sentinel update --instalar`.
+
 ### Agregado
 - **El `.deb` trae el llavero del repositorio APT** (`/usr/share/keyrings/sentinel-archive-keyring.gpg`). Si ya usabas el repositorio, el postinst pone al día tu copia de `/etc/apt/keyrings/sentinel-archive-keyring.gpg`, así recibes la clave nueva con una actualización normal. Solo lo hace si esa copia ya existe, es un archivo normal de root y es distinta; nunca la crea ni sigue enlaces. Pruebas nuevas en `tests/test_llavero_apt.py`.
 - **Cambio de clave de firma sin dejar fuera a nadie:** el archivo de claves puede traer varias claves públicas y la publicación varias firmas. Se acepta si al menos una firma es de una clave conocida y ninguna firma de una clave conocida falla; las firmas de claves desconocidas no cuentan. Vale para `gpg` en Linux y para el verificador propio de macOS, que además rechaza las firmas anteriores a la creación de su clave y los subpaquetes críticos que no entiende. Pruebas nuevas en `tests/test_sigcheck.py`.

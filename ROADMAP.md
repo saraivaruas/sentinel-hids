@@ -24,7 +24,7 @@ Revisión completa del código en cuatro frentes: motor de detección, panel y l
 | A.6 | 🟡 | Cortafuegos | Bloqueos siempre por delante de lo permitido (iptables); estado real de ufw y de pf; modo prueba obligatorio y comprobación de la sesión actual al limitar SSH; guardar al confirmar. Hecho y probado con simulaciones; falta probarlo en un servidor real (ufw, iptables y SSH) y en un Mac. Más adelante: una cadena propia para los bloqueos, inmune a reglas de otros programas. |
 | A.7 | 🟡 | Rutas de macOS bien clasificadas | `/private/etc/...` con la misma gravedad que `/etc/...`; LaunchDaemons y LaunchAgents como altos. Hecho y probado con simulaciones; falta comprobarlo en un Mac. |
 | A.8 | 🟡 | Publicación desde la etiqueta | Tarball con `git archive` desde lo versionado y un único `.deb` por versión (el repositorio APT usa el de la Release, con `tools/publicar-apt.sh`): hecho, se estrena en la próxima publicación. |
-| A.9 | ⬜ | Publicar 2.12.6 | Con A.1–A.8 y los arreglos de falsas alarmas que ya están en «Sin publicar». |
+| A.9 | 🟡 | Publicar 2.12.6 | Con A.1–A.8 y los arreglos de falsas alarmas. Versión preparada; falta probar en el equipo del autor la actualización desde la 2.12.5, firmarla con la clave actual y publicarla, con el repositorio APT firmado con las dos claves. |
 
 ### Fase B: detección más completa (Linux y macOS)
 
