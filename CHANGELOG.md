@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Agregado
+- **FSEvents para macOS:** módulo nuevo que recibe del sistema cada cambio de archivos en el momento, con `ctypes` y sin dependencias nuevas. Traduce las rutas reales que entrega macOS (`/private/etc/...`) a las que vigila Sentinel, revisa entera la parte afectada si el sistema avisa que perdió eventos y, antes de cerrar, espera a que termine cualquier aviso en curso.
 - **Tope de avisos en pantalla:** como máximo 8 notificaciones o ventanas por minuto (`notify_max_per_min` en `[general]`; 0 lo apaga). Lo que sobra se resume en un solo «y N avisos más». Las críticas siempre se muestran.
 - **`sentinel baseline host --usb=NOMBRE` y `--modulo=NOMBRE`:** aceptan solo ese dispositivo o ese módulo, sin dar por buenos los demás puertos, USB y módulos.
 - **`sentinel baseline accept --solo RUTA…`:** acepta exactamente esas rutas, sin el contenido de las carpetas.
