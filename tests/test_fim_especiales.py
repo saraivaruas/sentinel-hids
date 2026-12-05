@@ -2,9 +2,10 @@
 
 Cada prueba corre lo probado en un hilo con tope de tiempo: si el fallo vuelve, la suite falla en lugar de colgarse."""
 import os
-import resource
 import socket
 import stat
+import subprocess
+import sys
 import threading
 import unittest
 
@@ -114,18 +115,21 @@ class EnlacesWebTests(unittest.TestCase):
     def test_enlace_a_dev_zero_no_consume_memoria(self):
         p = os.path.join(self.e.tree, "x.php")
         os.symlink("/dev/zero", p)
-        # tope de memoria del proceso: si se intentara leer /dev/zero entero, saltaría MemoryError en vez de llenar el equipo
-        antes = resource.getrlimit(resource.RLIMIT_AS)
-        try:
-            try:
-                resource.setrlimit(resource.RLIMIT_AS, (2 << 30, antes[1]))
-            except (ValueError, OSError):
-                pass
-            terminó, r = con_tope(fim.scan_content, p, ["php"], 2_000_000, self.e.cfg)
-        finally:
-            resource.setrlimit(resource.RLIMIT_AS, antes)
-        self.assertTrue(terminó)
-        self.assertEqual(r, [])
+        # En un proceso aparte con tope de memoria: si se intentara leer /dev/zero entero, saltaría MemoryError en vez de llenar el equipo.
+        # El tope no se pone en el proceso de las pruebas: con los hilos que dejan otras pruebas puede ocupar ya más de 2 GiB de direcciones,
+        # y entonces cualquier hilo nuevo se queda sin memoria y la suite se cuelga (pasó en la CI con Python 3.11 y 3.12).
+        codigo = ("import resource, sys\n"
+                  "try:\n"
+                  "    resource.setrlimit(resource.RLIMIT_AS, (2 << 30, resource.getrlimit(resource.RLIMIT_AS)[1]))\n"
+                  "except (ValueError, OSError):\n"
+                  "    pass\n"
+                  "sys.path.insert(0, sys.argv[1])\n"
+                  "from sentinel import core, fim\n"
+                  "print(fim.scan_content(sys.argv[2], ['php'], 2_000_000, core.load_config()))\n")
+        raiz = os.path.dirname(os.path.dirname(os.path.abspath(fim.__file__)))
+        r = subprocess.run([sys.executable, "-c", codigo, raiz, p], capture_output=True, text=True, timeout=TOPE * 2, check=False)
+        self.assertEqual(r.returncode, 0, r.stderr[-800:])
+        self.assertEqual(r.stdout.strip(), "[]")
 
     @unittest.skipUnless(hasattr(os, "mkfifo"), "sin mkfifo")
     def test_enlace_a_fifo_o_fifo_con_extension_php_no_cuelga(self):
