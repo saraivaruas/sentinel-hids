@@ -7,15 +7,20 @@ import hashlib
 import importlib.util
 import marshal
 import os
+import pwd
 import re
 import stat
 import time
 
-from . import core, excepciones, malware, pkgcheck, trabajo
+from . import core, excepciones, malware, pkgcheck, plataforma, trabajo
 
-CRITICAL = [r"^/etc/(passwd|master\.passwd|shadow|gshadow|group|sudoers)(\.|$)", r"^/etc/sudoers\.d/", r"/\.ssh/authorized_keys2?$", r"^/etc/ld\.so\.preload$", r"^/etc/pam\.d/", r"^/root/\.ssh/"]
+CRITICAL = [r"^/etc/(passwd|master\.passwd|shadow|gshadow|group|sudoers)(\.|$)", r"^/etc/sudoers\.d/", r"/\.ssh/authorized_keys2?$", r"^/etc/ld\.so\.preload$", r"^/etc/pam\.d/", r"^/root/\.ssh/",
+            # módulos PAM (cargan en cada inicio de sesión) y configuración del cargador de librerías: equivalen a /etc/pam.d y a ld.so.preload
+            r"^/(usr/)?lib/([^/]+/)?security/", r"^/etc/ld\.so\.conf(\.d/|$)"]
 HIGH = [r"^/etc/ssh/", r"^/usr/local/(s)?bin/", r"^/etc/systemd/system/", r"^/etc/cron", r"^/etc/rc\.local$", r"^/opt/sentinel", r"^/etc/profile", r"^/etc/environment$",
-        r"/\.(bashrc|profile|bash_profile|zshrc)$", r"/\.config/autostart/", r"^/etc/crowdsec/", r"^/etc/ufw/", r"^/etc/hosts$", r"^/etc/sentinel/", r"/\.ssh/",
+        r"/\.(bashrc|profile|bash_profile|bash_login|zshrc)$", r"/\.config/autostart/", r"/\.config/systemd/user/",
+        r"^/var/spool/cron/", r"^/etc/bash\.bashrc$", r"^/etc/xdg/autostart/", r"^/etc/init\.d/", r"^/etc/update-motd\.d/", r"^/etc/apt/apt\.conf\.d/",
+        r"^/etc/udev/rules\.d/", r"^/etc/modprobe\.d/", r"^/etc/modules-load\.d/", r"^/etc/crowdsec/", r"^/etc/ufw/", r"^/etc/hosts$", r"^/etc/sentinel/", r"/\.ssh/",
         # macOS (ya normalizadas sin /private): programas de arranque, tareas programadas y la llave del administrador
         r"^/Library/Launch(Daemons|Agents)/", r"^/Users/[^/]+/Library/LaunchAgents/", r"^/var/at/tabs/", r"^/etc/periodic/", r"^/var/root/\.ssh/"]
 
@@ -31,6 +36,63 @@ SIGNATURES = {
     "python: shell inversa": re.compile(rb"socket\.socket\([^)]{0,200}\)[\s\S]{0,200}(?:pty\.spawn|os\.dup2)"),
     "descarga y ejecución (curl|sh)": re.compile(rb"(?:curl|wget)\s+[^\n|;]{4,200}\|\s*(?:ba)?sh"),
 }
+
+
+# Lugares de persistencia de Linux que se vigilan siempre (se suman a «paths» del usuario; no se reemplazan con él).
+PERSISTENCIA_LINUX = [
+    "/var/spool/cron/crontabs", "/etc/cron.weekly", "/etc/cron.monthly",
+    "/etc/profile", "/etc/bash.bashrc",
+    "/root/.bashrc", "/root/.profile", "/root/.bash_profile", "/root/.bash_login", "/root/.zshrc", "/root/.config/systemd/user", "/root/.config/autostart",
+    "/home/*/.bashrc", "/home/*/.profile", "/home/*/.bash_profile", "/home/*/.bash_login", "/home/*/.zshrc", "/home/*/.config/systemd/user",
+    "/etc/xdg/autostart", "/etc/init.d",
+    "/etc/update-motd.d", "/etc/apt/apt.conf.d", "/etc/udev/rules.d", "/etc/modprobe.d", "/etc/modules-load.d", "/etc/ld.so.conf.d", "/etc/ld.so.conf",
+    "/lib/*/security", "/usr/lib/*/security", "/lib/security",
+]
+SIN_VALOR = ("nologin", "false", "sync", "shutdown", "halt")
+
+
+def _cuentas_con_shell() -> list[str]:
+    """Carpeta .ssh de las cuentas que pueden entrar con un shell válido y viven fuera de /home y /root (las de /home ya van con comodín)."""
+    try:
+        with open("/etc/shells", encoding="utf-8", errors="replace") as fh:
+            validos = {l.strip() for l in fh if l.strip().startswith("/")}
+    except OSError:
+        validos = set()
+    out = set()
+    for u in pwd.getpwall():
+        sh = u.pw_shell or ""
+        if not sh or os.path.basename(sh) in SIN_VALOR or (validos and sh not in validos):
+            continue
+        h = (u.pw_dir or "").rstrip("/")
+        if not h or h == "/root" or h.startswith("/home/") or not os.path.isdir(h):
+            continue
+        out.add(h + "/.ssh")
+    return sorted(out)
+
+
+def persistencia(cfg) -> tuple[list[str], list[str]]:
+    """(rutas fijas, rutas según las cuentas del equipo) de persistencia a vigilar, ya sin las que el usuario quitó. En macOS no se aplica (otra tarea)."""
+    if plataforma.ES_MAC or not cfg.getboolean("fim", "persistencia", fallback=True):
+        return [], []
+    quitar = core.csv(cfg.get("fim", "persistencia_quitar", fallback=""))
+
+    def queda(r: str) -> bool:
+        return not any(fnmatch.fnmatch(r, q) for q in quitar)
+    return [r for r in PERSISTENCIA_LINUX if queda(r)], [r for r in _cuentas_con_shell() if queda(r)]
+
+
+def raices(cfg) -> list[str]:
+    """Todo lo que se vigila: las rutas del usuario, la persistencia de Linux y las carpetas web. Lo que no existe se ignora."""
+    fijas, cuentas = persistencia(cfg)
+    base = expand(core.csv(cfg.get("fim", "paths", fallback="")) + core.csv(cfg.get("fim", "www", fallback="")))
+    vistos = {os.path.realpath(r) for r in base}
+    extra = []
+    for r in expand(fijas + cuentas):
+        real = os.path.realpath(r)       # en distribuciones con /lib → /usr/lib la misma carpeta de PAM aparecería dos veces
+        if real not in vistos:
+            vistos.add(real)
+            extra.append(r)
+    return sorted(set(base) | set(extra))
 
 
 def normalizar(path: str) -> str:
@@ -442,7 +504,7 @@ class Fim:
         return es_dir or nombre in CONFIG_WEB or os.path.splitext(nombre)[1].lstrip(".") in self.exts
 
     def roots(self) -> list[str]:
-        return expand(core.csv(self.cfg.get("fim", "paths", fallback="")) + self.www)
+        return raices(self.cfg)
 
     def load(self) -> dict | None:
         return core.read_json(self.path)

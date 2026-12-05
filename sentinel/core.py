@@ -109,6 +109,11 @@ paths = /etc/passwd,/etc/shadow,/etc/group,/etc/gshadow,/etc/sudoers,/etc/sudoer
 ; carpetas de aplicaciones web a vigilar (busca además puertas traseras en el contenido)
 www = /var/www/html
 www_exts = php,phtml,phar,php5,php7,jsp,asp,aspx,cgi,pl,sh,py
+; lugares de persistencia de Linux (cron, perfiles de shell, PAM, udev…) que se vigilan siempre, además de «paths» (solo en Linux)
+persistencia = yes
+; rutas de esa lista fija que NO quieres vigilar (admite comodines), separadas por coma. Ej.: /etc/init.d,/home/*/.zshrc
+persistencia_quitar =
+; los excludes valen solo dentro de las carpetas web (www)
 excludes = */node_modules/*,*/.git/*,*/cache/*,*/storage/logs/*,*/storage/framework/*,*.log,*/uploads/*,*/vendor/*
 ; de lo excluido en un sitio web, donde igual se revisa el código (vacío = no revisar)
 codigo_en = */uploads/*,*/cache/*,*/vendor/*
