@@ -21,7 +21,7 @@ import sys
 import time
 from dataclasses import dataclass
 
-from . import core, firewall, fim, hostcheck, mailer, plataforma, report, servicio
+from . import core, firewall, fim, hostcheck, mailer, plataforma, procmac, report, servicio
 from .firewall import exposure
 
 NIVELES = ("ALTO", "MEDIO", "BAJO")
@@ -130,12 +130,40 @@ def lineas_ps():
             yield p[0], os.path.basename(p[1].split()[0]).lstrip("-"), p[1][:300]
 
 
+MARCA_LANZADOR = "from sentinel.cli import main; sys.exit(main(sys.argv[2:]))"      # el final del código del lanzador y del servicio de launchd
+
+
+def _uid_ps(pid: str) -> "str | None":
+    rc, out = core.run(["ps", "-o", "uid=", "-p", str(pid)], 10)
+    return out.strip() or None if rc == 0 else None
+
+
+def _es_sentinel_ps(real: str, cmd: str, pid: str) -> bool:
+    """¿Es de verdad Sentinel, y no un proceso que lo nombra? El programa real es un intérprete de Python, la línea de comandos es la de
+    su lanzador (aislado con -I, con su carpeta de instalación) y, si `ps` lo dice, corre como root."""
+    if not os.path.basename(real).lower().startswith("python"):
+        return False
+    pre, marca, post = cmd.partition(MARCA_LANZADOR)
+    if not marca or not post.split() or post.split()[0] not in (hostcheck.RAIZ, servicio.DESTINO):
+        return False
+    cabeza = pre.split(" -c ", 1)
+    if len(cabeza) != 2 or "-I" not in cabeza[0].split()[1:]:
+        return False
+    return _uid_ps(pid) in (None, "0")
+
+
 def indicios_en_lineas(procesos, omitir=frozenset()):
-    """Lo mismo para una lista (pid, programa, línea de comandos): lo que hay en macOS, donde no se ve si una consola tiene la red como entrada o salida."""
+    """Lo mismo para una lista (pid, programa, línea de comandos): lo que hay en macOS, donde no se ve si una consola tiene la red como entrada o salida.
+    Se salta un proceso por ser un buscador o Sentinel solo según el programa real que ejecuta (ruta del sistema), nunca por lo que diga su línea
+    de comandos; si no se puede saber esa ruta, no se salta."""
     for pid, comm, cmd in procesos:
-        if "sentinel" in cmd or " grep " in f" {cmd} " or comm in omitir:
+        real = procmac.ruta_real(pid)
+        base = os.path.basename(real) if real else comm       # con la ruta real, el nombre sale de ella: argv[0] lo elige quien lanza el proceso
+        if base in omitir:
             continue
-        if comm in TOOLS:
+        if real and (base in LLEVAN_TEXTO or _es_sentinel_ps(real, cmd, pid)):
+            continue
+        if comm in TOOLS or base in TOOLS:
             yield pid, comm, f"Herramienta de túnel o shell en ejecución: PID {pid} ({comm})"
         elif RSH_RE.search(cmd) and not solo_destinos_locales(cmd):
             yield pid, comm, f"Línea de comandos con patrón de shell reversa: PID {pid} ({comm}); comando: {' '.join(cmd.split())[:140]}"
