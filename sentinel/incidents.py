@@ -55,42 +55,58 @@ class Store:
         self.db.close()
 
     # ---------- escritura
-    def _exec(self, sql: str, args=()) -> sqlite3.Cursor:
+    def _touch(self, ip: str, ts: float, n: int) -> bool:
+        """Anota que se vio una IP sin confirmar la transacción (la confirma quien llama). True si es la primera vez."""
+        cur = self.db.execute("UPDATE ips SET last_seen=?, attempts=attempts+? WHERE ip=?", (ts, n, ip))
+        new = cur.rowcount == 0
+        if new:
+            self.db.execute("INSERT INTO ips(ip, first_seen, last_seen, attempts) VALUES(?,?,?,?)", (ip, ts, ts, n))
+        return new
+
+    def _tx(self, pasos) -> None:
+        """Ejecuta varias órdenes como una sola transacción: o quedan todas o ninguna, y se confirma una sola vez."""
         with self.lock:
-            cur = self.db.execute(sql, args)
-            self.db.commit()
-            return cur
+            try:
+                for sql, args in pasos:
+                    self.db.execute(sql, args)
+                self.db.commit()
+            except sqlite3.Error:
+                self.db.rollback()
+                raise
 
     def touch_ip(self, ip: str, ts: float | None = None, n: int = 0) -> bool:
         """Registra que se vio una IP. Devuelve True si es la primera vez."""
         ts = ts or core.now()
         with self.lock:
-            cur = self.db.execute("UPDATE ips SET last_seen=?, attempts=attempts+? WHERE ip=?", (ts, n, ip))
-            new = cur.rowcount == 0
-            if new:
-                self.db.execute("INSERT INTO ips(ip, first_seen, last_seen, attempts) VALUES(?,?,?,?)", (ip, ts, ts, n))
+            new = self._touch(ip, ts, n)
             self.db.commit()
         return new
 
     def record_attempt(self, ip: str, kind: str, user: str | None = None, port: int | None = None, proto: str | None = None, n: int = 1, detail: str = "", ts: float | None = None) -> bool:
         ts = ts or core.now()
-        new = self.touch_ip(ip, ts, n)
-        self._exec("INSERT INTO attempts(ts, ip, kind, user, port, proto, n, detail) VALUES(?,?,?,?,?,?,?,?)", (ts, ip, kind, user, port, proto, n, (detail or "")[:300]))
+        with self.lock:
+            new = self._touch(ip, ts, n)
+            self.db.execute("INSERT INTO attempts(ts, ip, kind, user, port, proto, n, detail) VALUES(?,?,?,?,?,?,?,?)", (ts, ip, kind, user, port, proto, n, (detail or "")[:300]))
+            self.db.commit()
         return new
 
     def set_geo(self, ip: str, geo: dict) -> None:
-        self.touch_ip(ip)
         vals = [geo.get(k) for k in GEO_FIELDS]
-        self._exec(f"UPDATE ips SET {', '.join(k + '=?' for k in GEO_FIELDS)}, geo_at=? WHERE ip=?", (*vals, core.now(), ip))
+        with self.lock:
+            self._touch(ip, core.now(), 0)
+            self.db.execute(f"UPDATE ips SET {', '.join(k + '=?' for k in GEO_FIELDS)}, geo_at=? WHERE ip=?", (*vals, core.now(), ip))
+            self.db.commit()
 
     def ban_started(self, ip: str, until: float, reason: str, backend: str, manual: bool = False) -> None:
-        self.touch_ip(ip)
-        self._exec("INSERT INTO bans(ip, ts, until, reason, backend, manual) VALUES(?,?,?,?,?,?)", (ip, core.now(), until, reason, backend, 1 if manual else 0))
-        self._exec("UPDATE ips SET status='bloqueada' WHERE ip=?", (ip,))
+        with self.lock:
+            self._touch(ip, core.now(), 0)
+            self.db.execute("INSERT INTO bans(ip, ts, until, reason, backend, manual) VALUES(?,?,?,?,?,?)", (ip, core.now(), until, reason, backend, 1 if manual else 0))
+            self.db.execute("UPDATE ips SET status='bloqueada' WHERE ip=?", (ip,))
+            self.db.commit()
 
     def ban_released(self, ip: str, by: str, expired: bool = False) -> None:
-        self._exec("UPDATE bans SET released_at=?, released_by=? WHERE ip=? AND released_at IS NULL", (core.now(), by, ip))
-        self._exec("UPDATE ips SET status=? WHERE ip=?", ("observada" if expired else "liberada", ip))
+        self._tx([("UPDATE bans SET released_at=?, released_by=? WHERE ip=? AND released_at IS NULL", (core.now(), by, ip)),
+                  ("UPDATE ips SET status=? WHERE ip=?", ("observada" if expired else "liberada", ip))])
 
     def add_packets(self, agg: dict, recent: list[dict]) -> None:
         """agg: {(ip, proto, dport, flags): [first, last, count, bytes]}; recent: lista de paquetes sueltos."""
