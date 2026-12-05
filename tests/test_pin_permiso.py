@@ -64,7 +64,7 @@ class ReinicioTests(Base):
 
     def test_un_permiso_de_reinicio_no_deja_saltarse_el_pin(self):
         pin.authorize_stop(60, (pin.ALCANCE_PARAR,))
-        for fn, extra in (("cmd_despedida", {}), ("cmd_baseline", {"action": "accept"})):
+        for fn, extra in (("cmd_despedida", {}), ("cmd_baseline", {"action": "accept"}), ("cmd_baseline", {"action": "paquete"})):
             a = cli.argparse.Namespace(fn=getattr(cli, fn), pin_stdin=True, **extra)
             with mock.patch.object(pin, "next_stdin_line", return_value="equivocado"):
                 self.assertEqual(cli.gate(a), 2, fn)
@@ -74,6 +74,20 @@ class ReinicioTests(Base):
         pin.authorize_stop()                                  # lo que concede «pin autorizar» tras demostrar el PIN
         self.assertEqual(self.run_cli(["--pin-stdin", "baseline", "accept", "/opt/sentinel"], ""), 0)   # sin pedir el PIN otra vez
         self.assertEqual(self.run_cli(["--pin-stdin", "pin", "autorizar"], ""), 0)                      # y «autorizar» tampoco pregunta de nuevo
+
+    def test_el_permiso_del_instalador_deja_aceptar_el_paquete_sin_repetir_el_pin(self):
+        pin.authorize_stop()
+        a = cli.argparse.Namespace(fn=cli.cmd_baseline, pin_stdin=True, action="paquete")
+        with mock.patch.object(pin, "next_stdin_line", return_value="equivocado") as pide:
+            self.assertIsNone(cli.gate(a))
+        pide.assert_not_called()
+
+    def test_baseline_paquete_sin_permiso_pide_el_pin(self):
+        a = cli.argparse.Namespace(fn=cli.cmd_baseline, pin_stdin=True, action="paquete")
+        with mock.patch.object(pin, "next_stdin_line", return_value="equivocado"):
+            self.assertEqual(cli.gate(a), 2)
+        with mock.patch.object(pin, "next_stdin_line", return_value="secreto-1"):
+            self.assertIsNone(cli.gate(a))
 
     def test_autorizar_con_un_permiso_de_reinicio_si_pregunta(self):
         pin.authorize_stop(60, (pin.ALCANCE_PARAR,))

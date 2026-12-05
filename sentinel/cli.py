@@ -155,6 +155,29 @@ def cmd_scan(a) -> int:
     return 2 if worst >= 3 else 1 if worst == 2 else 0
 
 
+def _baseline_paquete(f, ruta: str | None, raiz: str = "/", dueno: tuple = (0, 0)) -> int:
+    """Tras actualizar el .deb: acepta como nueva referencia SOLO los archivos del paquete que coinciden con su manifiesto (nunca la configuración)."""
+    from . import manifiesto
+    ruta = ruta or manifiesto.RUTA
+    man = manifiesto.leer(ruta)
+    if man is None:
+        print(f"No se aceptó nada: falta el manifiesto del paquete ({ruta}) o está dañado.", file=sys.stderr); return 1
+    if man["version"] != core.VERSION:
+        print(f"No se aceptó nada: el manifiesto es de la versión {man['version']} y la instalada es la {core.VERSION}.", file=sys.stderr); return 1
+    base = f.load()
+    if not base or not isinstance(base.get("files"), dict):
+        print("No hay referencia previa de integridad: no se aceptó nada (créala con «sentinel baseline init»).", file=sys.stderr); return 1
+    aceptar, rechazados = manifiesto.que_aceptar(man, base["files"], raiz, dueno)
+    if aceptar:
+        f.accept(aceptar, exacto=True)
+    print(f"Aceptados {len(aceptar)} elementos del paquete.")
+    for r, motivo in rechazados[:20]:
+        print(f"no se aceptó (se sigue vigilando): {r} — {motivo}")
+    if len(rechazados) > 20:
+        print(f"... y {len(rechazados) - 20} más sin aceptar.")
+    return 1 if rechazados else 0
+
+
 def cmd_baseline(a) -> int:
     cfg, al, allow, _ = build()
     f = fim.Fim(cfg, al, allow)
@@ -174,6 +197,8 @@ def cmd_baseline(a) -> int:
         hc.init()
         print("Referencia del equipo actualizada (puertos, USB y módulos actuales aceptados como normales)")
         return 0
+    if a.action == "paquete":
+        return _baseline_paquete(f, getattr(a, "manifiesto", None))
     if a.action == "init":
         n = f.init()
         hostcheck.HostCheck(cfg, al, allow).init()
@@ -894,7 +919,7 @@ def gate(a) -> int | None:
     """None = puede seguir. Si hay PIN y no se demuestra, devuelve el código de salida."""
     if not core.is_root() or not pin.required() or not _protected(a):
         return None
-    if (a.fn.__name__ == "cmd_despedida" or (a.fn.__name__ == "cmd_baseline" and a.action == "accept")) and pin.stop_authorized(pin.ALCANCE_ACEPTAR):
+    if (a.fn.__name__ == "cmd_despedida" or (a.fn.__name__ == "cmd_baseline" and a.action in ("accept", "paquete"))) and pin.stop_authorized(pin.ALCANCE_ACEPTAR):
         return None                          # la actualización del paquete ya verificó el PIN hace un momento: no se pregunta dos veces
     given = pin.next_stdin_line() if a.pin_stdin else pin.ask()
     _last_given[0] = given or ""
@@ -1152,7 +1177,7 @@ def main(argv=None) -> int:
     sub.add_parser("status", help="estado de los servicios y últimos eventos").set_defaults(fn=cmd_status)
     s = sub.add_parser("scan", help="revisa ahora integridad y estado del equipo"); s.add_argument("--deep", action="store_true", help="revisión profunda (recalcula todas las huellas, SUID, procesos ocultos)")
     s.add_argument("--json", action="store_true"); s.add_argument("--quiet", action="store_true", help="sin notificaciones"); s.add_argument("--watchdog", action="store_true", help="avisa si el monitor dejó de latir"); s.set_defaults(fn=cmd_scan)
-    s = sub.add_parser("baseline", help="crea o actualiza la referencia de integridad"); s.add_argument("action", choices=["init", "accept", "host"]); s.add_argument("paths", nargs="*"); s.add_argument("--solo", nargs="+", metavar="RUTA", help="con «accept»: acepta exactamente esas rutas, sin lo que haya dentro de las carpetas"); s.add_argument("--usb", action="append", help="con «host»: acepta solo este dispositivo USB (usa --usb=NOMBRE)"); s.add_argument("--modulo", action="append", help="con «host»: acepta solo este módulo del kernel (usa --modulo=NOMBRE)"); s.set_defaults(fn=cmd_baseline)
+    s = sub.add_parser("baseline", help="crea o actualiza la referencia de integridad"); s.add_argument("action", choices=["init", "accept", "host", "paquete"]); s.add_argument("paths", nargs="*"); s.add_argument("--manifiesto", metavar="RUTA", help="con «paquete»: manifiesto del .deb (por omisión /usr/share/sentinel/paquete.json)"); s.add_argument("--solo", nargs="+", metavar="RUTA", help="con «accept»: acepta exactamente esas rutas, sin lo que haya dentro de las carpetas"); s.add_argument("--usb", action="append", help="con «host»: acepta solo este dispositivo USB (usa --usb=NOMBRE)"); s.add_argument("--modulo", action="append", help="con «host»: acepta solo este módulo del kernel (usa --modulo=NOMBRE)"); s.set_defaults(fn=cmd_baseline)
     s = sub.add_parser("events", help="muestra eventos"); s.add_argument("-n", type=int, default=30); s.add_argument("--horas", type=int, default=24); s.add_argument("--min", default="info", choices=list(core.SEV)); s.set_defaults(fn=cmd_events)
     s = sub.add_parser("despedida", help="lo usan los desinstaladores: quita los bloqueos y guarda las copias para deshacer los cambios"); s.set_defaults(fn=cmd_despedida)
     s = sub.add_parser("bans", help="lista, agrega o quita bloqueos"); s.add_argument("action", nargs="?", default="list", choices=["list", "ban", "unban"]); s.add_argument("ip", nargs="?"); s.add_argument("--horas", type=int, default=24); s.add_argument("--motivo", default=""); s.set_defaults(fn=cmd_bans)

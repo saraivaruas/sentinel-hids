@@ -448,14 +448,16 @@ def reclassify(path: str, kind: str, sev: str, detail: str, pkg: bool, sigs: lis
     return sev, detail
 
 
-def cache_verificada(path: str, dueno: int = 0) -> bool:
+def cache_verificada(path: str, dueno: int = 0, raiz: str = "") -> bool:
     """¿Esta caché de Python (.pyc) de Sentinel es exactamente la compilación de su .py? Entonces no hay nada que avisar.
 
     No se excluye la carpeta __pycache__: un .pyc alterado se ejecutaría como administrador, así que solo se acepta el que
-    coincide con su código fuente. Solo se abre si es del administrador (marshal no debe leer datos de cualquiera)."""
+    coincide con su código fuente. Solo se abre si es del administrador (marshal no debe leer datos de cualquiera).
+
+    `raiz`: prefijo con que está montado el árbol (solo las pruebas): se quita para decidir si la ruta es de Sentinel."""
     carpeta, nombre = os.path.split(path)
     m = re.fullmatch(r"(\w+)\.cpython-\d+\.pyc", nombre)
-    if not m or os.path.basename(carpeta) != "__pycache__" or not es_de_sentinel(path):
+    if not m or os.path.basename(carpeta) != "__pycache__" or not es_de_sentinel(path[len(raiz):] if raiz and path.startswith(raiz) else path):
         return False
     fuente = os.path.join(os.path.dirname(carpeta), m.group(1) + ".py")
     try:
