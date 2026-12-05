@@ -323,6 +323,27 @@ class SshTests(Base):
         self.assertEqual(r["aplicadas"], ["ssh-solo-llaves"]); self.assertIn("PasswordAuthentication no", self.leer("/etc/ssh/sshd_config.d/91-sentinel-solo-llaves.conf"))
         self.assertIn(["sshd", "-t"], self.llamadas); self.assertIn(["systemctl", "reload", "ssh"], self.llamadas)
 
+    def test_con_pam_y_teclado_interactivo_no_se_dice_que_ya_exige_llave(self):
+        """«PasswordAuthentication no» no basta si PAM sigue aceptando la contraseña por teclado interactivo."""
+        self.servidor(); self.escribir("/home/ana/.ssh/authorized_keys", "ssh-ed25519 " + "A" * 60 + " ana@pc\n")
+        for conf, esperado in (("PasswordAuthentication no\nUsePAM yes\n", en.PENDIENTE),
+                               ("PasswordAuthentication no\nUsePAM yes\nKbdInteractiveAuthentication no\n", en.APLICADA),
+                               ("PasswordAuthentication no\nUsePAM yes\nChallengeResponseAuthentication no\n", en.APLICADA),
+                               ("PasswordAuthentication no\nUsePAM no\n", en.APLICADA),
+                               ("PasswordAuthentication no\n", en.APLICADA)):           # en Linux UsePAM vale «no» si no está escrito
+            self.escribir("/etc/ssh/sshd_config", conf)
+            self.assertEqual(self.estado("ssh-solo-llaves").codigo, esperado, conf)
+
+    def test_con_pam_sin_llave_no_se_ofrece_apagar_las_contrasenas(self):
+        self.servidor(); self.escribir("/etc/ssh/sshd_config", "PasswordAuthentication no\nUsePAM yes\n")
+        self.assertEqual(self.estado("ssh-solo-llaves").codigo, en.BLOQUEADA)
+
+    def test_en_mac_sin_nada_escrito_se_aceptan_contrasenas(self):
+        self.servidor(); self.escribir("/home/ana/.ssh/authorized_keys", "ssh-ed25519 " + "A" * 60 + " ana@pc\n")
+        self.escribir("/etc/ssh/sshd_config", "PasswordAuthentication no\n")
+        with mock.patch.object(en.plataforma, "ES_MAC", True):
+            self.assertEqual(self.estado("ssh-solo-llaves").codigo, en.PENDIENTE)          # UsePAM y teclado interactivo vienen encendidos
+
     LLAVE_BUENA = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ" + "x" * 40 + " ana@pc\n"
 
     def test_un_authorized_keys_solo_con_comentarios_no_cuenta(self):

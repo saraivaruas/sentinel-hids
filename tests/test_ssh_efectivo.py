@@ -87,6 +87,35 @@ class AuditoriaArchivosTests(Base):
         self.assertEqual(self.llamadas, [])
 
 
+class AuditoriaPamTests(Base):
+    def test_kbdinteractive_y_pam_aceptan_contrasenas_aunque_password_este_en_no(self):
+        self.escribir("/etc/ssh/sshd_config", "PasswordAuthentication no\nKbdInteractiveAuthentication yes\nUsePAM yes\nPermitRootLogin no\n")
+        est, msg, _ = self.ssh()
+        self.assertEqual(est, audit.FAIL); self.assertIn("PAM", msg)
+
+    def test_kbdinteractive_por_defecto_con_usepam_de_ubuntu_sin_la_linea_de_kbd(self):
+        self.escribir("/etc/ssh/sshd_config", "PasswordAuthentication no\nUsePAM yes\nPermitRootLogin no\n")          # sin KbdInteractive escrito: vale yes
+        self.assertEqual(self.ssh()[0], audit.FAIL)
+
+    def test_ubuntu_de_fabrica_con_password_no_es_solo_llave(self):
+        self.escribir("/etc/ssh/sshd_config", UBUNTU + "PasswordAuthentication no\n")          # el «KbdInteractiveAuthentication no» de fábrica cierra la vía de PAM
+        self.assertEqual(self.ssh()[0], audit.OK)
+
+    def test_sin_pam_el_teclado_interactivo_no_acepta_contrasenas(self):
+        self.escribir("/etc/ssh/sshd_config", "PasswordAuthentication no\nPermitRootLogin no\n")          # UsePAM por defecto: no
+        self.assertEqual(self.ssh()[0], audit.OK)
+
+    def test_el_nombre_antiguo_tambien_cierra_la_via(self):
+        self.escribir("/etc/ssh/sshd_config", "PasswordAuthentication no\nChallengeResponseAuthentication no\nUsePAM yes\nPermitRootLogin no\n")
+        self.assertEqual(self.ssh()[0], audit.OK)
+
+    def test_con_sshd_t_tambien(self):
+        self.root = True
+        self.sshd_t = "permitrootlogin no\npasswordauthentication no\nkbdinteractiveauthentication yes\nusepam yes\n"
+        self.escribir("/etc/ssh/sshd_config", "x\n")
+        self.assertEqual(self.ssh()[0], audit.FAIL)
+
+
 class SshdTTests(Base):
     def setUp(self):
         super().setUp()

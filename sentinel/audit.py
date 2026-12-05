@@ -51,18 +51,18 @@ def c_ssh(cfg):
     if not ctx.existe("/etc/ssh/sshd_config"):
         return INFO, "No hay servidor SSH instalado", ""
     try:
-        v, origen = endurecer.ssh_efectiva(ctx, "PermitRootLogin", "PasswordAuthentication")
+        v, origen = endurecer.ssh_efectiva(ctx, "PermitRootLogin", *endurecer.SSH_CLAVES_CONTRASENA)
     except endurecer.SinPermiso:
         return INFO, "No se pudo leer la configuración de SSH sin permisos de administrador (ejecuta la auditoría con sudo)", ""
     active = _svc("ssh") == "active" or _svc("sshd") == "active"
     bad = []
     if v["permitrootlogin"] == "yes":
         bad.append("permite entrar como root")
-    if v["passwordauthentication"] == "yes":
-        bad.append("acepta contraseñas (mejor solo llaves)")
+    if endurecer.ssh_acepta_contrasenas(v):
+        bad.append("acepta contraseñas (mejor solo llaves)" + ("" if v["passwordauthentication"] == "yes" else ": por PAM, con KbdInteractiveAuthentication y UsePAM en yes"))
     if not bad:
         return OK, "SSH endurecido" + ("" if active else " (servicio inactivo)"), ""
-    return (WARN if not active else FAIL), "SSH: " + "; ".join(bad) + ("" if active else " (el servicio está inactivo ahora)"), "Crea /etc/ssh/sshd_config.d/99-endurecer.conf con «PermitRootLogin no» y «PasswordAuthentication no» (solo después de comprobar que tienes tu llave) y valida con `sudo sshd -t`"
+    return (WARN if not active else FAIL), "SSH: " + "; ".join(bad) + ("" if active else " (el servicio está inactivo ahora)"), "Crea /etc/ssh/sshd_config.d/99-endurecer.conf con «PermitRootLogin no», «PasswordAuthentication no» y «KbdInteractiveAuthentication no» (solo después de comprobar que tienes tu llave) y valida con `sudo sshd -t`"
 
 
 def c_www(cfg):

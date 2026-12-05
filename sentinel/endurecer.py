@@ -489,8 +489,19 @@ def ssh_efectiva(ctx: Contexto | None = None, *claves: str) -> tuple[dict, str]:
     t = _sshd_t(ctx)
     if t is not None:
         return {c: t.get(c) or _ssh_defecto(c) for c in nombres}, "sshd -T"
-    v = _ssh_vigentes(ctx, *nombres)
-    return {c: _ssh_valor(v, c) or _ssh_defecto(c) for c in nombres}, "archivos"
+    return _ssh_con_defectos(_ssh_vigentes(ctx, *nombres), nombres), "archivos"
+
+
+def _ssh_con_defectos(vigentes: dict, claves) -> dict:
+    return {c: _ssh_valor(vigentes, c) or _ssh_defecto(c) for c in claves}
+
+
+SSH_CLAVES_CONTRASENA = ("PasswordAuthentication", "KbdInteractiveAuthentication", "UsePAM")
+
+
+def ssh_acepta_contrasenas(valores: dict) -> bool:
+    """¿Se puede entrar con contraseña? Sí con PasswordAuthentication, y también por PAM (teclado interactivo) aunque aquella esté en «no»."""
+    return valores["passwordauthentication"] == "yes" or (valores["kbdinteractiveauthentication"] == "yes" and valores["usepam"] == "yes")
 
 
 def _ssh_anulan(ctx: Contexto, vigentes: dict, malas: list, propio: str) -> str:
@@ -507,11 +518,11 @@ def _ssh_basico_estado(ctx: Contexto):
     if not _sshd_hay(ctx):
         return NO_APLICA, "no hay servidor SSH instalado"
     pedido = (("PermitRootLogin", "no"), ("X11Forwarding", "no"), ("PermitEmptyPasswords", "no"))
-    v_ssh = _ssh_vigentes(ctx, *(k for k, _ in pedido), "PasswordAuthentication")
+    v_ssh = _ssh_vigentes(ctx, *(k for k, _ in pedido), *SSH_CLAVES_CONTRASENA)
     falta = [k for k, v in pedido if _ssh_valor(v_ssh, k) != v]
     if not falta:
         return APLICADA, "SSH ya endurecido"
-    if "PermitRootLogin" in falta and _ssh_root_es_la_unica_entrada(ctx, _ssh_valor(v_ssh, "PermitRootLogin"), _ssh_valor(v_ssh, "PasswordAuthentication")):
+    if "PermitRootLogin" in falta and _ssh_root_es_la_unica_entrada(ctx, _ssh_valor(v_ssh, "PermitRootLogin"), "yes" if ssh_acepta_contrasenas(_ssh_con_defectos(v_ssh, [c.lower() for c in SSH_CLAVES_CONTRASENA])) else "no"):
         return BLOQUEADA, "NO se aplica: hoy solo se puede entrar por SSH como root y esta medida lo prohíbe. Crea antes otra cuenta con su llave (o contraseña) y comprueba que entra"
     return PENDIENTE, "falta definir: " + ", ".join(falta) + _ssh_anulan(ctx, v_ssh, falta, "/etc/ssh/sshd_config.d/90-sentinel-endurecer.conf")
 
@@ -528,14 +539,14 @@ def _sshd_comprobar(ctx: Contexto):
 def _ssh_llaves_estado(ctx: Contexto):
     if not _sshd_hay(ctx):
         return NO_APLICA, "no hay servidor SSH instalado"
-    v_ssh = _ssh_vigentes(ctx, "PasswordAuthentication", "PermitRootLogin")
-    if _ssh_valor(v_ssh, "PasswordAuthentication") == "no":
+    v_ssh = _ssh_vigentes(ctx, "PermitRootLogin", *SSH_CLAVES_CONTRASENA)
+    if not ssh_acepta_contrasenas(_ssh_con_defectos(v_ssh, [c.lower() for c in SSH_CLAVES_CONTRASENA])):
         return APLICADA, "SSH ya exige llave"
     entra_root = _ssh_valor(v_ssh, "PermitRootLogin") not in ("no", "forced-commands-only")      # la llave de root no sirve si root no puede entrar
     entra_root = entra_root and bool(_ssh_admitidas(ctx, [("root", "/root")]))
     if not _ssh_tiene_llave(ctx, [c for _, c in _ssh_admitidas(ctx, _ssh_cuentas(ctx))] + (["/root", "/var/root"] if entra_root else [])):
         return BLOQUEADA, "NO se aplica: nadie que pueda entrar tiene una llave SSH autorizada y te quedarías sin poder entrar. Crea una con «ssh-copy-id» primero"
-    anula = _ssh_anulan(ctx, v_ssh, ["PasswordAuthentication"], "/etc/ssh/sshd_config.d/91-sentinel-solo-llaves.conf")
+    anula = _ssh_anulan(ctx, v_ssh, ["PasswordAuthentication", "KbdInteractiveAuthentication"], "/etc/ssh/sshd_config.d/91-sentinel-solo-llaves.conf")
     return PENDIENTE, "SSH todavía acepta contraseñas (las prueban a la fuerza todo el día)" + anula
 
 

@@ -4,10 +4,9 @@ Si una herramienta responde algo que no se reconoce, la revisión queda como «n
 """
 from __future__ import annotations
 
-import glob
 import re
 
-from . import audit, core, servicio
+from . import audit, core, endurecer, servicio
 from .audit import FAIL, INFO, OK, WARN
 
 AJUSTES = "Ajustes del Sistema"
@@ -61,12 +60,12 @@ def c_actualizaciones(cfg):
 def c_ssh(cfg):
     if core.run(["launchctl", "print", "system/com.openssh.sshd"], 20)[0] != 0:
         return OK, "El acceso remoto por SSH está apagado", ""
-    txt = ""
-    for f in ["/etc/ssh/sshd_config"] + sorted(glob.glob("/etc/ssh/sshd_config.d/*.conf")):
-        txt += "\n" + audit._read(f)
-    claves = (re.findall(r"^\s*PasswordAuthentication\s+(\S+)", txt, re.I | re.M) or ["yes"])[0].lower()
-    if claves != "no":
-        return WARN, "El acceso remoto por SSH está encendido y acepta contraseñas", f"Apágalo en {AJUSTES} > General > Compartir si no lo usas, o exige llave (PasswordAuthentication no)"
+    try:
+        v, _ = endurecer.ssh_efectiva(None, *endurecer.SSH_CLAVES_CONTRASENA)
+    except endurecer.SinPermiso:
+        return INFO, "SSH está encendido pero no se pudo leer su configuración sin permisos de administrador (ejecuta la auditoría con sudo)", ""
+    if endurecer.ssh_acepta_contrasenas(v):
+        return WARN, "El acceso remoto por SSH está encendido y acepta contraseñas", f"Apágalo en {AJUSTES} > General > Compartir si no lo usas, o exige llave (PasswordAuthentication no y KbdInteractiveAuthentication no)"
     return OK, "SSH encendido y solo con llave", ""
 
 
