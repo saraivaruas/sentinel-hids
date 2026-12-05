@@ -32,6 +32,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **Endurecimiento «SSH solo con llave»:** el archivo que escribe ahora también apaga `ChallengeResponseAuthentication`, el nombre que usan las versiones de OpenSSH anteriores a la 8.7 para el teclado interactivo. Para deshacerlo basta, como antes, con borrar ese archivo.
 
 ### Corregido
+- **«Cuenta nueva» y «puerto expuesto» ya no se repiten cada hora:** se anotan una vez mientras sigan igual, como los demás estados fijos del equipo.
 - **«Esto es normal» acepta solo lo que figura en el aviso:** sobre una ráfaga aceptaba la carpeta entera, incluido un archivo que se había avisado aparte, y sobre un USB o un módulo aceptaba toda la referencia del equipo. Ahora acepta solo las rutas, el USB o el módulo del aviso. Si la lista de una ráfaga está cortada, no se ofrece.
 - **Las carpetas vigiladas que aparecen después de arrancar se vigilan en vivo:** antes solo se veían en la revisión completa. Ahora se incorporan solas en menos de un minuto, sin reiniciar Sentinel.
 - **Un `chmod` sobre una carpeta vigilada ya no da un falso crítico:** inotify entrega la carpeta con barra final (`/etc/sudoers.d/`), y se tomaba por una carpeta nueva, con un aviso crítico que se repetía.
