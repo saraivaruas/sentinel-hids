@@ -226,17 +226,18 @@ class PacketWatcher:
         self.stats["ultima_deteccion"] = core.iso(t)
         info = explain.TIPOS[f["kind"]]
         where = self.intel.geo_text(ip)
-        self.intel.attempt(ip, f["kind"], n=f["n"], proto="tcp" if f["kind"] != "escaneo_udp" else "udp", detail=f["detail"])
-        agg: dict = {}
-        for (tt, kind, dport, proto, flags, size) in f["packets"]:
-            k = (ip, proto, dport or 0, flags)
-            a = agg.setdefault(k, [tt, tt, 0, 0])
-            a[1] = tt; a[2] += 1; a[3] += size
-        try:
-            self.intel.store.add_packets(agg, [])
-        except Exception:
-            pass
-        self.known.add(ip)
+        if not self.allow.ip_protected(ip):          # la red local avisa, pero no genera expediente ni se recuerda en la captura
+            self.intel.attempt(ip, f["kind"], n=f["n"], proto="tcp" if f["kind"] != "escaneo_udp" else "udp", detail=f["detail"])
+            agg: dict = {}
+            for (tt, kind, dport, proto, flags, size) in f["packets"]:
+                k = (ip, proto, dport or 0, flags)
+                a = agg.setdefault(k, [tt, tt, 0, 0])
+                a[1] = tt; a[2] += 1; a[3] += size
+            try:
+                self.intel.store.add_packets(agg, [])
+            except Exception:
+                pass
+            self.known.add(ip)
         self.alerter.emit("high" if info["nivel"] == "alto" else "medium", "packets", f["kind"], f"{info['nombre']} desde {ip}{f' ({where})' if where else ''}: {f['detail']}{self.allow.nota_proteccion(ip)}", key=f"pkt:{f['kind']}:{ip}:{int(t // 600)}", ip=ip)
         if self.cfg.getboolean("packets", "ban", fallback=True):
             self.banner.ban(ip, f"{info['nombre'].lower()} ({f['detail']})")

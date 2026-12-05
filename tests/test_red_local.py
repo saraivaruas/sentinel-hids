@@ -33,6 +33,14 @@ class CapturaRedLocalTests(unittest.TestCase):
         finally:
             e.close()
 
+    def test_la_red_local_avisa_pero_no_genera_expediente(self):
+        e, w, banner = self._watcher()
+        try:
+            self._escaneo(w, "192.168.1.50")
+            self.assertIsNone(w.intel.store.get_ip("192.168.1.50")); self.assertNotIn("192.168.1.50", w.known)
+        finally:
+            e.close()
+
     def test_escaneo_desde_ip_publica_sigue_bloqueando_sin_la_nota(self):
         e, w, banner = self._watcher()
         try:
