@@ -231,6 +231,7 @@ class MismoVeredictoQueGpgTests(unittest.TestCase):
                 f.write(armada)
             self.assertEqual(sigcheck._verificar_con_gpg(SUMS, firma, self.ruta)[0], openpgp.verificar(SUMS, firma, armada)[0], pos)
 
+    @mock.patch.object(sigcheck.plataforma, "ES_MAC", False)          # la doble comprobación es la de Linux; en macOS solo hay verificador propio
     def test_si_uno_de_los_dos_dice_que_no_verify_rechaza(self):
         fpr = self.nueva()
         firma, publica = self.g("--armor", "--detach-sign", "--local-user", fpr, data=SUMS), self.g("--armor", "--export", fpr)
