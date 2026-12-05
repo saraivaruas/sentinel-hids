@@ -11,6 +11,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **El monitor busca shells inversas en cada revisión:** las busca en cada revisión de procesos (cada 5 minutos por omisión), no solo en el informe del equipo unas veces al día. Un aviso alto por proceso; se apaga con `shell_reversa = no` en `[hostcheck]`. El informe del equipo en Linux y en macOS usa la misma comprobación.
 
 ### Cambiado
+- **Señuelos: una conexión desde la red local es un aviso alto, como desde fuera:** antes era bajo (`toque_red_local`). Nadie legítimo usa esos puertos, tampoco desde dentro. No se bloquea ni crea expediente, y el aviso lo dice.
 - **Las visitas web de la red local tampoco crean expediente:** avisan si son un ataque, pero no se guardan como atacante.
 - **Lo que viene de la red local no crea expediente de atacante:** la captura de paquetes avisa, pero no lo guarda como atacante ni en el historial de paquetes, para que un equipo propio no aparezca entre los atacantes.
 - **Los registros web también se analizan para las visitas de la red local:** solo se salta el propio equipo (loopback), donde suele haber un proxy local que mezcla a todos los visitantes. El aviso aclara si la IP no se bloquea.
