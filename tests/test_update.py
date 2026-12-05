@@ -82,6 +82,7 @@ class InstallBase:
         self.e = Env()
         self.info = {"current": "2.1.0", "latest": "2.2.0", "available": True, "enabled": True, "asset_urls": update.parse_release(release(), REPO)["assets"]}
         self.e.cfg.set("update", "require_signature", "no")       # estas pruebas comprueban la huella; la firma tiene las suyas más abajo
+        o = mock.patch.object(update, "origen", return_value="deb"); self.origen = o.start(); self.addCleanup(o.stop)       # nada de dpkg-query de verdad
 
     def tearDown(self):
         self.e.close()
@@ -124,7 +125,7 @@ class InstallTests(InstallBase, unittest.TestCase):
     def test_instala_cuando_todo_coincide(self):
         (ok, msg), apt = self.run_install()
         self.assertTrue(ok, msg); cmd = apt.call_args[0][0]
-        self.assertEqual(cmd[:3], ["apt-get", "install", "-y"]); self.assertIn("Dpkg::Options::=--force-confold", cmd); self.assertTrue(cmd[-1].endswith("sentinel_2.2.0_all.deb"))
+        self.assertEqual(cmd[:4], ["apt-get", "install", "-y", "--no-install-recommends"]); self.assertIn("Dpkg::Options::=--force-confold", cmd); self.assertTrue(cmd[-1].endswith("sentinel_2.2.0_all.deb"))
 
     def test_huella_distinta_no_instala_nada(self):
         (ok, msg), apt = self.run_install(deb=b"archivo-alterado")
@@ -338,6 +339,7 @@ class ArranqueTests(unittest.TestCase):
         self.e = Env(); self.addCleanup(self.e.close)
         self.e.cfg.set("update", "require_signature", "no")
         self.sis = FalsoSistema()
+        self.o = mock.patch.object(update, "origen", return_value="deb"); self.origen = self.o.start(); self.addCleanup(self.o.stop)
         self.info = {"current": "2.1.0", "latest": "2.2.0", "available": True, "enabled": True, "asset_urls": update.parse_release(release(), REPO)["assets"]}
         self.destino = os.path.join(self.e.dir, "opt", "sentinel"); os.makedirs(self.destino); self.sis.destino = self.destino
         for p in (mock.patch.object(update, "DESTINO", self.destino), mock.patch.object(update.plataforma, "ES_MAC", False), mock.patch.object(update, "comprobar_codigo", return_value=(True, "")),
@@ -373,7 +375,7 @@ class ArranqueTests(unittest.TestCase):
         r = update.ultimo(); self.assertFalse(ok); self.assertIn("no arrancó", msg); self.assertIn("se volvió a la 2.1.0", msg)
         self.assertEqual((r["etapa"], r["ok"], r["vuelta_atras"]), ("arranque", False, "hecha")); self.assertEqual(self.sis.corriendo, "2.1.0")
         orden = [c for c in self.sis.ordenes if "apt-get" in c][0]
-        self.assertIn("--allow-downgrades", orden); self.assertIn("Dpkg::Options::=--force-confold", orden); self.assertTrue(orden[-1].endswith("sentinel_2.1.0_all.deb"))
+        self.assertIn("--allow-downgrades", orden); self.assertIn("--no-install-recommends", orden); self.assertIn("Dpkg::Options::=--force-confold", orden); self.assertTrue(orden[-1].endswith("sentinel_2.1.0_all.deb"))
         a = self.avisos(); self.assertEqual((len(a), a[0]["sev"]), (1, "high"))
         self.assertIsNone(update.paquete_guardado("2.2.0"))              # lo que no arrancó no se guarda
 
@@ -408,6 +410,7 @@ class ArranqueTests(unittest.TestCase):
 
     # ---- tarball (Linux)
     def instalar_tarball(self, nueva_arranca=True, vuelta_ok=True):
+        self.origen.return_value = "tarball"
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w:gz") as t:
             info = tarfile.TarInfo("sentinel-2.2.0/install.sh"); info.size = 2; info.mode = 0o755; t.addfile(info, io.BytesIO(b"#!"))
@@ -559,9 +562,71 @@ class AvisoTests(unittest.TestCase):
         info = {"current": "2.1.0", "latest": "2.2.0", "available": True, "enabled": True, "asset_urls": update.parse_release(release(), REPO)["assets"], "error": None}
         clave = os.path.join(self.e.dir, "clave.asc"); open(clave, "w").write("x")
         with mock.patch.dict(os.environ, {"SENTINEL_RELEASE_KEY": clave, "SNAP": ""}), mock.patch.object(update.plataforma, "ES_MAC", False), mock.patch.object(core, "is_root", return_value=True), \
-             mock.patch.object(update, "check", return_value=info), mock.patch.object(update, "_get", return_value=b"x"), mock.patch.object(update.shutil, "which", return_value=None):
+             mock.patch.object(update, "check", return_value=info), mock.patch.object(update, "_get", return_value=b"x"), mock.patch.object(update.shutil, "which", return_value=None), \
+             mock.patch.object(update, "origen", return_value="tarball"):
             ok, _ = update.automatica(self.e.cfg, log=lambda *a: None)
         self.assertFalse(ok); self.assertEqual(update.ultimo()["automatica"], True); self.assertEqual(len(self.avisos()), 1)
+
+
+class OrigenRespetadoTests(unittest.TestCase):
+    """La actualización usa el mismo formato con que se instaló, aunque el equipo tenga dpkg y apt."""
+
+    def setUp(self):
+        self.e = Env(); self.addCleanup(self.e.close)
+        self.e.cfg.set("update", "require_signature", "no")
+
+    def instalar(self, origen, publica, tiene_dpkg=True, es_mac=False):
+        """`publica`: qué trae la publicación: «deb», «tarball» o ambos."""
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w:gz") as t:
+            for nombre in ("install.sh", "install-mac.sh"):
+                info = tarfile.TarInfo("sentinel-2.2.0/" + nombre); info.size = 2; info.mode = 0o755; t.addfile(info, io.BytesIO(b"#!"))
+        tgz = buf.getvalue()
+        nombres = {"deb": "sentinel_2.2.0_all.deb", "tarball": "sentinel-2.2.0.tar.gz"}
+        urls = {n: BASE + n for n in [nombres[k] for k in publica] + ["SHA256SUMS"]}
+        contenido = {nombres["deb"]: DEB, nombres["tarball"]: tgz}
+        sums = "".join(hashlib.sha256(contenido[n]).hexdigest() + "  " + n + "\n" for n in contenido)
+        info = {"current": "2.1.0", "latest": "2.2.0", "available": True, "enabled": True, "asset_urls": urls}
+        get = lambda url, t=8, limit=0: sums.encode() if url.endswith("SHA256SUMS") else contenido[url.rsplit("/", 1)[1]]
+        correr = mock.Mock(return_value=mock.Mock(returncode=0, stdout="", stderr=""))
+        with mock.patch.object(update, "origen", return_value=origen), mock.patch.object(update.plataforma, "ES_MAC", es_mac), mock.patch.object(core, "is_root", return_value=True), \
+             mock.patch.object(update, "check", return_value=info), mock.patch.object(update, "_get", side_effect=get), \
+             mock.patch.object(update.shutil, "which", side_effect=lambda n: f"/usr/bin/{n}" if tiene_dpkg else None), \
+             mock.patch.object(core, "run", return_value=(0, "Package: sentinel\nVersion: 2.2.0\n")), mock.patch.object(subprocess, "run", correr), \
+             mock.patch.object(update, "comprobar_codigo", return_value=(True, "")), mock.patch.object(update, "preparar_vuelta", return_value=(None, "")), mock.patch.object(update, "_monitor_activo", return_value=None):
+            return update.install(self.e.cfg, log=lambda *a: None), correr
+
+    def test_deb_usa_solo_el_deb(self):
+        (ok, msg), correr = self.instalar("deb", ["deb", "tarball"]); self.assertTrue(ok, msg)
+        self.assertEqual(correr.call_args[0][0][0], "apt-get"); self.assertIn("--no-install-recommends", correr.call_args[0][0])
+
+    def test_deb_sin_deb_en_la_publicacion_falla_en_el_paquete_y_no_usa_el_tarball(self):
+        (ok, msg), correr = self.instalar("deb", ["tarball"])
+        self.assertFalse(ok); self.assertIn(".deb", msg); self.assertIn("No se instaló nada", msg); correr.assert_not_called()
+        r = update.ultimo(); self.assertEqual((r["ok"], r["etapa"]), (False, "paquete")); self.assertIn("sentinel_2.2.0_all.deb", r["motivo"])
+
+    def test_deb_sin_apt_falla_en_el_paquete(self):
+        (ok, msg), correr = self.instalar("deb", ["deb", "tarball"], tiene_dpkg=False)
+        self.assertFalse(ok); self.assertIn("apt-get", msg); correr.assert_not_called(); self.assertEqual(update.ultimo()["etapa"], "paquete")
+
+    def test_tarball_y_git_usan_el_tarball_sin_dependencias_aunque_haya_dpkg(self):
+        for o in ("tarball", "git"):
+            (ok, msg), correr = self.instalar(o, ["deb", "tarball"]); self.assertTrue(ok, (o, msg))
+            cmd = correr.call_args[0][0]
+            self.assertTrue(cmd[0].endswith("install.sh")); self.assertEqual(cmd[1:], ["--sin-limpiar", "--sin-dependencias"])
+            self.assertEqual(correr.call_count, 1)
+
+    def test_tarball_sin_tarball_en_la_publicacion_no_usa_el_deb(self):
+        (ok, msg), correr = self.instalar("tarball", ["deb"])
+        self.assertFalse(ok); self.assertIn("no trae los archivos esperados", msg); correr.assert_not_called()
+
+    def test_mac_usa_el_instalador_de_mac(self):
+        (ok, msg), correr = self.instalar("mac", ["tarball"], tiene_dpkg=False, es_mac=True); self.assertTrue(ok, msg)
+        cmd = correr.call_args[0][0]; self.assertEqual(len(cmd), 1); self.assertTrue(cmd[0].endswith("install-mac.sh"))
+
+    def test_snap_no_hace_nada_y_lo_dice(self):
+        (ok, msg), correr = self.instalar("snap", ["deb", "tarball"])
+        self.assertTrue(ok); self.assertIn("Snap", msg); self.assertIn("tienda", msg); correr.assert_not_called(); self.assertIsNone(update.ultimo())
 
 
 class InstallMacTests(unittest.TestCase):
@@ -569,6 +634,7 @@ class InstallMacTests(unittest.TestCase):
 
     def setUp(self):
         self.e = Env(); self.addCleanup(self.e.close)
+        p = mock.patch.object(update, "origen", return_value="mac"); p.start(); self.addCleanup(p.stop)
 
     def instalar(self, archivos, prueba=(True, "")):
         buf = io.BytesIO()

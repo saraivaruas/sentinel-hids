@@ -143,6 +143,9 @@ SIN_CLAVE = ("Este equipo no tiene la clave de firma de Sentinel (release-key.as
 def _instalar(cfg, log, est: dict, run=None, dormir=time.sleep, reloj=time.time) -> tuple[bool, str]:
     """El trabajo de `install`. Va anotando en `est` en qué etapa está, para que quien llama deje el registro del intento."""
     run = run or core.run
+    o = origen(run)
+    if o == "snap":
+        return True, "Sentinel está instalado como Snap: lo actualiza la tienda de Snap por su cuenta, no esta orden. No se cambió nada."
     if not core.is_root():
         return False, "Instalar una actualización necesita permisos de administrador (usa sudo o el botón del panel)."
     info = check(cfg, force=True)
@@ -154,7 +157,15 @@ def _instalar(cfg, log, est: dict, run=None, dormir=time.sleep, reloj=time.time)
     est.update(desde=info["current"], hacia=ver, etapa="descarga")
     prefix = f"https://github.com/{repo_of(cfg)}/releases/download/"
     deb_name, sums_name, tgz_name = f"sentinel_{ver}_all.deb", "SHA256SUMS", f"sentinel-{ver}.tar.gz"
-    use_deb = bool(shutil.which("dpkg-deb") and shutil.which("apt-get") and deb_name in urls)
+    # se actualiza con el mismo formato con que se instaló: mezclarlos deja dos dueños para /opt/sentinel
+    use_deb = o == "deb"
+    if use_deb and not (shutil.which("dpkg-deb") and shutil.which("apt-get")):
+        est["etapa"] = "paquete"
+        return False, "Sentinel se instaló con el paquete .deb, pero este equipo ya no tiene dpkg o apt-get para instalar uno nuevo. No se instaló nada."
+    if use_deb and deb_name not in urls:
+        est["etapa"] = "paquete"
+        return False, (f"Sentinel se instaló con el paquete .deb y la publicación {ver} no trae el paquete {deb_name}. No se instaló nada: "
+                       "Sentinel no cambia de formato por su cuenta. Cuando la publicación traiga el .deb se podrá actualizar.")
     name = deb_name if use_deb else tgz_name
     if name not in urls or sums_name not in urls or not all(urls[n].startswith(prefix) for n in (name, sums_name)):
         return False, f"La publicación {ver} no trae los archivos esperados ({name} y {sums_name})."
@@ -177,8 +188,9 @@ def _instalar(cfg, log, est: dict, run=None, dormir=time.sleep, reloj=time.time)
             with tarfile.open(path) as t:
                 t.extractall(tmp, filter="data") if hasattr(tarfile, "data_filter") else t.extractall(tmp)
             d = next(os.path.join(tmp, x) for x in os.listdir(tmp) if x.startswith("sentinel-") and os.path.isdir(os.path.join(tmp, x)))
-            instalador = [os.path.join(d, "install-mac.sh")] if plataforma.ES_MAC else [os.path.join(d, "install.sh"), "--sin-limpiar"]
-            if plataforma.ES_MAC and not os.path.isfile(instalador[0]):
+            # --sin-dependencias: una actualización automática nunca instala paquetes del sistema
+            instalador = [os.path.join(d, "install-mac.sh")] if o == "mac" else [os.path.join(d, "install.sh"), "--sin-limpiar", "--sin-dependencias"]
+            if o == "mac" and not os.path.isfile(instalador[0]):
                 return False, f"La publicación {ver} todavía no trae el instalador de macOS. No se instaló nada."
             nuevo = d
         est["etapa"] = "comprobacion"
@@ -197,7 +209,7 @@ def _instalar(cfg, log, est: dict, run=None, dormir=time.sleep, reloj=time.time)
         if use_deb:
             log("Instalando el paquete…")
             env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
-            r = subprocess.run(["apt-get", "install", "-y", "-o", "Dpkg::Options::=--force-confold", path], capture_output=True, text=True, env=env, timeout=600, check=False)
+            r = subprocess.run(["apt-get", "install", "-y", "--no-install-recommends", "-o", "Dpkg::Options::=--force-confold", path], capture_output=True, text=True, env=env, timeout=600, check=False)
         else:
             r = subprocess.run(instalador, capture_output=True, text=True, timeout=900, check=False)
         if r.returncode != 0:
@@ -413,7 +425,7 @@ def volver_atras(camino: dict, nueva: str, vieja: str, run=None, dormir=time.sle
     run = run or core.run
     inicio, notas = reloj(), ""
     if camino["tipo"] == "deb":
-        rc, out = run(["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "--allow-downgrades", "-o", "Dpkg::Options::=--force-confold", camino["deb"]], 600)
+        rc, out = run(["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "--no-install-recommends", "--allow-downgrades", "-o", "Dpkg::Options::=--force-confold", camino["deb"]], 600)
         if rc != 0:
             return False, "apt-get no pudo reinstalar la versión anterior: " + out.strip()[-200:]
     else:
