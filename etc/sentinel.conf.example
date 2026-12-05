@@ -64,6 +64,11 @@ ttl_seconds = 86400
 ; Carpetas web a vigilar con búsqueda de puertas traseras
 www = /var/www/html
 ; Rutas extra a vigilar (se suman a las de sistema por defecto). Para cambiar la lista completa, define «paths = ...» aquí.
+; Además, en Linux Sentinel vigila siempre una lista fija de lugares de persistencia (cron, perfiles de shell, PAM, udev, init.d…), aunque definas «paths».
+; Al actualizar, esos lugares entran a la referencia sin alertar la primera vez. Para apagarla o quitar alguno (admite comodines):
+;persistencia = yes
+;persistencia_quitar = /etc/init.d,/home/*/.zshrc
+; Los excludes valen solo dentro de las carpetas web (www)
 excludes = */node_modules/*,*/.git/*,*/cache/*,*/storage/logs/*,*/storage/framework/*,*.log,*/uploads/*,*/vendor/*
 ; de lo excluido en un sitio web, donde igual se revisa el código: en «uploads» se avisa de cualquier archivo de código; en «cache» y «vendor», solo si parece una puerta trasera
 codigo_en = */uploads/*,*/cache/*,*/vendor/*

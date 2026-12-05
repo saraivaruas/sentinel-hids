@@ -66,6 +66,63 @@ class RutasTests(unittest.TestCase):
             self.assertEqual(fim.classify(r, []), "high", r)
 
 
+class CargaTests(unittest.TestCase):
+    """Una referencia hecha antes de estas rutas no debe llenarse de «archivo nuevo» al actualizar."""
+
+    def setUp(self):
+        self.e = Env()
+        self.addCleanup(self.e.close)
+        self.nueva = os.path.join(self.e.dir, "etc", "init.d")
+        os.makedirs(self.nueva)
+        self.e.write("a.txt", "a")
+        self.fijas = [self.nueva]
+        self.f = fim.Fim(self.e.cfg, self.e.alerter, self.e.allow)
+
+    def parche(self):
+        return mock.patch.object(fim, "persistencia", side_effect=lambda cfg: (list(self.fijas), []))
+
+    def test_hoy_una_raiz_ausente_de_la_referencia_sale_como_archivos_nuevos(self):
+        # lo que pasaba sin el arreglo: la diferencia pura ve todo lo de la raíz como «nuevo»
+        antes = fim.snapshot([self.e.tree], [], 0)
+        open(os.path.join(self.nueva, "x"), "w").write("1")
+        despues = fim.snapshot([self.e.tree, self.nueva], [], 0)
+        self.assertTrue(any(c["kind"] == "added" and c["path"].endswith("/x") for c in fim.diff(antes, despues)))
+
+    def test_raiz_nueva_en_referencia_vieja_entra_en_silencio(self):
+        self.f.init()
+        base = self.f.load()
+        base.pop("persistencia")                                  # referencia de la versión anterior
+        core.atomic_write_json(self.f.path, base)
+        x = os.path.join(self.nueva, "x")
+        open(x, "w").write("1")
+        with self.parche():
+            self.assertEqual(self.f.scan(), [])
+            self.assertIn(x, self.f.load()["files"])
+            y = os.path.join(self.nueva, "y")
+            open(y, "w").write("2")
+            self.assertEqual([r["path"] for r in self.f.scan()], [y])        # la segunda revisión ya avisa
+
+    def test_ruta_agregada_a_la_lista_fija_entra_en_silencio(self):
+        with self.parche():
+            self.f.init()
+        otra = os.path.join(self.e.dir, "etc", "udev")
+        os.makedirs(otra)
+        open(os.path.join(otra, "r"), "w").write("1")
+        self.fijas.append(otra)
+        with self.parche():
+            self.assertEqual(self.f.scan(), [])
+            self.assertIn(os.path.join(otra, "r"), self.f.load()["files"])
+
+    def test_ruta_conocida_que_aparece_despues_si_avisa(self):
+        otra = os.path.join(self.e.dir, "etc", "cron.weekly")
+        self.fijas.append(otra)
+        with self.parche():
+            self.f.init()                                         # ya se conocía, pero aún no existía
+            os.makedirs(otra)
+            open(os.path.join(otra, "mala"), "w").write("1")
+            self.assertTrue(any(r["path"].endswith("/mala") for r in self.f.scan()))
+
+
 class ExcludesWebTests(unittest.TestCase):
     def setUp(self):
         self.e = Env()

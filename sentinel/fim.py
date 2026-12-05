@@ -511,7 +511,7 @@ class Fim:
 
     def init(self) -> int:
         snap = snapshot(self.roots(), self.excludes, self.hash_max, max_files=self.max_files, rehash=True, codigo=self.codigo)
-        core.atomic_write_json(self.path, {"created": core.iso(), "epoch": core.now(), "files": snap, "codigo_en": self._codigo_en()})
+        core.atomic_write_json(self.path, {"created": core.iso(), "epoch": core.now(), "files": snap, "codigo_en": self._codigo_en(), "persistencia": persistencia(self.cfg)[0]})
         self._meta(core.iso(), len(snap))
         return len(snap)
 
@@ -538,6 +538,7 @@ class Fim:
             roots = self.roots()
             new = snapshot(roots, self.excludes, self.hash_max, old=old, rehash=deep, max_files=self.max_files, codigo=self.codigo)
             scope = tuple(r.rstrip("/") for r in roots)
+            self._ampliar_referencia(base, new)
             old_view = {p: v for p, v in old.items() if p in new or any(p == r or p.startswith(r + "/") for r in scope)}
         found = diff(old_view, new, self.www)
         con_hallazgo = {f["path"] for f in found}
@@ -630,6 +631,33 @@ class Fim:
             core.atomic_write_json(self.path, dict(disco, files=archivos, updated=core.iso()))
         except OSError:
             pass          # sin disco no se puede completar: la próxima pasada lo intenta otra vez
+
+    def _ampliar_referencia(self, base: dict, new: dict) -> None:
+        """Una ruta de persistencia que esta referencia aún no conocía (p. ej. tras actualizar Sentinel) entra en silencio la primera vez:
+        sus archivos de hoy son el punto de partida, no «archivos nuevos». Desde la siguiente revisión cualquier cambio se avisa."""
+        fijas, cuentas = persistencia(self.cfg)
+        conocidas = base.get("persistencia")
+        if conocidas is None:               # referencia anterior a esta función: todo lo de persistencia es nuevo (también las .ssh de otras cuentas)
+            pendientes = fijas + cuentas
+        else:
+            pendientes = [r for r in fijas if r not in conocidas]
+            if not pendientes and conocidas == fijas:
+                return
+        files = base["files"]
+        añadidos = 0
+        scope = tuple(r.rstrip("/") for r in expand(pendientes))
+        for p, v in new.items():
+            if p not in files and any(p == r or p.startswith(r + "/") for r in scope):
+                files[p] = v
+                añadidos += 1
+        base["persistencia"] = fijas
+        try:
+            core.atomic_write_json(self.path, dict(base, files=files))
+            self._meta(base.get("created", core.iso()), len(files))
+        except OSError:
+            pass
+        if añadidos:
+            self.alerter.emit("info", "fim", "referencia_ampliada", f"Se empezaron a vigilar más lugares de persistencia: {añadidos} archivo(s) añadidos a la referencia sin alertar", key=f"fim:ampliada:{int(core.now())}")
 
     def _anotar_codigo_previo(self, base: dict, new: dict, pendientes: list) -> list:
         """Primera revisión completa con una referencia de antes de mirar «uploads», «cache» y «vendor»: lo que ya estaba ahí y no parece
