@@ -23,7 +23,7 @@ Revisión completa del código en cuatro frentes: motor de detección, panel y l
 | A.5 | ⬜ | Procesos de macOS con su ruta real | La ruta del ejecutable sale del sistema (`proc_pidpath`), no del nombre que declara el proceso; también para las excepciones de confianza. |
 | A.6 | ⬜ | Cortafuegos | Bloqueos siempre por delante de lo permitido (iptables); estado real de ufw y de pf; modo prueba obligatorio y comprobación de la sesión actual al limitar SSH; guardar al confirmar. |
 | A.7 | ⬜ | Rutas de macOS bien clasificadas | `/private/etc/...` con la misma gravedad que `/etc/...`; LaunchDaemons y LaunchAgents como altos. |
-| A.8 | ⬜ | Publicación desde la etiqueta | Tarball con `git archive` y un único `.deb` por versión. |
+| A.8 | 🟡 | Publicación desde la etiqueta | Tarball con `git archive` desde lo versionado: hecho, se estrena en la próxima publicación. Falta un único `.deb` por versión (el de la Release y el del repositorio APT hoy se arman por separado). |
 | A.9 | ⬜ | Publicar 2.12.6 | Con A.1–A.8 y los arreglos de falsas alarmas que ya están en «Sin publicar». |
 
 ### Fase B: detección más completa (Linux y macOS)
