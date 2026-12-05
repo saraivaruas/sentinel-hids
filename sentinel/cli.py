@@ -96,7 +96,19 @@ def cmd_baseline(a) -> int:
     cfg, al, allow, _ = build()
     f = fim.Fim(cfg, al, allow)
     if a.action == "host":
-        hostcheck.HostCheck(cfg, al, allow).init()
+        hc = hostcheck.HostCheck(cfg, al, allow)
+        usb, modulos = getattr(a, "usb", None) or [], getattr(a, "modulo", None) or []
+        if usb or modulos:                   # solo lo indicado: el resto del equipo (puertos, otros USB y módulos) sigue vigilado como estaba
+            base = core.read_json(hc.path)
+            if not isinstance(base, dict):
+                hc.init()
+                base = core.read_json(hc.path) or {}
+            base["usb"] = sorted(set(base.get("usb", [])) | set(usb))
+            base["modules"] = sorted(set(base.get("modules", [])) | set(modulos))
+            core.atomic_write_json(hc.path, base)
+            print("Aceptado como normal: " + ", ".join(usb + modulos))
+            return 0
+        hc.init()
         print("Referencia del equipo actualizada (puertos, USB y módulos actuales aceptados como normales)")
         return 0
     if a.action == "init":
@@ -1077,7 +1089,7 @@ def main(argv=None) -> int:
     sub.add_parser("status", help="estado de los servicios y últimos eventos").set_defaults(fn=cmd_status)
     s = sub.add_parser("scan", help="revisa ahora integridad y estado del equipo"); s.add_argument("--deep", action="store_true", help="revisión profunda (recalcula todas las huellas, SUID, procesos ocultos)")
     s.add_argument("--json", action="store_true"); s.add_argument("--quiet", action="store_true", help="sin notificaciones"); s.add_argument("--watchdog", action="store_true", help="avisa si el monitor dejó de latir"); s.set_defaults(fn=cmd_scan)
-    s = sub.add_parser("baseline", help="crea o actualiza la referencia de integridad"); s.add_argument("action", choices=["init", "accept", "host"]); s.add_argument("paths", nargs="*"); s.add_argument("--solo", nargs="+", metavar="RUTA", help="con «accept»: acepta exactamente esas rutas, sin lo que haya dentro de las carpetas"); s.set_defaults(fn=cmd_baseline)
+    s = sub.add_parser("baseline", help="crea o actualiza la referencia de integridad"); s.add_argument("action", choices=["init", "accept", "host"]); s.add_argument("paths", nargs="*"); s.add_argument("--solo", nargs="+", metavar="RUTA", help="con «accept»: acepta exactamente esas rutas, sin lo que haya dentro de las carpetas"); s.add_argument("--usb", action="append", help="con «host»: acepta solo este dispositivo USB (usa --usb=NOMBRE)"); s.add_argument("--modulo", action="append", help="con «host»: acepta solo este módulo del kernel (usa --modulo=NOMBRE)"); s.set_defaults(fn=cmd_baseline)
     s = sub.add_parser("events", help="muestra eventos"); s.add_argument("-n", type=int, default=30); s.add_argument("--horas", type=int, default=24); s.add_argument("--min", default="info", choices=list(core.SEV)); s.set_defaults(fn=cmd_events)
     s = sub.add_parser("despedida", help="lo usan los desinstaladores: quita los bloqueos y guarda las copias para deshacer los cambios"); s.set_defaults(fn=cmd_despedida)
     s = sub.add_parser("bans", help="lista, agrega o quita bloqueos"); s.add_argument("action", nargs="?", default="list", choices=["list", "ban", "unban"]); s.add_argument("ip", nargs="?"); s.add_argument("--horas", type=int, default=24); s.add_argument("--motivo", default=""); s.set_defaults(fn=cmd_bans)
