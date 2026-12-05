@@ -1036,21 +1036,51 @@ class Alerter:
                 pass
 
 
+def _lineas_desde_el_final(f, trozo: int = 65536):
+    """Las líneas del archivo de la última a la primera, leyéndolo por partes desde el final (sin cargarlo entero)."""
+    f.seek(0, os.SEEK_END)
+    pos = f.tell()
+    resto = b""
+    while pos > 0:
+        n = min(trozo, pos)
+        pos -= n
+        f.seek(pos)
+        partes = (f.read(n) + resto).split(b"\n")
+        resto = partes[0]
+        yield from reversed(partes[1:])
+    yield resto
+
+
 def read_events(since: float = 0, min_sev: str = "info", limit: int = 0, path: str | None = None) -> list[dict]:
+    """Eventos del registro, del más antiguo al más nuevo. Con `limit` se lee desde el final y se corta al juntar los últimos que cumplen."""
     p = path or os.path.join(log_dir(), "events.jsonl")
     out = []
+
+    def vale(ln) -> dict | None:
+        try:
+            e = json.loads(ln)
+        except ValueError:
+            return None
+        if isinstance(e, dict) and e.get("epoch", 0) >= since and SEV.get(e.get("sev"), 0) >= SEV[min_sev]:
+            return e
+        return None
     try:
+        if limit > 0:
+            with open(p, "rb") as f:
+                for ln in _lineas_desde_el_final(f):
+                    if ln.strip() and (e := vale(ln)) is not None:
+                        out.append(e)
+                        if len(out) >= limit:
+                            break
+            out.reverse()
+            return out
         with open(p, encoding="utf-8") as f:
             for ln in f:
-                try:
-                    e = json.loads(ln)
-                except ValueError:
-                    continue
-                if e.get("epoch", 0) >= since and SEV.get(e.get("sev"), 0) >= SEV[min_sev]:
+                if (e := vale(ln)) is not None:
                     out.append(e)
     except OSError:
         return []
-    return out[-limit:] if limit else out
+    return out
 
 
 class Banner:
