@@ -26,6 +26,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **Endurecimiento «SSH solo con llave»:** el archivo que escribe ahora también apaga `ChallengeResponseAuthentication`, el nombre que usan las versiones de OpenSSH anteriores a la 8.7 para el teclado interactivo. Para deshacerlo basta, como antes, con borrar ese archivo.
 
 ### Corregido
+- **La vigilancia de accesos ya no acumula memoria por cada IP:** los contadores de intentos y de puertos olvidan lo vencido y tienen un tope (`max_ips` en `[auth]`, 20 000 por omisión). Con 200 000 IPs llegaban a unos 390 MB.
 - **La captura de paquetes ya no acumula memoria por cada origen:** olvida lo vencido y tiene un tope (`max_sources` en `[packets]`, 20 000 por omisión) que descarta lo más viejo.
 - **Registros web en formato `vhost_combined` de Apache:** las líneas con «sitio:puerto» antes de la IP se descartaban enteras. Ahora se analizan.
 - **El monitor ya no pierde los intentos de acceso ocurridos mientras se reinicia:** leía el journal solo desde el momento de arrancar, así que lo que pasaba durante una actualización o un reinicio del servicio no se analizaba. Ahora guarda por dónde iba y, al volver, retoma desde ahí si es de las últimas 6 horas, con la hora real de cada entrada para que las ventanas de fuerza bruta no se deformen.
