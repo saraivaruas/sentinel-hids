@@ -5,9 +5,11 @@ módulo los traduce. Las funciones aceptan `run` (el ejecutor de comandos) para 
 """
 from __future__ import annotations
 
+import ipaddress
 import os
 import plistlib
 import re
+import tempfile
 import time
 
 from . import core, plataforma
@@ -59,13 +61,78 @@ def conf_senuelos() -> str:
     return os.path.join(os.path.dirname(core.conf_path()), "senuelos.conf")
 
 
+MAX_CONN_TOPE = 1000        # conexiones simultáneas por IP: más que esto ya no es un señuelo, es un servicio
+TIMEOUT_TOPE = 300          # segundos de lectura: cinco minutos como máximo
+CABECERA_SENUELOS = "# Copia de [honeypot] para el usuario de los señuelos. Se rehace al activarlos: edita sentinel.conf, no este archivo.\n"
+
+
+def _entero(valor: str, minimo: int, maximo: int) -> int | None:
+    v = (valor or "").strip()
+    if not re.fullmatch(r"[0-9]{1,9}", v):
+        return None
+    n = int(v)
+    return n if minimo <= n <= maximo else None
+
+
+def valores_senuelos(cfg) -> tuple[dict, list[str]]:
+    """Los cuatro ajustes de [honeypot] ya validados y los avisos de lo que no valía. Lo inválido se cambia por el valor de fábrica."""
+    fab = core.load_config(os.devnull)
+    avisos: list[str] = []
+
+    def de_fabrica(clave: str) -> str:
+        return fab.get("honeypot", clave)
+    puertos: list[str] = []
+    for x in core.csv(cfg.get("honeypot", "ports", fallback="")):
+        n = _entero(x, 1, 65535)
+        if n is None:
+            avisos.append(f"Puerto no válido en [honeypot] ports: «{x}» (debe ser un número de 1 a 65535); se omite.")
+        elif str(n) in puertos:
+            avisos.append(f"Puerto repetido en [honeypot] ports: {n}; se deja una sola vez.")
+        else:
+            puertos.append(str(n))
+    if not puertos:
+        puertos = core.csv(de_fabrica("ports"))
+        avisos.append("No quedó ningún puerto válido en [honeypot] ports; se usan los de fábrica: " + ", ".join(puertos) + ".")
+    bind = cfg.get("honeypot", "bind", fallback="").strip()
+    try:
+        ipaddress.ip_address(bind)
+    except ValueError:
+        avisos.append(f"Dirección no válida en [honeypot] bind: «{bind}»; se usa la de fábrica ({de_fabrica('bind')}).")
+        bind = de_fabrica("bind")
+    valores = {"ports": ",".join(puertos), "bind": bind}
+    for clave, tope in (("max_conn_per_ip", MAX_CONN_TOPE), ("read_timeout", TIMEOUT_TOPE)):
+        crudo = cfg.get("honeypot", clave, fallback="")
+        n = _entero(crudo, 1, tope)
+        if n is None:
+            avisos.append(f"Valor no válido en [honeypot] {clave}: «{crudo.strip()}» (debe ser un entero de 1 a {tope}); se usa el de fábrica ({de_fabrica(clave)}).")
+            n = int(de_fabrica(clave))
+        valores[clave] = str(n)
+    return valores, avisos
+
+
+def escribir_conf_senuelos(cfg=None) -> list[str]:
+    """Escribe en conf_senuelos() solo [honeypot], validado, para el usuario sin privilegios (que no puede leer sentinel.conf). Devuelve los avisos.
+    La escritura es atómica y el modo 644; si la ruta es un enlace, se reemplaza el enlace, no su destino."""
+    valores, avisos = valores_senuelos(cfg if cfg is not None else core.load_config())
+    destino = conf_senuelos()
+    fd, tmp = tempfile.mkstemp(prefix=".senuelos.", suffix=".tmp", dir=os.path.dirname(destino) or ".")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(CABECERA_SENUELOS + "[honeypot]\n" + "".join(f"{k} = {v}\n" for k, v in valores.items()))
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, destino)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    return avisos
+
+
 def activar_senuelos(python: str, destino: str = DESTINO, run=None) -> list[str]:
     """macOS: pone en marcha los puertos señuelo. Su usuario no puede leer sentinel.conf, así que recibe una copia solo con su sección."""
-    cfg = core.load_config()
-    with open(conf_senuelos(), "w", encoding="utf-8") as f:
-        f.write("# Copia de [honeypot] para el usuario de los señuelos. Se rehace al activarlos: edita sentinel.conf, no este archivo.\n[honeypot]\n"
-                + "".join(f"{k} = {v}\n" for k, v in cfg.items("honeypot")))
-    os.chmod(conf_senuelos(), 0o644)
+    escribir_conf_senuelos()
     escribir("honeypot", python, destino)
     detener(run, ["honeypot"])             # si ya estaba, se vuelve a cargar con los puertos de ahora
     return iniciar(run, ["honeypot"])

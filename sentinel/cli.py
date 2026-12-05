@@ -889,6 +889,9 @@ def _senuelos_mac(a) -> int:
     # se anotan como propios ANTES de tocarlos: el monitor revisa cada pocos segundos y podría verlos a mitad de camino
     propios = [os.path.realpath(p) for p in (servicio.ruta("honeypot"), servicio.conf_senuelos())]
     endurecer._marcar_cambio_propio(propios)
+    if a.accion == "activar":
+        for aviso in servicio.valores_senuelos(core.load_config())[1]:
+            print("Aviso:", aviso)
     errores = servicio.activar_senuelos(sys.executable) if a.accion == "activar" else servicio.desactivar_senuelos()
     if errores:
         print("; ".join(errores)); return 1

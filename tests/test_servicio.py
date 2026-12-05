@@ -126,6 +126,65 @@ class ServicioTests(unittest.TestCase):
             self.assertEqual(servicio.desactivar_senuelos(self.launchctl), [])
             self.assertFalse(os.path.exists(servicio.ruta("honeypot"))); self.assertEqual(servicio.estado("sentinel-honeypot", self.launchctl), "not-found")
 
+    def _conf(self, honeypot: str):
+        e = helpers.Env(extra="[honeypot]\n" + honeypot); self.addCleanup(e.close)
+        os.environ["SENTINEL_CONF"] = os.path.join(e.dir, "sentinel.conf")
+        return e
+
+    def test_la_copia_de_los_senuelos_valida_cada_clave(self):
+        self._conf("ports = 2222, 2222,abc,0,70000,3390,-5,2323\nbind = no-es-ip\nmax_conn_per_ip = 0\nread_timeout = 301\n")
+        avisos = servicio.escribir_conf_senuelos()
+        c = core.load_config(servicio.conf_senuelos())
+        self.assertEqual(c.get("honeypot", "ports"), "2222,3390,2323")           # sin repetir y en el orden dado
+        self.assertEqual((c.get("honeypot", "bind"), c.get("honeypot", "max_conn_per_ip"), c.get("honeypot", "read_timeout")), ("0.0.0.0", "20", "5"))
+        texto = "\n".join(avisos)
+        for esperado in ("«abc»", "«0»", "«70000»", "«-5»", "repetido", "«no-es-ip»", "max_conn_per_ip", "read_timeout"):
+            self.assertIn(esperado, texto)
+        self.assertEqual(len(avisos), 8)
+
+    def test_la_copia_de_los_senuelos_acepta_valores_buenos_sin_avisos(self):
+        self._conf("ports = 65535,1\nbind = 127.0.0.1\nmax_conn_per_ip = 1000\nread_timeout = 300\n")
+        self.assertEqual(servicio.escribir_conf_senuelos(), [])
+        c = core.load_config(servicio.conf_senuelos())
+        self.assertEqual([c.get("honeypot", k) for k in ("ports", "bind", "max_conn_per_ip", "read_timeout")], ["65535,1", "127.0.0.1", "1000", "300"])
+        self._conf("bind = ::1\n")
+        self.assertEqual(servicio.escribir_conf_senuelos(), []); self.assertEqual(core.load_config(servicio.conf_senuelos()).get("honeypot", "bind"), "::1")
+
+    def test_sin_ningun_puerto_valido_se_usan_los_de_fabrica_y_se_avisa(self):
+        self._conf("ports = x,99999\n")
+        avisos = servicio.escribir_conf_senuelos()
+        self.assertEqual(core.load_config(servicio.conf_senuelos()).get("honeypot", "ports"), core.load_config(os.devnull).get("honeypot", "ports"))
+        self.assertTrue(any("ningún puerto válido" in a for a in avisos))
+
+    def test_la_copia_de_los_senuelos_es_644_atomica_y_solo_lleva_honeypot(self):
+        e = self._conf("ports = 2222\n"); self.addCleanup(os.umask, os.umask(0o077))
+        servicio.escribir_conf_senuelos()
+        self.assertEqual(os.stat(servicio.conf_senuelos()).st_mode & 0o777, 0o644)
+        self.assertEqual([n for n in os.listdir(e.dir) if n.endswith(".tmp") or n.startswith(".senuelos")], [])
+        with open(servicio.conf_senuelos(), encoding="utf-8") as f:
+            t = f.read()
+        self.assertTrue(t.startswith("# Copia de [honeypot]")); self.assertIn("edita sentinel.conf", t)
+        self.assertEqual([ln for ln in t.splitlines() if ln.startswith("[")], ["[honeypot]"])
+
+    def test_si_falla_la_escritura_no_queda_el_temporal(self):
+        e = self._conf("ports = 2222\n")
+        with mock.patch.object(os, "replace", side_effect=OSError("disco lleno")), self.assertRaises(OSError):
+            servicio.escribir_conf_senuelos()
+        self.assertEqual([n for n in os.listdir(e.dir) if n.startswith(".senuelos")], [])
+        self.assertFalse(os.path.exists(servicio.conf_senuelos()))
+
+    def test_si_la_ruta_de_la_copia_es_un_enlace_se_reemplaza_sin_seguirlo(self):
+        e = self._conf("ports = 2222\n")
+        ajeno = os.path.join(e.dir, "ajeno.txt")
+        with open(ajeno, "w", encoding="utf-8") as f:
+            f.write("no tocar")
+        os.symlink(ajeno, servicio.conf_senuelos())
+        servicio.escribir_conf_senuelos()
+        self.assertFalse(os.path.islink(servicio.conf_senuelos()))
+        with open(ajeno, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "no tocar")
+        self.assertEqual(core.load_config(servicio.conf_senuelos()).get("honeypot", "ports"), "2222")
+
     def test_los_archivos_de_los_senuelos_se_anotan_como_propios_antes_de_crearlos(self):
         e = helpers.Env(); self.addCleanup(e.close)
         vistos = []
