@@ -40,7 +40,7 @@ Revisión completa del código en cuatro frentes: motor de detección, panel y l
 | B.8 | ⬜ | Referencia sin carreras | Candado y fusión al escribir; «Esto es normal» acepta solo lo listado; vigilancia en vivo sin falsas carpetas nuevas y con las raíces que aparecen después. |
 | B.9 | ⬜ | Rendimiento con referencias grandes | Índice en memoria por carpeta; una sola revisión completa programada; FSEvents en macOS en lugar del sondeo. |
 | B.10 | ⬜ | Captura y registros web | Fragmentos e IPv6 con cabeceras de extensión, escaneos repartidos en una /64, registros detrás de un proxy (`X-Forwarded-For` de proxies conocidos) y formato `vhost_combined`; tope de memoria por IP. |
-| B.11 | ⬜ | Robustez del bucle principal | Ningún error de un paso (disco lleno, por ejemplo) detiene el monitor; cursor del journal entre reinicios. |
+| B.11 | 🟡 | Robustez del bucle principal | Ningún error de un paso (disco lleno, por ejemplo) detiene el monitor; cursor del journal entre reinicios. Hecho y probado con simulaciones y con el journalctl real; falta verlo en una actualización real del paquete. |
 
 ### Fase C: instalación y actualización confiables
 
