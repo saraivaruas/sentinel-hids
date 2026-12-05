@@ -13,7 +13,7 @@ import subprocess
 import sys
 import time
 
-from . import audit, core, discrecion, endurecer, equipo, excepciones, explain, fim, geoip, historial, honeypot, hostcheck, ia, identidad, incidents, mailer, pin, plataforma, report, requisitos, servicio, trabajo, update
+from . import audit, core, discrecion, doctor, endurecer, equipo, excepciones, explain, fim, geoip, historial, honeypot, hostcheck, ia, identidad, incidents, mailer, pin, plataforma, report, requisitos, servicio, trabajo, update
 from .monitor import Monitor
 
 C = {"critical": "\033[1;41;97m", "high": "\033[1;31m", "medium": "\033[33m", "low": "\033[36m", "info": "\033[2m", "ok": "\033[32m", "aviso": "\033[33m", "fallo": "\033[1;31m"}
@@ -65,6 +65,26 @@ def cmd_status(a) -> int:
     for e in [e for e in ev if core.SEV[e["sev"]] >= 2][-5:]:
         print("   ·", col(f"{e['ts'][5:16]} {core.SEV_ES[e['sev']]}", e["sev"]), e["msg"][:110])
     return 0
+
+
+def cmd_doctor(a) -> int:
+    """Revisa la instalación (solo lectura): origen, instalaciones mezcladas, clave de firma, actualizaciones y monitor."""
+    r = doctor.revisar(core.load_config())
+    if a.json:
+        print(json.dumps(r, ensure_ascii=False, indent=1))
+        return r["salida"]
+    print(f"Sentinel {r['version']} — revisión de la instalación (solo lectura)")
+    if not r["root"]:
+        print(col(doctor.AVISO_SIN_ROOT, "aviso"))
+    marca = {"ok": "[ok]    ", "aviso": "[aviso] ", "fallo": "[fallo] "}
+    for c in r["checks"]:
+        print(f"  {col(marca[c['estado']], c['estado'])}{c['titulo']}: {c['texto']}")
+        for d in c["detalle"]:
+            print(f"            · {d}")
+        if c["arreglo"] and c["estado"] != "ok":
+            print(f"            Cómo arreglarlo: {c['arreglo']}")
+    print(doctor.resumen_texto(r))
+    return r["salida"]
 
 
 def cmd_scan(a) -> int:
@@ -1107,6 +1127,7 @@ def main(argv=None) -> int:
     s = sub.add_parser("excepciones", help="programas de confianza y carpetas de trabajo (ver, o agregar el ejemplo de Claude)"); s.add_argument("accion", nargs="?", default="ver", choices=["ver", "claude"]); s.set_defaults(fn=cmd_excepciones)
     s = sub.add_parser("historial", help="ver o borrar el historial (eventos, atacantes e informes)"); s.add_argument("accion", nargs="?", default="ver", choices=["ver", "borrar"]); s.add_argument("--si", action="store_true", help="no preguntar"); s.set_defaults(fn=cmd_historial)
     s = sub.add_parser("update", help="busca una versión nueva y, si quieres, la instala"); s.add_argument("--instalar", action="store_true", help="descargar, verificar e instalar (necesita sudo)"); s.add_argument("--auto", action="store_true", help="lo usa el temporizador: instala solo versiones firmadas, si [update] auto = yes"); s.set_defaults(fn=cmd_update)
+    s = sub.add_parser("doctor", help="revisa la instalación: origen, instalaciones mezcladas, clave de firma, actualizaciones y monitor (solo lectura)"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_doctor)
     sub.add_parser("packets", help="qué es un paquete y los últimos paquetes sospechosos").set_defaults(fn=cmd_packets)
     s = sub.add_parser("audit", help="revisa la postura de seguridad del equipo"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_audit)
     s = sub.add_parser("report", help="genera el informe HTML"); s.add_argument("--dias", type=int, default=7); s.add_argument("--lynis", action="store_true"); s.set_defaults(fn=cmd_report)

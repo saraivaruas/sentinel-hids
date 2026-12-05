@@ -269,6 +269,7 @@ El estado de cada función está en la [hoja de ruta](ROADMAP.md).
 | `sentinel smtp estado\|configurar\|importar\|probar\|quitar` | correo por SMTP para alertas e informes |
 | `sentinel equipo --horario 08:00,16:00,23:00` | cambia las horas del informe del equipo (pide PIN) |
 | `sentinel requisitos [--instalar]` | qué necesita Sentinel y qué tiene tu equipo (✔/✖); ofrece instalar lo que falta |
+| `sentinel doctor [--json]` | revisa la instalación (solo lectura): de qué forma se instaló, restos de otras formas, clave de firma y su caducidad, actualizaciones y monitor; cada punto sale «ok», «aviso» o «fallo» con cómo arreglarlo |
 | `sentinel endurecer plan\|aplicar\|revertir [--perfil basico\|recomendado\|estricto]` | endurecimiento guiado, reversible |
 | `sentinel identidad estado` | MAC e IP en uso, si se envía el nombre del equipo y otros programas que las cambian |
 | `sudo sentinel identidad activar --cada 2\|desactivar` | cambia MAC e IP cada tantas horas (apagado por defecto) |
