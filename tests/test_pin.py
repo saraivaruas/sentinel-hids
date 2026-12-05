@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import shutil
 import stat
 import tempfile
 import unittest
@@ -172,12 +173,11 @@ class MonitorTermTests(unittest.TestCase):
             self.assertFalse(pin.package_update_running())
 
     def test_apt_en_marcha_si_cuenta(self):
-        real = open
-
-        def fake_open(path, *a, **k):
-            return io.StringIO("apt\n") if path == "/proc/4243/comm" else real(path, *a, **k)
-        with mock.patch("os.listdir", return_value=["4243"]), mock.patch("builtins.open", side_effect=fake_open):
-            self.assertTrue(pin.package_update_running())
+        proc = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, proc, True)
+        os.makedirs(f"{proc}/4243"); os.symlink("/usr/bin/apt", f"{proc}/4243/exe")
+        with open(f"{proc}/4243/status", "w") as f:
+            f.write("Name:\tapt\nUid:\t0\t0\t0\t0\n")
+        self.assertTrue(pin.package_update_running(proc))
 
     def test_con_permiso_o_apagando_el_equipo_se_detiene(self):
         pin.set_pin("secreto-1")

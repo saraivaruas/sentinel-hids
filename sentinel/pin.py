@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -159,24 +160,56 @@ def permiso_temporal(seconds: int = TOKEN_SECONDS, alcance=ALCANCE_TODO):
         revoke_stop()
 
 
-PKG_PROCS = ("apt", "apt-get", "aptitude", "dpkg", "needrestart")
+# Ejecutables reales de las herramientas de paquetes (lo que apunta /proc/<pid>/exe). Un proceso solo cuenta si es de root Y su ejecutable es uno de estos:
+# el nombre (comm) lo puede poner cualquiera, por ejemplo un `sleep` copiado y renombrado «apt».
+PKG_EXES = frozenset({"/usr/bin/apt", "/usr/bin/apt-get", "/usr/bin/aptitude", "/usr/bin/dpkg", "/usr/sbin/needrestart"})
+# unattended-upgrade es un script de Python y needrestart (en su forma habitual) un script de Perl: el ejecutable es el intérprete del sistema
+# y el script va en la línea de comandos (el primer argumento que no es una opción).
+PKG_SCRIPTS = (
+    (re.compile(r"/usr/bin/python3(\.\d+)?"), "/usr/bin/unattended-upgrade"),
+    (re.compile(r"/usr/bin/perl(5[\d.]*)?"), "/usr/sbin/needrestart"),
+)
 
 
-def package_update_running() -> bool:
+def _es_de_root(proc: str, pid: str) -> bool:
+    """uid real y efectivo 0 según /proc/<pid>/status."""
+    with open(f"{proc}/{pid}/status", encoding="utf-8", errors="replace") as f:
+        for ln in f:
+            if ln.startswith("Uid:"):
+                campos = ln.split()[1:]
+                return len(campos) >= 2 and campos[0] == "0" and campos[1] == "0"
+    return False
+
+
+def _proceso_de_paquetes(proc: str, pid: str) -> bool:
+    if not _es_de_root(proc, pid):
+        return False
+    exe = os.readlink(f"{proc}/{pid}/exe")
+    if exe.endswith(" (deleted)"):                       # apt/dpkg se reemplazan a sí mismos al actualizarse
+        exe = exe[:-len(" (deleted)")]
+    if exe in PKG_EXES:
+        return True
+    for interprete, script in PKG_SCRIPTS:
+        if interprete.fullmatch(exe):
+            with open(f"{proc}/{pid}/cmdline", "rb") as f:
+                args = f.read().decode("utf-8", "replace").split("\x00")[1:]
+            primero = next((a for a in args if a and not a.startswith("-")), "")
+            if primero == script:                         # «unattended-upgrade-shutdown» es otro script: no cuenta
+                return True
+    return False
+
+
+def package_update_running(proc: str = "/proc") -> bool:
     """¿Hay una instalación o actualización de paquetes en curso? Entonces apt/needrestart reinician los servicios y Sentinel se detiene solo: es normal.
-    (El servicio «unattended-upgrade-shutdown» está siempre encendido en Ubuntu: no cuenta; sí cuenta la actualización automática en marcha.)"""
+    (El servicio «unattended-upgrade-shutdown» está siempre encendido en Ubuntu: no cuenta; sí cuenta la actualización automática en marcha.)
+    Solo vale un proceso de root cuyo ejecutable real sea el de la herramienta: llamarse «apt» no basta."""
     try:
-        for d in os.listdir("/proc"):
+        for d in os.listdir(proc):
             if not d.isdigit():
                 continue
             try:
-                comm = open(f"/proc/{d}/comm", encoding="utf-8", errors="replace").read().strip()
-                if comm in PKG_PROCS:
+                if _proceso_de_paquetes(proc, d):
                     return True
-                if comm.startswith("unattended-upgr"):
-                    cmd = open(f"/proc/{d}/cmdline", "rb").read().replace(b"\x00", b" ").decode("utf-8", "replace")
-                    if "unattended-upgrade" in cmd and "-shutdown" not in cmd:
-                        return True
             except OSError:
                 continue
     except OSError:
