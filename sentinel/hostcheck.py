@@ -213,16 +213,24 @@ def _mismo_disco(path: str, dev: int) -> bool:
         return False
 
 
+SUID_INCOMPLETO = False          # la última búsqueda de SUID/SGID no terminó (tope de tiempo): su lista no es fiable
+
+
 def suid_files(roots: list[str] | None = None) -> list[str]:
     """Archivos SUID/SGID en las carpetas indicadas (sin recorrer node_modules, .git, cachés ni contenedores)."""
     roots = [r for r in (roots or (["/usr", "/bin", "/sbin", "/opt", "/etc", "/private/var/tmp", "/private/tmp", "/Users"] if plataforma.ES_MAC else
                                    ["/usr", "/bin", "/sbin", "/lib", "/lib64", "/opt", "/etc", "/var/tmp", "/tmp", "/dev/shm", "/root", "/home"])) if os.path.isdir(r)]
+    global SUID_INCOMPLETO
+    SUID_INCOMPLETO = False
     if not roots:
         return []
     if plataforma.ES_MAC:
         return sorted(x for x in _suid_en_python(roots) if x.startswith("/"))
     cmd = ["find", *roots, "-xdev", "(", "-name", "node_modules", "-o", "-name", ".git", "-o", "-name", ".cache", "-o", "-path", "*/docker/*", "-o", "-path", "/snap/*", ")", "-prune", "-o", "-type", "f", "-perm", "/6000", "-print"]
     rc, out = core.run(cmd, 120)
+    if rc == 127:                    # `core.run` devuelve 127 si se pasó del tiempo o `find` no se pudo ejecutar: la salida no sirve
+        SUID_INCOMPLETO = True
+        return []
     return sorted(x for x in out.splitlines() if x.startswith("/"))
 
 
@@ -477,6 +485,8 @@ class HostCheck:
         emit = lambda *a, **k: out.append(e) if (e := self.alerter.emit(*a, **k)) else None
         base = core.read_json(self.path)
         cur = self.snapshot(deep=deep)
+        if deep and SUID_INCOMPLETO:
+            emit("medium", "host", "suid_incompleto", "La búsqueda de archivos SUID/SGID no terminó (se pasó del tiempo máximo o no pudo ejecutarse): la revisión profunda quedó incompleta y no se pudo comparar esa lista", key="host:suid:incompleto")
         if base is None:
             core.atomic_write_json(self.path, {"created": core.iso(), **self.snapshot(deep=True)})
             emit("info", "host", "referencia", "Referencia del equipo creada (puertos, USB, módulos, cuentas, SUID)", key="host:ref")
