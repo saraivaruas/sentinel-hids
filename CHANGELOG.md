@@ -22,6 +22,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **Endurecimiento «SSH solo con llave»:** el archivo que escribe ahora también apaga `ChallengeResponseAuthentication`, el nombre que usan las versiones de OpenSSH anteriores a la 8.7 para el teclado interactivo. Para deshacerlo basta, como antes, con borrar ese archivo.
 
 ### Corregido
+- **UFW: la difusión a toda la subred no cuenta como escaneo:** un anuncio a x.x.x.255 no se distingue por la IP sin conocer la máscara de la red. Ahora se reconoce por la dirección MAC de destino que anota el kernel.
 - **La captura no confunde el tráfico de contenedores con un escaneo:** de la red local solo cuenta lo que va dirigido a este equipo. Las conexiones de salida de contenedores Docker o de máquinas virtuales, que pasan por sus interfaces, y la difusión a toda la subred (x.x.x.255) ya no se analizan como ataques.
 - **El informe del equipo ya no rebaja la persistencia sin motivo:** con Sentinel encendido, un cambio en cron, systemd o perfiles de shell solo baja a BAJO si el monitor de integridad vigila de verdad todos esos archivos; si alguno queda fuera de su lista, se mantiene en MEDIO.
 - **La revisión profunda avisa si la búsqueda de archivos SUID/SGID no termina:** si pasaba de su tiempo máximo (120 s), la lista salía vacía sin ningún aviso. Ahora sale un aviso de gravedad media que dice que la revisión quedó incompleta. 1 prueba nueva.
