@@ -137,6 +137,7 @@ class AlerterEmailTests(unittest.TestCase):
             al = core.Alerter(e.cfg, quiet=False)
             enviados = []
             with mock.patch.object(mailer, "send", side_effect=lambda *a, **k: enviados.append(a[1]) or (True, "ok")), \
+                 mock.patch.object(core.Alerter, "_encolar", lambda self, ev: self._channels(ev)), \
                  mock.patch.object(core.threading, "Thread", side_effect=lambda target, args, daemon: mock.Mock(start=lambda: target(*args))):
                 for i in range(4):
                     al.emit("high", "t", "k", f"alta {i}", key=f"a{i}")
@@ -153,6 +154,7 @@ class AlerterEmailTests(unittest.TestCase):
             al = core.Alerter(e.cfg, quiet=False)
             with mock.patch("shutil.which", return_value="/usr/bin/mail"), mock.patch("subprocess.run") as run:
                 al.emit("high", "t", "k", "algo", key="z")
+                al.esperar_cola()
             self.assertEqual(run.call_args.args[0][0], "mail")
         finally:
             e.close()

@@ -5,6 +5,7 @@ SENTINEL_CONF, SENTINEL_STATE y SENTINEL_LOG.
 """
 from __future__ import annotations
 
+import atexit
 import configparser
 import contextlib
 import fcntl
@@ -19,6 +20,7 @@ import stat
 import subprocess
 import threading
 import time
+import weakref
 from collections import deque
 from dataclasses import asdict, dataclass, field
 
@@ -599,6 +601,19 @@ class Allow:
 ESTADOS_FIJOS = {"puerto_nuevo", "puerto_expuesto", "usuario_nuevo", "usb_nuevo", "modulo_nuevo", "reinicio_pendiente", "suid_nuevo"}
 
 
+_AVISADORES: "weakref.WeakSet[Alerter]" = weakref.WeakSet()
+
+
+def _vaciar_colas_al_salir() -> None:
+    """Un comando de una sola vez (sentinel scan, la CLI) emite y termina: antes de salir se espera a que se envíen los avisos pendientes."""
+    limite = time.monotonic() + 8
+    for a in list(_AVISADORES):
+        a.esperar_cola(max(0.0, limite - time.monotonic()))
+
+
+atexit.register(_vaciar_colas_al_salir)
+
+
 class Alerter:
     """Registra cada evento (JSONL), lo manda al journal y, según su gravedad, al escritorio, al correo o a ntfy. Evita repetir el mismo aviso."""
 
@@ -612,6 +627,13 @@ class Alerter:
         self.path = os.path.join(log_dir(), "events.jsonl")
         self._dedupe_path = os.path.join(state_dir(), "dedupe.json")
         self.dedupe = read_json(self._dedupe_path, {}) or {}
+        # Los envíos lentos (correo, celular, ventanas) salen por una cola que atiende un hilo aparte: así un servicio caído no frena a los detectores
+        self._cv = threading.Condition()
+        self._cola: list[Event] = []
+        self._ocupado = False
+        self._hilo: threading.Thread | None = None
+        self.descartados = 0                  # avisos de poca gravedad que no se enviaron por cola llena (siguen en el registro)
+        _AVISADORES.add(self)
 
     def _min(self, name: str) -> int:
         v = self.cfg.get("general", name, fallback="high")
@@ -638,8 +660,61 @@ class Alerter:
         self._save_dedupe()
         self._write(ev)
         if not self.quiet:
-            self._channels(ev)
+            self._encolar(ev)
         return ev
+
+    # ---------- cola de envíos
+    def _encolar(self, ev: Event) -> None:
+        """Pone el aviso en la cola de envíos. Si está llena se descarta lo de menor gravedad; lo crítico nunca se pierde en silencio."""
+        tope = max(1, self.cfg.getint("general", "cola_max", fallback=200))
+        with self._cv:
+            if len(self._cola) >= tope:
+                i = min(range(len(self._cola)), key=lambda j: (SEV[self._cola[j].sev], j))
+                viejo = self._cola[i]
+                if SEV[viejo.sev] < SEV["critical"] and SEV[viejo.sev] <= SEV[ev.sev]:
+                    del self._cola[i]
+                    self.descartados += 1
+                elif SEV[ev.sev] < SEV["critical"]:
+                    self.descartados += 1
+                    return                         # el nuevo es el de menor gravedad: no entra
+                # todo lo que hay es crítico y llega otra crítica: la cola se pasa del tope antes que perder una
+            self._cola.append(ev)
+            if not self._hilo or not self._hilo.is_alive():
+                self._hilo = threading.Thread(target=self._bucle_envios, name="sentinel-avisos", daemon=True)
+                self._hilo.start()
+            self._cv.notify_all()
+
+    def _bucle_envios(self) -> None:
+        while True:
+            with self._cv:
+                if not self._cola:
+                    self._cv.notify_all()
+                    self._cv.wait(timeout=30)
+                    if not self._cola:
+                        self._hilo = None
+                        return                     # sin trabajo: el hilo se retira (se vuelve a crear con el siguiente aviso)
+                ev = self._cola.pop(0) if self._cola else None
+                self._ocupado = True
+            try:
+                if ev is not None:
+                    self._channels(ev)
+            except Exception:                      # un fallo de un canal no puede matar el hilo de envíos
+                pass
+            finally:
+                with self._cv:
+                    self._ocupado = False
+                    self._cv.notify_all()
+
+    def esperar_cola(self, timeout: float = 5.0) -> bool:
+        """Espera a que se envíen los avisos pendientes (al salir de un comando y en las pruebas). True si la cola quedó vacía."""
+        fin = time.monotonic() + timeout
+        with self._cv:
+            while self._cola or self._ocupado:
+                resto = fin - time.monotonic()
+                if resto <= 0 or not (self._hilo and self._hilo.is_alive()):
+                    return not (self._cola or self._ocupado)
+                self._cv.wait(timeout=resto)
+            return True
 
     def olvidar(self, sobra) -> None:
         """Quita de la memoria de repetidos las claves para las que `sobra(clave)` es cierto: si vuelve a pasar, se avisa otra vez."""
