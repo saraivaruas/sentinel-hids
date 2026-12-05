@@ -40,13 +40,7 @@ class RevisionMac(equipo.Revision):
 
     def _procesos(self):
         """(pid, programa, línea de comandos) de los procesos que no son esta revisión."""
-        rc, out = core.run(["ps", "-axww", "-o", "pid=,command="], 15)
-        if rc != 0:
-            raise OSError("no pude listar los procesos con ps")
-        for ln in out.splitlines():
-            p = ln.strip().split(None, 1)
-            if len(p) == 2 and p[0].isdigit() and int(p[0]) != os.getpid():
-                yield p[0], os.path.basename(p[1].split()[0]).lstrip("-"), p[1][:300]
+        return equipo.lineas_ps()
 
     # ------------------------------------------------------------------ comprobaciones
     def contexto(self) -> None:
@@ -90,13 +84,8 @@ class RevisionMac(equipo.Revision):
         i = self.inf
         i.sec("Indicadores de shell reversa")
         n = 0
-        for pid, comm, cmd in self._procesos():
-            if "sentinel" in cmd or " grep " in f" {cmd} ":
-                continue
-            if comm in equipo.TOOLS:
-                i.hall("ALTO", "shell reversa", f"Herramienta de túnel o shell en ejecución: PID {pid} ({comm})"); n += 1
-            elif equipo.RSH_RE.search(cmd) and not equipo.solo_destinos_locales(cmd):
-                i.hall("ALTO", "shell reversa", f"Línea de comandos con patrón de shell reversa: PID {pid} ({comm}); comando: {' '.join(cmd.split())[:140]}"); n += 1
+        for _pid, _comm, texto in equipo.indicios_en_lineas(self._procesos()):
+            i.hall("ALTO", "shell reversa", texto); n += 1
         if not n:
             i.linea("Sin indicadores en las líneas de comandos. En macOS no se revisa si una consola tiene la red como entrada o salida.")
 

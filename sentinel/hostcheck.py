@@ -549,6 +549,11 @@ class HostCheck:
         ports = {int(x) for x in core.csv(c.get("hostcheck", "suspicious_ports")) if x.isdigit()}
         for s in suspicious_connections(ports, self.allow.procs):
             emit("high", "host", "conexion_sospechosa", f"{s['proc']} está conectado a {s['remote']}, puerto usado por troyanos, mineros o canales de control", key=f"host:conn:{s['proc']}:{s['remote']}")
+        # shell inversa: la misma comprobación del informe del equipo, en cada pasada (no solo unas veces al día). Un aviso por proceso: mientras siga la misma, no se repite
+        if c.getboolean("hostcheck", "shell_reversa", fallback=True):
+            from . import equipo          # se importa aquí porque equipo ya importa este módulo
+            for pid, comm, texto in equipo.indicios_shell_reversa(self.allow.procs):
+                emit("high", "host", "shell_reversa", texto, key=f"host:rsh:{comm}:{pid}", pid=int(pid), proc=comm)
         if deep:
             for pid in hidden_pids():
                 emit("high", "host", "pid_oculto", f"El proceso {pid} existe en /proc pero no aparece en `ps` (posible rootkit)", key=f"host:hidden:{pid}")

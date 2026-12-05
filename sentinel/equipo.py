@@ -76,6 +76,71 @@ def solo_destinos_locales(cmd: str) -> bool:
     return bool(destinos) and all(x in ("127.0.0.1", "localhost", "::1", "[::1]") for x in destinos)
 
 
+def indicios_shell_reversa(omitir=frozenset()):
+    """Indicios de shell inversa en los procesos en marcha: (pid, programa, texto). Los usa el informe del equipo y cada pasada del monitor.
+    En Linux mira /proc (incluye consolas con un socket TCP como entrada o salida); en macOS, la lista de `ps`. `omitir`: programas permitidos."""
+    if not plataforma.tiene_proc():
+        yield from indicios_en_lineas(lineas_ps(), omitir)
+        return
+    tcp: set = set()
+    for f in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            with open(f, encoding="utf-8") as fh:
+                tcp |= {ln.split()[9] for ln in fh.read().splitlines()[1:] if len(ln.split()) > 9}
+        except OSError:
+            pass
+    yo = os.getpid()
+    for d in os.listdir("/proc"):
+        if not d.isdigit() or int(d) == yo:
+            continue
+        try:
+            with open(f"/proc/{d}/comm", encoding="utf-8", errors="replace") as f:
+                comm = f.read().strip()
+            with open(f"/proc/{d}/cmdline", "rb") as f:
+                cmd = f.read().replace(b"\x00", b" ").decode("utf-8", "replace")[:300]
+        except OSError:
+            continue
+        if comm in omitir:
+            continue
+        if comm in TOOLS:
+            yield d, comm, f"Herramienta de túnel o shell en ejecución: PID {d} ({comm})"
+            continue
+        if comm in SHELLS:
+            for fd in (0, 1, 2):
+                try:
+                    link = os.readlink(f"/proc/{d}/fd/{fd}")
+                except OSError:
+                    continue
+                if link.startswith("socket:[") and link[8:-1] in tcp:
+                    yield d, comm, f"PID {d} ({comm}) tiene un socket TCP como entrada o salida estándar (fd{fd})"
+                    break
+        # buscadores y avisos llevan el patrón como texto; se reconoce el programa real, no lo que diga la línea de comandos
+        if RSH_RE.search(cmd) and os.path.basename(hostcheck.programa_protegido(f"/proc/{d}")) not in LLEVAN_TEXTO and not hostcheck.es_sentinel_en_marcha(d) and not solo_destinos_locales(cmd):
+            yield d, comm, f"Línea de comandos con patrón de shell reversa: PID {d} ({comm}); comando: {' '.join(cmd.split())[:140]}"
+
+
+def lineas_ps():
+    """(pid, programa, línea de comandos) de los procesos que no son esta revisión (macOS, con `ps`)."""
+    rc, out = core.run(["ps", "-axww", "-o", "pid=,command="], 15)
+    if rc != 0:
+        raise OSError("no pude listar los procesos con ps")
+    for ln in out.splitlines():
+        p = ln.strip().split(None, 1)
+        if len(p) == 2 and p[0].isdigit() and int(p[0]) != os.getpid():
+            yield p[0], os.path.basename(p[1].split()[0]).lstrip("-"), p[1][:300]
+
+
+def indicios_en_lineas(procesos, omitir=frozenset()):
+    """Lo mismo para una lista (pid, programa, línea de comandos): lo que hay en macOS, donde no se ve si una consola tiene la red como entrada o salida."""
+    for pid, comm, cmd in procesos:
+        if "sentinel" in cmd or " grep " in f" {cmd} " or comm in omitir:
+            continue
+        if comm in TOOLS:
+            yield pid, comm, f"Herramienta de túnel o shell en ejecución: PID {pid} ({comm})"
+        elif RSH_RE.search(cmd) and not solo_destinos_locales(cmd):
+            yield pid, comm, f"Línea de comandos con patrón de shell reversa: PID {pid} ({comm}); comando: {' '.join(cmd.split())[:140]}"
+
+
 @dataclass
 class Hallazgo:
     nivel: str
@@ -297,36 +362,9 @@ class Revision:
     def shell_reversa(self) -> None:
         i = self.inf
         i.sec("Indicadores de shell reversa")
-        tcp: set = set()
-        for f in ("/proc/net/tcp", "/proc/net/tcp6"):
-            try:
-                tcp |= {ln.split()[9] for ln in open(f, encoding="utf-8").read().splitlines()[1:] if len(ln.split()) > 9}
-            except OSError:
-                pass
-        yo, n = os.getpid(), 0
-        for d in os.listdir("/proc"):
-            if not d.isdigit() or int(d) == yo:
-                continue
-            try:
-                comm = open(f"/proc/{d}/comm", encoding="utf-8", errors="replace").read().strip()
-                cmd = open(f"/proc/{d}/cmdline", "rb").read().replace(b"\x00", b" ").decode("utf-8", "replace")[:300]
-            except OSError:
-                continue
-            if comm in TOOLS:
-                i.hall("ALTO", "shell reversa", f"Herramienta de túnel o shell en ejecución: PID {d} ({comm})"); n += 1
-                continue
-            if comm in SHELLS:
-                for fd in (0, 1, 2):
-                    try:
-                        link = os.readlink(f"/proc/{d}/fd/{fd}")
-                    except OSError:
-                        continue
-                    if link.startswith("socket:[") and link[8:-1] in tcp:
-                        i.hall("ALTO", "shell reversa", f"PID {d} ({comm}) tiene un socket TCP como entrada o salida estándar (fd{fd})"); n += 1
-                        break
-            # buscadores y avisos llevan el patrón como texto; se reconoce el programa real, no lo que diga la línea de comandos
-            if RSH_RE.search(cmd) and os.path.basename(hostcheck.programa_protegido(f"/proc/{d}")) not in LLEVAN_TEXTO and not hostcheck.es_sentinel_en_marcha(d) and not solo_destinos_locales(cmd):
-                i.hall("ALTO", "shell reversa", f"Línea de comandos con patrón de shell reversa: PID {d} ({comm}); comando: {' '.join(cmd.split())[:140]}"); n += 1
+        n = 0
+        for _pid, _comm, texto in indicios_shell_reversa():
+            i.hall("ALTO", "shell reversa", texto); n += 1
         if not n:
             i.linea("Sin indicadores de shell reversa.")
 
