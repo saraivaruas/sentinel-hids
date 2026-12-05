@@ -47,7 +47,7 @@ Revisión completa del código en cuatro frentes: motor de detección, panel y l
 | N.º | Estado | Pieza | Detalle |
 |---|---|---|---|
 | C.1 | ⬜ | Actualización atómica con vuelta atrás | Copiar a una carpeta nueva, comprobar y cambiar; volver a la anterior si el monitor no arranca. Linux y macOS. |
-| C.2 | ⬜ | Avisar cuando una actualización falla | Alerta con el motivo (firma, descarga o instalación) y último intento visible en el panel y en `status`. |
+| C.2 | 🟡 | Avisar cuando una actualización falla | Alerta con el motivo (firma, descarga o instalación) y último intento visible en el panel y en `status`. Hecho, también si hubo que volver a la versión anterior (crítico si no se pudo volver); probado con simulaciones. Rige desde la actualización siguiente a la versión que lo traiga: falta verlo en una actualización real. |
 | C.3 | ⬜ | Actualizar con el mismo formato con que se instaló | Anotar el origen (.deb, tarball, Snap, Mac) y respetarlo; sin dependencias recomendadas en servidores. |
 | C.4 | ⬜ | `sentinel doctor` | Origen de la instalación, instalaciones mezcladas, clave y su caducidad, último intento de actualización; reparar lo que se pueda. |
 | C.5 | ⬜ | El `.deb` no acepta archivos ajenos | Al actualizar, aceptar solo los archivos del paquete con su huella; nunca la configuración. |
