@@ -46,7 +46,7 @@ Revisión completa del código en cuatro frentes: motor de detección, panel y l
 
 | N.º | Estado | Pieza | Detalle |
 |---|---|---|---|
-| C.1 | ⬜ | Actualización atómica con vuelta atrás | Copiar a una carpeta nueva, comprobar y cambiar; volver a la anterior si el monitor no arranca. Linux y macOS. |
+| C.1 | 🟡 | Actualización atómica con vuelta atrás | Copiar a una carpeta nueva, comprobar y cambiar; volver a la anterior si el monitor no arranca. Linux y macOS. Hecho: la versión nueva se prueba con el Python del equipo antes de instalarla; tras instalar se espera el latido del monitor hasta 3 minutos y, si no llega, se vuelve a la anterior y se avisa; los instaladores preparan la carpeta nueva aparte y la cambian de golpe. Probado con simulaciones; falta verlo en una actualización real y en un Mac. Pendiente: si falla la instalación misma (no el arranque) no se vuelve atrás, y tras volver atrás con el `.tar.gz` las unidades de systemd quedan las de la versión nueva. |
 | C.2 | 🟡 | Avisar cuando una actualización falla | Alerta con el motivo (firma, descarga o instalación) y último intento visible en el panel y en `status`. Hecho, también si hubo que volver a la versión anterior (crítico si no se pudo volver); probado con simulaciones. Rige desde la actualización siguiente a la versión que lo traiga: falta verlo en una actualización real. |
 | C.3 | ⬜ | Actualizar con el mismo formato con que se instaló | Anotar el origen (.deb, tarball, Snap, Mac) y respetarlo; sin dependencias recomendadas en servidores. |
 | C.4 | ⬜ | `sentinel doctor` | Origen de la instalación, instalaciones mezcladas, clave y su caducidad, último intento de actualización; reparar lo que se pueda. |
