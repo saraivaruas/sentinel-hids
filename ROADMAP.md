@@ -4,6 +4,102 @@ Estado de la privacidad de red, del porte de Sentinel a macOS y de lo que viene 
 
 **Leyenda:** ✅ hecho y probado en la CI · 🟡 en parte · ⬜ pendiente
 
+## Plan de corrección y avance (revisión del 2026-12-05)
+
+Revisión completa del código en cuatro frentes: motor de detección, panel y línea de órdenes con privilegios, macOS, e instalación y actualización.
+
+- **Prioridad:** las fases van en orden. Dentro de cada fase, lo primero es lo más grave.
+- **Detalle de los fallos de seguridad:** queda fuera del repositorio hasta que estén corregidos.
+- **Al terminar cada punto:** sus pruebas nuevas pasan en la CI y se anota en el [historial de cambios](CHANGELOG.md).
+
+### Fase A: seguridad urgente (versión 2.12.6)
+
+| N.º | Estado | Pieza | Detalle |
+|---|---|---|---|
+| A.1 | ⬜ | Cadena de confianza de las actualizaciones | Clave de publicación nueva que no salga del equipo del autor; otra clave, aparte, solo para el repositorio APT, en un entorno de GitHub con aprobación obligatoria; huella fijada en el código; rechazar actualizaciones sin firma aunque no haya clave instalada. Retirar la clave actual. |
+| A.2 | ⬜ | Vigilancia de archivos a prueba de archivos especiales | Solo leer archivos regulares (sin seguir enlaces, sin bloquearse), con topes de lectura, de tiempo y de memoria en el monitor y en los servicios. |
+| A.3 | ⬜ | Permiso del PIN de un solo uso | El permiso que se concede para reiniciar el monitor o actualizar se retira al terminar y no sirve para otras órdenes. |
+| A.4 | ⬜ | Actividad de paquetes comprobada | Bajar la gravedad de un cambio solo si el archivo coincide con el del paquete instalado; nunca para la configuración ni el código de Sentinel. |
+| A.5 | ⬜ | Procesos de macOS con su ruta real | La ruta del ejecutable sale del sistema (`proc_pidpath`), no del nombre que declara el proceso; también para las excepciones de confianza. |
+| A.6 | ⬜ | Cortafuegos | Bloqueos siempre por delante de lo permitido (iptables); estado real de ufw y de pf; modo prueba obligatorio y comprobación de la sesión actual al limitar SSH; guardar al confirmar. |
+| A.7 | ⬜ | Rutas de macOS bien clasificadas | `/private/etc/...` con la misma gravedad que `/etc/...`; LaunchDaemons y LaunchAgents como altos. |
+| A.8 | ⬜ | Publicación desde la etiqueta | Tarball con `git archive` y un único `.deb` por versión. |
+| A.9 | ⬜ | Publicar 2.12.6 | Con A.1–A.8 y los arreglos de falsas alarmas que ya están en «Sin publicar». |
+
+### Fase B: detección más completa (Linux y macOS)
+
+| N.º | Estado | Pieza | Detalle |
+|---|---|---|---|
+| B.1 | ⬜ | Revisión profunda que sí se ejecute | Fecha de la última guardada en disco (o temporizador persistente), con aviso si no termina. |
+| B.2 | ⬜ | Huella que no se engaña con la fecha | Comparar también `ctime`; en archivos grandes, una huella parcial. |
+| B.3 | ⬜ | Más lugares de persistencia | Crontabs de usuarios, arranque de shells, systemd de usuario, autoarranque, udev, apt, módulos PAM y `.ssh` de cuentas de servicio; exclusiones web solo dentro de la web. |
+| B.4 | ⬜ | Shells inversas y procesos sospechosos en cada revisión | Llevar al monitor la comprobación que hoy solo hace el informe de equipo; programas borrados fuera de paquetes como altos. |
+| B.5 | ⬜ | Detectar también lo que viene de la red local | Las redes protegidas deciden solo si se bloquea, no si se avisa. |
+| B.6 | ⬜ | SSH con su configuración efectiva | Leer lo que realmente aplica `sshd` (`sshd -T`), incluidos keyboard-interactive y PAM, en la auditoría y en el endurecimiento. |
+| B.7 | ⬜ | Avisos que no tapan avisos | Envío en cola, sin frenar a los detectores; agrupar ráfagas de avisos altos; repetir lo crítico con intervalo creciente; tope de avisos en pantalla; rotación de registros por tamaño. |
+| B.8 | ⬜ | Referencia sin carreras | Candado y fusión al escribir; «Esto es normal» acepta solo lo listado; vigilancia en vivo sin falsas carpetas nuevas y con las raíces que aparecen después. |
+| B.9 | ⬜ | Rendimiento con referencias grandes | Índice en memoria por carpeta; una sola revisión completa programada; FSEvents en macOS en lugar del sondeo. |
+| B.10 | ⬜ | Captura y registros web | Fragmentos e IPv6 con cabeceras de extensión, escaneos repartidos en una /64, registros detrás de un proxy (`X-Forwarded-For` de proxies conocidos) y formato `vhost_combined`; tope de memoria por IP. |
+| B.11 | ⬜ | Robustez del bucle principal | Ningún error de un paso (disco lleno, por ejemplo) detiene el monitor; cursor del journal entre reinicios. |
+
+### Fase C: instalación y actualización confiables
+
+| N.º | Estado | Pieza | Detalle |
+|---|---|---|---|
+| C.1 | ⬜ | Actualización atómica con vuelta atrás | Copiar a una carpeta nueva, comprobar y cambiar; volver a la anterior si el monitor no arranca. Linux y macOS. |
+| C.2 | ⬜ | Avisar cuando una actualización falla | Alerta con el motivo (firma, descarga o instalación) y último intento visible en el panel y en `status`. |
+| C.3 | ⬜ | Actualizar con el mismo formato con que se instaló | Anotar el origen (.deb, tarball, Snap, Mac) y respetarlo; sin dependencias recomendadas en servidores. |
+| C.4 | ⬜ | `sentinel doctor` | Origen de la instalación, instalaciones mezcladas, clave y su caducidad, último intento de actualización; reparar lo que se pueda. |
+| C.5 | ⬜ | El `.deb` no acepta archivos ajenos | Al actualizar, aceptar solo los archivos del paquete con su huella; nunca la configuración. |
+| C.6 | ⬜ | Señuelos de Linux con su propia configuración | Como en macOS: archivo legible por el servicio de señuelos, con sus puertos y su dirección. |
+| C.7 | ⬜ | Rotación de la clave antes del 2029-11-13 | Clave nueva aceptada solo si viene firmada por la instalada; mismo resultado con `gpg` y con el verificador propio. |
+| C.8 | ⬜ | install.sh fuera de Ubuntu y Debian | Sin systemd, sin grupo `adm`, RHEL sin EPEL; nunca instalar paquetes sin preguntar en la actualización automática. |
+| C.9 | ⬜ | Desinstalar del todo | Autoarranque de la bandeja y polkit en Linux; gancho de desinstalación en el Snap; pf y permisos en macOS. |
+| C.10 | ⬜ | Topes de tiempo en las revisiones programadas | Y revisar el latido del monitor antes que el resto. |
+
+### Fase D: pruebas automáticas que cubran lo importante
+
+| N.º | Estado | Pieza | Detalle |
+|---|---|---|---|
+| D.1 | ⬜ | Shellcheck que falle de verdad | Incluidos los scripts de macOS. |
+| D.2 | ⬜ | Actualizar de la versión anterior a la nueva | En un contenedor con systemd: .deb a .deb y tarball a .deb, revisando servicios, señuelos y clave. |
+| D.3 | ⬜ | Firma real en la CI | Verificar un `SHA256SUMS.asc` de prueba con `gpg` y con el verificador propio. |
+| D.4 | ⬜ | Más sistemas | Python 3.13 y 3.14; Fedora; macOS sin «continuar aunque falle» y con el Python incluido. |
+| D.5 | ⬜ | Exigir el flujo de paquetes para fusionar a `main` | |
+| D.6 | ⬜ | Pruebas de `despedida` | |
+
+### Fase E: macOS a la par
+
+Se suma a «Qué falta para publicar la versión de Mac» (M.1–M.7), más abajo.
+
+| N.º | Estado | Pieza | Detalle |
+|---|---|---|---|
+| E.1 | ⬜ | Siempre el Python incluido | También al instalar desde el código; nunca el de Apple ni el de python.org. |
+| E.2 | ⬜ | Rutas fijas para todo lo que corre como administrador | El panel no depende de `/usr/local/bin`. |
+| E.3 | ⬜ | «Acceso total al disco» para un ejecutable propio | Comprobar que lo tiene y avisar si falta; indicar cómo retirarlo al desinstalar. |
+| E.4 | ⬜ | Cortafuegos pf | La excepción de Tailscale solo en su interfaz; estado real de pf. |
+| E.5 | ⬜ | Firma de programas | Distinguir firmas ad hoc de las de un desarrollador (Team ID) y la notarización. |
+| E.6 | ⬜ | Captura en todas las interfaces y solo lo entrante | |
+| E.7 | ⬜ | Menos ruido | Homebrew, conexiones salientes propias de macOS, auditoría sin avisos de privacidad del sistema. |
+| E.8 | ⬜ | Persistencia propia de macOS | Elementos de inicio (BTM), perfiles, plugins de autorización y extensiones del sistema. |
+| E.9 | ⬜ | Permisos de privacidad (TCC) | Quién tiene Accesibilidad, Monitoreo de entrada, Grabación de pantalla y «Acceso total al disco». |
+| E.10 | ⬜ | Versión mínima declarada | macOS 13, comprobada por el instalador. |
+
+### Fase F: más potencia
+
+| N.º | Estado | Pieza | Detalle |
+|---|---|---|---|
+| F.1 | ⬜ | Procesos en tiempo real | eBPF o auditd en Linux y Endpoint Security en macOS, para ver lo que dura segundos. |
+| F.2 | ⬜ | Binarios del sistema contra el gestor de paquetes | `debsums` o `rpm -Va` periódicos, incluidos los módulos PAM. |
+| F.3 | ⬜ | Rootkits del núcleo | Núcleo marcado (`tainted`) y módulos ocultos. |
+| F.4 | ⬜ | Evidencia fuera del equipo | Cada evento enviado al momento a otro equipo, para que un intruso con root no pueda borrarlo. |
+| F.5 | ⬜ | Comportamiento | Primer acceso desde un país nuevo, la misma cuenta probada desde muchas IP y primer uso de `sudo`. |
+| F.6 | ⬜ | nftables y firewalld | Hasta entonces, negarse con un mensaje claro en lugar de aplicar reglas. |
+| F.7 | ⬜ | Contención | Aislar el equipo, detener un proceso y cortar sus conexiones, con PIN. |
+| F.8 | ⬜ | Registro de las acciones de administración y exportación forense | |
+| F.9 | ⬜ | Paquetes RPM y PKGBUILD | |
+| F.10 | ⬜ | Despliegue escalonado y paquetes reproducibles | Con atestaciones de origen. |
+
 ## Privacidad de red (Linux)
 
 Dos objetivos: cambiar cada cierto tiempo la MAC y la IP del equipo, y anunciarse lo menos posible en la red.
