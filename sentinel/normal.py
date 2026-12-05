@@ -25,14 +25,27 @@ def _args(e: dict) -> list[str] | None:
         if kind == "lector_de_teclado" and data.get("proc"):
             return ["allow", "proc", data["proc"]]
         if kind in ("usb_nuevo", "modulo_nuevo"):
-            return ["baseline", "host"]
+            nombre = data.get("usb" if kind == "usb_nuevo" else "module")
+            if not isinstance(nombre, str) or not nombre:
+                return None                   # sin saber cuál es, no se acepta nada: nunca el estado entero del equipo
+            return ["baseline", "host", ("--usb=" if kind == "usb_nuevo" else "--modulo=") + nombre]
         return None
     if e.get("source") == "fim" and kind in ("added", "modified", "removed", "link", "perm", "type", "owner", "rafaga"):
         if data.get("signatures") or e.get("sev") == "critical":
             return None                       # una posible puerta trasera no se «acepta» con un botón
+        if kind == "rafaga":
+            # solo las rutas que el aviso lista, nunca la carpeta: ahí puede haber otros archivos que se avisaron aparte (un thumb.php)
+            rutas, total = data.get("paths"), data.get("total")
+            if not isinstance(rutas, list) or not rutas or len(rutas) != total or not all(_ruta_valida(r) for r in rutas):
+                return None                   # lista cortada (o aviso de una versión anterior): no se acepta a medias
+            return ["baseline", "accept", "--solo", *rutas]
         path = data.get("path")
-        return ["baseline", "accept", path] if isinstance(path, str) and path.startswith("/") else None
+        return ["baseline", "accept", "--solo", path] if _ruta_valida(path) else None
     return None
+
+
+def _ruta_valida(ruta) -> bool:
+    return isinstance(ruta, str) and ruta.startswith("/") and "\n" not in ruta
 
 
 def find_event(epoch: float, key: str, path: str | None = None) -> dict | None:

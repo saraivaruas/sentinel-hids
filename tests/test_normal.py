@@ -20,8 +20,20 @@ class NormalTests(unittest.TestCase):
         self.assertEqual(normal.args_for(ev("host", "puerto_nuevo", port=8081, proto="tcp", proc="node")), ["allow", "port", "8081"])
         self.assertEqual(normal.args_for(ev("host", "puerto_nuevo", port=41099, proto="udp", proc="syncthing")), ["allow", "proc", "syncthing"])
         self.assertEqual(normal.args_for(ev("host", "lector_de_teclado", proc="acpid")), ["allow", "proc", "acpid"])
-        self.assertEqual(normal.args_for(ev("host", "usb_nuevo", usb="x")), ["baseline", "host"])
-        self.assertEqual(normal.args_for(ev("fim", "modified", "high", path="/etc/hosts")), ["baseline", "accept", "/etc/hosts"])
+        self.assertEqual(normal.args_for(ev("host", "usb_nuevo", usb="x")), ["baseline", "host", "--usb=x"])
+        self.assertEqual(normal.args_for(ev("fim", "modified", "high", path="/etc/hosts")), ["baseline", "accept", "--solo", "/etc/hosts"])
+
+    def test_usb_y_modulo_aceptan_solo_ese_dispositivo_nunca_todo_el_equipo(self):
+        self.assertEqual(normal.args_for(ev("host", "modulo_nuevo", module="vfat")), ["baseline", "host", "--modulo=vfat"])
+        self.assertEqual(normal.args_for(ev("host", "usb_nuevo", usb="-rara 1:2")), ["baseline", "host", "--usb=-rara 1:2"])
+        for e in (ev("host", "usb_nuevo"), ev("host", "modulo_nuevo", module=""), ev("host", "usb_nuevo", usb=5)):
+            self.assertIsNone(normal.args_for(e), e)
+
+    def test_ningun_aviso_acepta_la_referencia_entera(self):
+        for e in (ev("host", "usb_nuevo", usb="x"), ev("host", "modulo_nuevo", module="m"), ev("fim", "modified", "high", path="/etc/hosts"),
+                  ev("fim", "rafaga", "medium", path="/var/www", paths=["/var/www/a"], total=1)):
+            self.assertNotEqual(normal.args_for(e), ["baseline", "host"])
+            self.assertNotEqual(normal.args_for(e), ["baseline", "accept"])
 
     def test_los_ataques_no_se_aceptan(self):
         for e in (ev("auth", "fuerza_bruta", "high", ip="1.2.3.4"), ev("packets", "escaneo_syn", "high"), ev("fim", "added", "critical", path="/var/www/html/x.php"),

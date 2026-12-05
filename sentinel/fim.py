@@ -159,6 +159,7 @@ NOMBRE_TIPO = {"f": "archivo", "d": "carpeta", "l": "enlace", "p": "tubo (FIFO)"
 
 PARCIAL_BLOQUE = 1 << 20
 CACHE_REFERENCIA = 300          # segundos que la vigilancia en vivo conserva en memoria la referencia ya leída (y su índice) sin usarla
+LISTA_RAFAGA = 300             # rutas que se anotan en el aviso de una ráfaga (lo que «Esto es normal» puede aceptar)
 ESPERA_CANDADO = 60            # segundos que se espera el candado de la referencia antes de rendirse
 
 
@@ -846,7 +847,7 @@ class Fim:
             nombre = {"owner": "cambiaron de dueño", "perm": "cambiaron de permisos", "added": "son nuevos", "modified": "cambiaron", "removed": "se eliminaron"}.get(kind, "cambiaron")
             extra = f" ({cambio})" if kind in ("owner", "perm") else ""
             self.alerter.emit(sev, "fim", "rafaga", f"{carpeta}: muchos archivos {nombre}{extra}. Se anota una sola vez; si fuiste tú, márcalo como normal.",
-                              key=f"fim:rafaga:{ident}:{inicio}", path=carpeta, cambio=kind, paths=[a[0]["path"] for a in lista[:10]])
+                              key=f"fim:rafaga:{ident}:{inicio}", path=carpeta, cambio=kind, paths=[a[0]["path"] for a in lista[:LISTA_RAFAGA]], total=len(lista))
         try:
             core.atomic_write_json(ruta, memoria)
         except OSError:

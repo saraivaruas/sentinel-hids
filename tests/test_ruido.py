@@ -300,11 +300,31 @@ class RafagaTests(unittest.TestCase):
             self.v.scan()
         self.assertNotIn("rafaga", [e["kind"] for e in self._avisos()])
 
-    def test_marcar_normal_acepta_la_carpeta(self):
+    def test_marcar_normal_acepta_solo_las_rutas_listadas_no_la_carpeta(self):
         from sentinel import normal
-        e = {"source": "fim", "kind": "rafaga", "sev": "medium", "data": {"path": "/var/www/html/sitio"}}
-        self.assertEqual(normal.args_for(e), ["baseline", "accept", "/var/www/html/sitio"])
+        e = {"source": "fim", "kind": "rafaga", "sev": "medium", "data": {"path": "/var/www/html/sitio", "paths": ["/var/www/html/sitio/a.png", "/var/www/html/sitio/b.png"], "total": 2}}
+        self.assertEqual(normal.args_for(e), ["baseline", "accept", "--solo", "/var/www/html/sitio/a.png", "/var/www/html/sitio/b.png"])
+        cortada = {"source": "fim", "kind": "rafaga", "sev": "medium", "data": {"path": "/var/www/html/sitio", "paths": ["/var/www/html/sitio/a.png"], "total": 500}}
+        self.assertIsNone(normal.args_for(cortada))                                       # lista cortada: no se acepta a medias
+        self.assertIsNone(normal.args_for({"source": "fim", "kind": "rafaga", "sev": "medium", "data": {"path": "/var/www/html/sitio"}}))     # aviso de una versión anterior
         self.assertEqual(fim.carpeta_de_rafaga("/var/www/html/sitio/a/b/c.png"), "/var/www/html/sitio")
+
+    def test_la_rafaga_anota_las_rutas_y_aceptarla_deja_el_thumb_php_avisado_aparte(self):
+        from sentinel import normal
+        rutas = [self.env.write(f"sitio/{i}.png", "x") for i in range(30)]
+        thumb = self.env.write("sitio/thumb.php", "<?php ?>")
+        self.v.init()
+        for p in rutas:
+            os.chmod(p, 0o600)
+        os.chmod(thumb, 0o666)
+        self.v.scan()
+        r = next(e for e in self._avisos() if e["kind"] == "rafaga")
+        self.assertEqual((sorted(r["data"]["paths"]), r["data"]["total"]), (sorted(rutas), 30))
+        args = normal.args_for(r)
+        self.assertEqual(args[:3], ["baseline", "accept", "--solo"])
+        self.v.accept(args[3:], exacto=True)
+        self.assertEqual(self.v.load()["files"][rutas[0]]["mode"] & 0o777, 0o600)         # lo listado quedó aceptado
+        self.assertNotEqual(self.v.load()["files"][thumb]["mode"] & 0o777, 0o666)          # lo que se avisó aparte, no
 
 
 if __name__ == "__main__":
