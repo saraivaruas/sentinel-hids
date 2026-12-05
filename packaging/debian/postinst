@@ -11,6 +11,15 @@ if [ "$1" = "configure" ]; then
   install -d -m 755 /etc/sentinel
   [ -f /etc/sentinel/sentinel.conf ] || sed 's/^desktop_user = .*/desktop_user =/' /usr/share/sentinel/sentinel.conf.example > /etc/sentinel/sentinel.conf
   chown root:adm /etc/sentinel/sentinel.conf 2>/dev/null || true; chmod 640 /etc/sentinel/sentinel.conf
+  # llavero de APT: quien configuró el repositorio con apt/LEEME.txt tiene una copia en /etc/apt/keyrings. Se pone al día con la del paquete
+  # (ya verificada al instalar este .deb), para que cuando se cambie de clave los usuarios de APT ya tengan la nueva. Solo si esa copia es un archivo
+  # normal (no un enlace) de root: nunca se sigue un enlace ni se crea el archivo si no estaba.
+  # --- llavero: inicio ---
+  LLAVERO_NUEVO=/usr/share/keyrings/sentinel-archive-keyring.gpg; LLAVERO_APT=/etc/apt/keyrings/sentinel-archive-keyring.gpg
+  if [ -s "$LLAVERO_NUEVO" ] && [ -f "$LLAVERO_APT" ] && [ ! -L "$LLAVERO_APT" ] && [ "$(stat -c %u "$LLAVERO_APT" 2>/dev/null)" = 0 ] && ! cmp -s "$LLAVERO_NUEVO" "$LLAVERO_APT"; then
+    if cp "$LLAVERO_NUEVO" "$LLAVERO_APT.nuevo" && chmod 644 "$LLAVERO_APT.nuevo" && mv -f "$LLAVERO_APT.nuevo" "$LLAVERO_APT"; then :; else rm -f "$LLAVERO_APT.nuevo"; fi
+  fi
+  # --- llavero: fin ---
   # retirar la versión 1 (con copia de respaldo)
   if [ -f /etc/rc.local ] && grep -q sentinel-core.sh /etc/rc.local 2>/dev/null; then
     mkdir -p /root/sentinel-v1-respaldo; cp -a /etc/rc.local /root/sentinel-v1-respaldo/rc.local; sed -i '/sentinel-core.sh/d' /etc/rc.local

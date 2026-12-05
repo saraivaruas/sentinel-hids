@@ -15,6 +15,14 @@ if [ -f "$AQUI/packaging/release-key.asc" ]; then cp "$AQUI/packaging/release-ke
 elif [ -z "${SENTINEL_SIN_CLAVE:-}" ]; then
   echo "Falta packaging/release-key.asc (la clave pública de las publicaciones, que va en git): no se construye el .deb. Para uno de prueba sin ella: SENTINEL_SIN_CLAVE=1" >&2; exit 1
 fi
+# Llavero de APT (formato binario, con todas las claves de release-key.asc): el postinst lo copia a /etc/apt/keyrings si ya había uno de Sentinel,
+# así quien usa el repositorio APT recibe las claves nuevas con una actualización normal, sin repetir las instrucciones de apt/LEEME.txt
+if [ -f "$P/opt/sentinel/release-key.asc" ]; then
+  mkdir -p "$P/usr/share/keyrings"
+  python3 -I -c "import sys; sys.path.insert(0, sys.argv[1]); from sentinel import openpgp; sys.stdout.buffer.write(openpgp.desarmar(open(sys.argv[2], 'rb').read()))" \
+    "$AQUI" "$P/opt/sentinel/release-key.asc" > "$P/usr/share/keyrings/sentinel-archive-keyring.gpg"
+  [ -s "$P/usr/share/keyrings/sentinel-archive-keyring.gpg" ] || { echo "No se pudo armar el llavero de APT a partir de release-key.asc" >&2; exit 1; }
+fi
 cp "$AQUI/packaging/polkit/org.sentinel.policy" "$P/usr/share/polkit-1/actions/org.sentinel.policy"
 cp "$AQUI"/systemd/*.service "$AQUI"/systemd/*.timer "$P/lib/systemd/system/"
 install -m 644 "$AQUI/desktop/sentinel.desktop" "$P/usr/share/applications/sentinel.desktop"
