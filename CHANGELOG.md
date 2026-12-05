@@ -11,6 +11,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **El monitor busca shells inversas en cada revisión:** las busca en cada revisión de procesos (cada 5 minutos por omisión), no solo en el informe del equipo unas veces al día. Un aviso alto por proceso; se apaga con `shell_reversa = no` en `[hostcheck]`. El informe del equipo en Linux y en macOS usa la misma comprobación.
 
 ### Cambiado
+- **Lo que viene de la red local no crea expediente de atacante:** la captura de paquetes avisa, pero no lo guarda como atacante ni en el historial de paquetes, para que un equipo propio no aparezca entre los atacantes.
 - **Los registros web también se analizan para las visitas de la red local:** solo se salta el propio equipo (loopback), donde suele haber un proxy local que mezcla a todos los visitantes. El aviso aclara si la IP no se bloquea.
 - **La red local ya no es invisible para la captura de paquetes:** un escaneo o un ataque desde una IP de la red local o de una red protegida avisa con su gravedad normal. Esas redes siguen sin bloquearse, y el aviso lo dice.
 - **Las exclusiones de la vigilancia de archivos valen solo en las carpetas web:** `*.log`, `cache`, `vendor` y las demás se pensaron para sitios web; fuera de ellos (cron, PAM, perfiles de shell…) ya no sirven para esconder un archivo.
