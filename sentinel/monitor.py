@@ -46,11 +46,9 @@ class Monitor:
     # ---------- señuelos
     def on_decoy(self, rec: dict) -> None:
         ip, port = rec.get("ip", "?"), rec.get("port")
-        if self.allow.ip_protected(ip):
-            self.alerter.emit("low", "decoy", "toque_red_local", f"Conexión al señuelo {port} desde la red local {ip}", key=f"decoy:{ip}:{port}:{int(core.now() // 3600)}", ip=ip, port=port)
-            return
-        self.alerter.emit("high", "decoy", "toque", f"{ip} se conectó al puerto señuelo {port} (nadie legítimo lo usa)" + (f"; envió: {rec['preview']!r}" if rec.get("preview") else ""), key=f"decoy:{ip}:{port}:{int(core.now() // 600)}", ip=ip, port=port)
-        self.intel.attempt(ip, "senuelo", port=port, proto="tcp", detail=rec.get("preview", ""))
+        self.alerter.emit("high", "decoy", "toque", f"{ip} se conectó al puerto señuelo {port} (nadie legítimo lo usa)" + (f"; envió: {rec['preview']!r}" if rec.get("preview") else "") + self.allow.nota_proteccion(ip), key=f"decoy:{ip}:{port}:{int(core.now() // 600)}", ip=ip, port=port)
+        if not self.allow.ip_protected(ip):          # la red local avisa, pero no genera expediente
+            self.intel.attempt(ip, "senuelo", port=port, proto="tcp", detail=rec.get("preview", ""))
         self.banner.ban(ip, f"tocó el señuelo {port}")
 
     # ---------- vigilancia de tiempo: si un hilo clave deja de avanzar, el monitor avisa y se reinicia

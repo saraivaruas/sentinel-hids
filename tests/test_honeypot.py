@@ -39,7 +39,10 @@ class HoneypotTests(unittest.TestCase):
             m.on_decoy({"ip": "203.0.113.50", "port": 2323, "preview": "root"})
             m.on_decoy({"ip": "192.168.1.30", "port": 2323, "preview": ""})
             k = [(x["kind"], x["sev"]) for x in e.events()]
-            self.assertIn(("toque", "high"), k); self.assertIn(("toque_red_local", "low"), k)
+            self.assertEqual(k.count(("toque", "high")), 2)                      # la red local avisa con la misma gravedad que una IP pública
+            msgs = {x["data"]["ip"]: x["msg"] for x in e.events() if x["kind"] == "toque"}
+            self.assertIn("no se bloqueó", msgs["192.168.1.30"]); self.assertNotIn("no se bloqueó", msgs["203.0.113.50"])
+            self.assertNotIn("192.168.1.30", m.banner.bans)                       # y solo la pública entra en la lista de bloqueos
         finally:
             e.close()
 
