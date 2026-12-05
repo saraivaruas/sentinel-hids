@@ -22,6 +22,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **Endurecimiento «SSH solo con llave»:** el archivo que escribe ahora también apaga `ChallengeResponseAuthentication`, el nombre que usan las versiones de OpenSSH anteriores a la 8.7 para el teclado interactivo. Para deshacerlo basta, como antes, con borrar ese archivo.
 
 ### Corregido
+- **macOS: nombrar «sentinel» o «grep» ya no esconde una shell inversa:** la búsqueda saltaba todo proceso cuya línea de comandos contuviera esas palabras, y bastaba agregarlas a un comando para pasar inadvertido. Ahora decide por el programa real que se ejecuta, como en Linux: solo se salta un buscador de verdad o el propio Sentinel (su intérprete, su lanzador y, si se puede saber, como root).
 - **Pruebas de procesos que dependían del equipo:** dos pruebas anteriores daban por hecho que `/usr/bin/python3.10` es de un paquete instalado, y con el aviso nuevo de programas borrados sin paquete fallaban en la CI con Debian 12. Ahora simulan la base de paquetes.
 - **UFW: la difusión a toda la subred no cuenta como escaneo:** un anuncio a x.x.x.255 no se distingue por la IP sin conocer la máscara de la red. Ahora se reconoce por la dirección MAC de destino que anota el kernel.
 - **La captura no confunde el tráfico de contenedores con un escaneo:** de la red local solo cuenta lo que va dirigido a este equipo. Las conexiones de salida de contenedores Docker o de máquinas virtuales, que pasan por sus interfaces, y la difusión a toda la subred (x.x.x.255) ya no se analizan como ataques.
