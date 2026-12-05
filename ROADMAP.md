@@ -30,8 +30,8 @@ Revisión completa del código en cuatro frentes: motor de detección, panel y l
 
 | N.º | Estado | Pieza | Detalle |
 |---|---|---|---|
-| B.1 | ⬜ | Revisión profunda que sí se ejecute | Fecha de la última guardada en disco (o temporizador persistente), con aviso si no termina. |
-| B.2 | ⬜ | Huella que no se engaña con la fecha | Comparar también `ctime`; en archivos grandes, una huella parcial. |
+| B.1 | 🟡 | Revisión profunda que sí se ejecute | Fecha de la última guardada en disco, con aviso si no termina. Hecho y probado con simulaciones; falta verla correr en un equipo real tras un reinicio. |
+| B.2 | 🟡 | Huella que no se engaña con la fecha | Comparar también `ctime`; en archivos grandes, una huella parcial. Hecho y probado con simulaciones; falta medir en un equipo real la primera revisión tras actualizar, que recalcula todo una vez. |
 | B.3 | ⬜ | Más lugares de persistencia | Crontabs de usuarios, arranque de shells, systemd de usuario, autoarranque, udev, apt, módulos PAM y `.ssh` de cuentas de servicio; exclusiones web solo dentro de la web. |
 | B.4 | ⬜ | Shells inversas y procesos sospechosos en cada revisión | Llevar al monitor la comprobación que hoy solo hace el informe de equipo; programas borrados fuera de paquetes como altos. |
 | B.5 | ⬜ | Detectar también lo que viene de la red local | Las redes protegidas deciden solo si se bloquea, no si se avisa. |
