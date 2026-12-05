@@ -32,6 +32,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **Endurecimiento «SSH solo con llave»:** el archivo que escribe ahora también apaga `ChallengeResponseAuthentication`, el nombre que usan las versiones de OpenSSH anteriores a la 8.7 para el teclado interactivo. Para deshacerlo basta, como antes, con borrar ese archivo.
 
 ### Corregido
+- **Un servicio de avisos caído ya no deja ciego al monitor:** el correo, el celular (ntfy), el journal y las ventanas se enviaban con todos los detectores en pausa: con ntfy caído, hasta 12 s por aviso. Ahora salen por una cola en segundo plano (`cola_max` en `[general]`, 200 por omisión). Si se llena, se descarta lo de menor gravedad, nunca una crítica. El registro se escribe al instante, como antes, y un comando de una sola vez espera los envíos pendientes antes de terminar.
 - **«Cuenta nueva» y «puerto expuesto» ya no se repiten cada hora:** se anotan una vez mientras sigan igual, como los demás estados fijos del equipo.
 - **«Esto es normal» acepta solo lo que figura en el aviso:** sobre una ráfaga aceptaba la carpeta entera, incluido un archivo que se había avisado aparte, y sobre un USB o un módulo aceptaba toda la referencia del equipo. Ahora acepta solo las rutas, el USB o el módulo del aviso. Si la lista de una ráfaga está cortada, no se ofrece.
 - **Las carpetas vigiladas que aparecen después de arrancar se vigilan en vivo:** antes solo se veían en la revisión completa. Ahora se incorporan solas en menos de un minuto, sin reiniciar Sentinel.
