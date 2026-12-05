@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import collections
 import glob
+import ipaddress
 import os
 import re
 import time
@@ -75,6 +76,13 @@ def classify(r: dict) -> list[str]:
     return out
 
 
+def _es_loopback(ip: str) -> bool:
+    try:
+        return ipaddress.ip_address(ip.split("%")[0].strip("[]")).is_loopback
+    except ValueError:
+        return True          # algo que no es una IP no se puede atribuir a nadie
+
+
 class WebWatch:
     def __init__(self, cfg, alerter: core.Alerter, allow: core.Allow, banner: core.Banner, intel=None):
         self.cfg, self.alerter, self.allow, self.banner, self.intel = cfg, alerter, allow, banner, intel
@@ -102,8 +110,8 @@ class WebWatch:
     def feed(self, line: str, t: float | None = None) -> list[str]:
         """Analiza una línea del registro; devuelve los tipos de ataque que disparó una alerta."""
         r = parse(line)
-        if not r or self.allow.ip_protected(r["ip"]):
-            return []
+        if not r or _es_loopback(r["ip"]):
+            return []        # loopback: casi siempre es un proxy inverso local, y ahí se mezclan todos los visitantes bajo una sola dirección
         t = t if t is not None else core.now()
         fired = []
         for kind in classify(r):
@@ -125,7 +133,7 @@ class WebWatch:
 
     def _alert(self, r: dict, kind: str, n: int) -> None:
         graves = kind in ("web_rce", "web_sqli", "web_traversal", "web_escaner", "web_login")
-        self.alerter.emit("high" if graves else "medium", "web", kind, f"{self.LABEL[kind].capitalize()} desde {r['ip']} ({n} vez/veces): {r['method']} {r['raw'][:100]} → {r['status']}",
+        self.alerter.emit("high" if graves else "medium", "web", kind, f"{self.LABEL[kind].capitalize()} desde {r['ip']} ({n} vez/veces): {r['method']} {r['raw'][:100]} → {r['status']}{self.allow.nota_proteccion(r['ip'])}",
                           key=f"web:{kind}:{r['ip']}:{int(core.now() // 3600)}", ip=r["ip"], path=r["raw"][:160], status=r["status"])
         if self.ban_on:
             self.banner.ban(r["ip"], f"ataque web: {self.LABEL[kind]}")

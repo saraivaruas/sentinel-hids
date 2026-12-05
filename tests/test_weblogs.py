@@ -74,9 +74,25 @@ class VigilanciaTests(unittest.TestCase):
             self.assertEqual(self.w.feed(ln("198.51.100.9", f"/viejo{i}", 404), 1000 + i * 30), [])           # uno cada 30 s: no es ráfaga
         self.assertEqual(self.banned, [])
 
-    def test_ip_protegida_no_se_bloquea(self):
-        self.assertEqual(self.w.feed(ln("192.168.1.50", "/?x=${jndi:ldap://x}", 200)), [])
-        self.assertEqual(self.w.feed(ln("127.0.0.1", "/.env", 404)), []); self.assertEqual(self.banned, [])
+    def test_ip_protegida_avisa_pero_no_se_bloquea(self):
+        w = weblogs.WebWatch(self.e.cfg, self.e.alerter, self.e.allow, self.e.banner)     # bloqueador real: rechaza las redes protegidas
+        self.assertEqual(w.feed(ln("192.168.1.50", "/?x=${jndi:ldap://x}", 200)), ["web_rce"])
+        ev = [x for x in self.e.events() if x["source"] == "web" and x["kind"] == "web_rce"]
+        self.assertEqual(len(ev), 1); self.assertEqual(ev[0]["sev"], "high"); self.assertIn("no se bloqueó", ev[0]["msg"])
+        self.assertEqual(self.e.banner.bans, {})
+        self.assertEqual(self.w.feed(ln("203.0.113.9", "/?x=${jndi:ldap://x}", 200)), ["web_rce"])        # una IP pública sí se bloquea
+        self.assertEqual([i for i, _ in self.banned], ["203.0.113.9"])
+        self.assertNotIn("no se bloqueó", [x for x in self.e.events() if "203.0.113.9" in x["msg"]][0]["msg"])
+
+    def test_loopback_no_se_analiza_porque_suele_ser_un_proxy(self):
+        self.assertEqual(self.w.feed(ln("127.0.0.1", "/.env", 404)), []); self.assertEqual(self.w.feed(ln("::1", "/?x=${jndi:x}")), [])
+        self.assertEqual(self.banned, [])
+
+    def test_uso_normal_desde_la_red_local_no_avisa(self):
+        for i, (req, st, met) in enumerate((("/", 200, "GET"), ("/panel?pagina=2", 200, "GET"), ("/img/a.png", 200, "GET"), ("/wp-login.php", 200, "GET"),
+                                            ("/wp-login.php", 302, "POST"), ("/login", 302, "POST"), ("/favicon.ico", 404, "GET"))):
+            self.assertEqual(self.w.feed(ln("192.168.1.50", req, st, method=met), 1000 + i), [], req)
+        self.assertEqual(self.banned, [])
 
     def test_sin_bloqueo_si_se_desactiva(self):
         self.e.cfg.set("weblog", "ban", "no"); w = weblogs.WebWatch(self.e.cfg, self.e.alerter, self.e.allow, self.banner)
