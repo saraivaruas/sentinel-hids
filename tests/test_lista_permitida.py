@@ -39,7 +39,7 @@ class Base(unittest.TestCase):
         return self.intel.store.get_ip(ip) is not None
 
     def firewall(self):
-        return [c for c in self.comandos if c[:3] != ["ip", "-o", "addr"]]          # lo que no es consultar las direcciones propias
+        return [c for c in self.comandos if c[:3] != ["ip", "-o", "addr"] and c[:2] != ["ifconfig", "-a"]]     # lo que no es consultar las direcciones propias (Linux y macOS)
 
     def bloqueada(self, ip):
         return ip in self.banner.bans
