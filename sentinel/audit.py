@@ -6,7 +6,7 @@ import os
 import re
 import stat
 
-from . import core, hostcheck, plataforma
+from . import core, endurecer, hostcheck, plataforma
 
 OK, WARN, FAIL, INFO = "ok", "aviso", "fallo", "info"
 DB_PORTS = {3306, 3307, 5432, 5433, 6379, 27017, 9200, 9300, 33060, 11211, 1433}
@@ -47,17 +47,18 @@ def c_auditd(cfg):
 
 
 def c_ssh(cfg):
-    txt = _read("/etc/ssh/sshd_config")
-    for f in sorted(glob.glob("/etc/ssh/sshd_config.d/*.conf")):
-        txt += "\n" + _read(f)
-    if not txt:
+    ctx = endurecer.Contexto()
+    if not ctx.existe("/etc/ssh/sshd_config"):
         return INFO, "No hay servidor SSH instalado", ""
-    g = lambda k: (re.findall(rf"^\s*{k}\s+(\S+)", txt, re.I | re.M) or [""])[0].lower()
+    try:
+        v, origen = endurecer.ssh_efectiva(ctx, "PermitRootLogin", "PasswordAuthentication")
+    except endurecer.SinPermiso:
+        return INFO, "No se pudo leer la configuración de SSH sin permisos de administrador (ejecuta la auditoría con sudo)", ""
     active = _svc("ssh") == "active" or _svc("sshd") == "active"
     bad = []
-    if g("PermitRootLogin") in ("yes", ""):
-        bad.append("permite entrar como root" if g("PermitRootLogin") == "yes" else "PermitRootLogin sin definir")
-    if g("PasswordAuthentication") in ("yes", ""):
+    if v["permitrootlogin"] == "yes":
+        bad.append("permite entrar como root")
+    if v["passwordauthentication"] == "yes":
         bad.append("acepta contraseñas (mejor solo llaves)")
     if not bad:
         return OK, "SSH endurecido" + ("" if active else " (servicio inactivo)"), ""

@@ -393,6 +393,7 @@ def _ssh_root_es_la_unica_entrada(ctx: Contexto, root: str, claves: str) -> bool
 
 
 SSH_INCLUDE_MAX = 16      # el mismo tope de «Include» anidados que sshd
+SSH_ALIAS = {"challengeresponseauthentication": "kbdinteractiveauthentication"}      # el nombre antiguo es el mismo ajuste (desde OpenSSH 8.7)
 
 
 def _ssh_archivos(ctx: Contexto, patron: str) -> list[str]:
@@ -432,9 +433,10 @@ def _ssh_vigentes(ctx: Contexto, *claves: str) -> dict:
     """{clave en minúsculas: (valor, archivo, línea)} que usa sshd: la primera aparición de cada opción pedida.
 
     Deja de leer en cuanto las tiene todas: un archivo protegido que venga después no cambia el resultado."""
-    faltan = {c.lower() for c in claves}
+    faltan = {SSH_ALIAS.get(c.lower(), c.lower()) for c in claves}
     vigentes: dict = {}
     for clave, args, ruta, n in _ssh_lineas(ctx, "/etc/ssh/sshd_config"):
+        clave = SSH_ALIAS.get(clave, clave)
         if clave in faltan:
             vigentes[clave] = (args[0].lower(), ruta, n)
             faltan.discard(clave)
@@ -444,7 +446,51 @@ def _ssh_vigentes(ctx: Contexto, *claves: str) -> dict:
 
 
 def _ssh_valor(vigentes: dict, clave: str) -> str:
-    return vigentes.get(clave.lower(), ("",))[0]
+    return vigentes.get(SSH_ALIAS.get(clave.lower(), clave.lower()), ("",))[0]
+
+
+def _ssh_defecto(clave: str) -> str:
+    """El valor que usa sshd cuando el ajuste no está escrito en ningún archivo (el compilado, no el que trae de fábrica el archivo de cada distribución).
+
+    UsePAM: en OpenSSH común vale «no» (Debian y Ubuntu lo escriben «yes» en su archivo), pero la versión de Apple lo trae encendido.
+    KbdInteractiveAuthentication vale «yes» aunque el archivo de Ubuntu lo ponga en «no»: ese «no» solo cuenta si está escrito."""
+    return {"passwordauthentication": "yes", "kbdinteractiveauthentication": "yes", "usepam": "yes" if plataforma.ES_MAC else "no",
+            "permitrootlogin": "prohibit-password"}.get(clave.lower(), "")
+
+
+def _sshd_t(ctx: Contexto):
+    """Lo que sshd aplica de verdad (`sshd -T`, solo como root): {opción en minúsculas: primer valor}, o None si no se pudo.
+
+    Se prueba primero sin `-C` (así no se mezclan bloques «Match»); si esa versión lo exige, con un usuario y un origen de ejemplo."""
+    if not hasattr(os, "geteuid") or os.geteuid() != 0:
+        return None
+    if ctx.raiz != "/" and ctx.ejecutar is core.run:          # una raíz de prueba no es el sistema: sshd leería el de verdad
+        return None
+    for binario in ("sshd", "/usr/sbin/sshd"):
+        for extra in ([], ["-C", "user=root,host=localhost,addr=127.0.0.1"]):
+            rc, out = ctx.run([binario, "-T", *extra], 15)
+            if rc != 0:
+                continue
+            datos: dict = {}
+            for linea in out.splitlines():
+                partes = linea.split(None, 1)
+                if len(partes) == 2:
+                    datos.setdefault(SSH_ALIAS.get(partes[0].lower(), partes[0].lower()), partes[1].split()[0].strip('"').lower())
+            if "permitrootlogin" in datos or "passwordauthentication" in datos:
+                return datos
+    return None
+
+
+def ssh_efectiva(ctx: Contexto | None = None, *claves: str) -> tuple[dict, str]:
+    """({opción en minúsculas: valor}, origen) con la configuración que aplica sshd: `sshd -T` si hay root; si no, los archivos
+    (con «Include» y sin «Match») y los valores por defecto de sshd. El origen es «sshd -T» o «archivos». Puede lanzar SinPermiso."""
+    ctx = ctx or Contexto()
+    nombres = [SSH_ALIAS.get(c.lower(), c.lower()) for c in claves]
+    t = _sshd_t(ctx)
+    if t is not None:
+        return {c: t.get(c) or _ssh_defecto(c) for c in nombres}, "sshd -T"
+    v = _ssh_vigentes(ctx, *nombres)
+    return {c: _ssh_valor(v, c) or _ssh_defecto(c) for c in nombres}, "archivos"
 
 
 def _ssh_anulan(ctx: Contexto, vigentes: dict, malas: list, propio: str) -> str:
