@@ -59,8 +59,10 @@ fi
 
 paso "1/5 Programa en $DEST (solo el administrador puede modificarlo)"
 if [ -n "$TMPPY" ]; then echo "  Python: $DEST/runtime/bin/python3 (propio de Sentinel)"; else echo "  Python: $PY"; fi
-# Con la clave pública instalada solo se aceptan actualizaciones firmadas: la que ya había se conserva (manda sobre la del código)
-for k in "$DEST/release-key.asc" "$AQUI/packaging/release-key.asc"; do if [ -f "$k" ]; then cp "$k" "$GUARDADO/release-key.asc"; break; fi; done
+# Con la clave pública instalada solo se aceptan actualizaciones firmadas. Se instala la del código que se está instalando (como hace dpkg con el .deb),
+# para poder cambiar de clave: por la ruta de actualización ese código ya se verificó con la clave anterior; en una instalación manual el usuario
+# ya confía en lo que descargó. Solo si este código no la trae se conserva la que había.
+for k in "$AQUI/packaging/release-key.asc" "$DEST/release-key.asc"; do if [ -f "$k" ]; then cp "$k" "$GUARDADO/release-key.asc"; break; fi; done
 do_ rm -rf "$DEST"; do_ mkdir -p "$DEST" /usr/local/bin
 if [ -f "$GUARDADO/release-key.asc" ]; then do_ install -m 644 "$GUARDADO/release-key.asc" "$DEST/release-key.asc"; fi
 do_ cp -R "$AQUI/sentinel" "$AQUI/bin" "$AQUI/yara" "$AQUI/README.md" "$AQUI/uninstall-mac.sh" "$DEST/"

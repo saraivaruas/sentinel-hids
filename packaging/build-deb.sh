@@ -10,7 +10,11 @@ mkdir -p "$OUT" "$P/DEBIAN" "$P/opt/sentinel" "$P/usr/bin" "$P/lib/systemd/syste
 cp -a "$AQUI/sentinel" "$AQUI/bin" "$AQUI/yara" "$AQUI/README.md" "$P/opt/sentinel/"
 find "$P/opt/sentinel" -name __pycache__ -prune -exec rm -rf {} +
 ln -s /opt/sentinel/bin/sentinel "$P/usr/bin/sentinel"
-[ -f "$AQUI/packaging/release-key.asc" ] && cp "$AQUI/packaging/release-key.asc" "$P/opt/sentinel/release-key.asc"
+# Sin la clave pública, el .deb borraría la del equipo y dejaría las actualizaciones sin firma: no se construye sin ella (salvo SENTINEL_SIN_CLAVE=1, para pruebas)
+if [ -f "$AQUI/packaging/release-key.asc" ]; then cp "$AQUI/packaging/release-key.asc" "$P/opt/sentinel/release-key.asc"
+elif [ -z "${SENTINEL_SIN_CLAVE:-}" ]; then
+  echo "Falta packaging/release-key.asc (la clave pública de las publicaciones, que va en git): no se construye el .deb. Para uno de prueba sin ella: SENTINEL_SIN_CLAVE=1" >&2; exit 1
+fi
 cp "$AQUI/packaging/polkit/org.sentinel.policy" "$P/usr/share/polkit-1/actions/org.sentinel.policy"
 cp "$AQUI"/systemd/*.service "$AQUI"/systemd/*.timer "$P/lib/systemd/system/"
 install -m 644 "$AQUI/desktop/sentinel.desktop" "$P/usr/share/applications/sentinel.desktop"

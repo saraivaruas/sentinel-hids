@@ -11,8 +11,7 @@ rm -f "dist/sentinel-$VER.tar.gz"
 # --- tarball: inicio (tests/test_make_release.py ejecuta este bloque) ---
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 git archive --format=tar --prefix="sentinel-$VER/" HEAD -- . ':(exclude)docs' | tar -x -C "$TMP"
-# la clave pública de publicación no está en git: se agrega aparte para que el instalador la deje en el equipo
-if [ -f packaging/release-key.asc ]; then mkdir -p "$TMP/sentinel-$VER/packaging"; cp packaging/release-key.asc "$TMP/sentinel-$VER/packaging/release-key.asc"; fi
+# la clave pública de publicación (packaging/release-key.asc) está en git: entra sola y el instalador la deja en el equipo
 tar -C "$TMP" -czf "dist/sentinel-$VER.tar.gz" "sentinel-$VER"
 # --- tarball: fin ---
 (cd dist && sha256sum "sentinel_${VER}_all.deb" "sentinel-$VER.tar.gz" > SHA256SUMS && cat SHA256SUMS)

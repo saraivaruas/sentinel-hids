@@ -1,7 +1,8 @@
 """Verificación de la firma de las publicaciones: además de la huella SHA-256, `SHA256SUMS` puede venir firmado (SHA256SUMS.asc) con la clave del autor.
 
 La clave pública que se acepta viene EN el paquete que ya tienes instalado (/opt/sentinel/release-key.asc), no de la descarga: así, aunque alguien
-tomara la cuenta de GitHub, no podría publicar una actualización que se instale. En Linux usa `gpg`, que ya trae Ubuntu/Debian/Fedora; en macOS
+tomara la cuenta de GitHub, no podría publicar una actualización que se instale. Ese archivo (packaging/release-key.asc) va versionado en git; la
+clave PRIVADA nunca: se queda en el equipo de quien publica. En Linux usa `gpg`, que ya trae Ubuntu/Debian/Fedora; en macOS
 (que no lo trae) y donde falte, la comprueba el propio Sentinel (`openpgp.py`)."""
 from __future__ import annotations
 

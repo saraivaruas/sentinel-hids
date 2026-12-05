@@ -89,6 +89,24 @@ class DebTests(unittest.TestCase):
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
+    def test_sin_clave_publica_no_se_construye_el_deb(self):
+        """Un .deb sin clave borraría la del equipo y dejaría las actualizaciones sin firma (I8)."""
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d, True)
+        raiz = os.path.join(d, "r")
+        shutil.copytree(ROOT, raiz, ignore=shutil.ignore_patterns(".git", "dist", "__pycache__", "release-key.asc", ".claude"))
+        env = dict(os.environ, SENTINEL_DIST=os.path.join(d, "dist"))
+        env.pop("SENTINEL_SIN_CLAVE", None)
+        p = subprocess.run([os.path.join(raiz, "packaging", "build-deb.sh")], capture_output=True, text=True, timeout=120, env=env)
+        self.assertNotEqual(p.returncode, 0); self.assertIn("release-key.asc", p.stderr)
+        p = subprocess.run([os.path.join(raiz, "packaging", "build-deb.sh")], capture_output=True, text=True, timeout=120, env=dict(env, SENTINEL_SIN_CLAVE="1"))
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_el_deb_lleva_la_clave_publica(self):
+        p = subprocess.run([os.path.join(ROOT, "packaging", "build-deb.sh")], capture_output=True, text=True, timeout=120, env=dict(os.environ, SENTINEL_DIST=tempfile.mkdtemp()))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        cont = subprocess.run(["dpkg-deb", "--contents", p.stdout.strip().splitlines()[-1]], capture_output=True, text=True).stdout
+        self.assertIn("./opt/sentinel/release-key.asc", cont)
+
     def test_la_configuracion_se_crea_solo_si_no_existe(self):
         """El 14-nov-2026 una actualización pisó la lista blanca del usuario (sentinel.conf era conffile de dpkg)."""
         post = open(os.path.join(ROOT, "packaging", "debian", "postinst")).read()

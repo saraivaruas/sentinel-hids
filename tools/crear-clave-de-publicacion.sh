@@ -11,5 +11,5 @@ HUELLA="$(gpg --list-keys --with-colons "$CORREO" | awk -F: '/^fpr:/ {print $10;
 gpg --armor --export "$HUELLA" > "$AQUI/packaging/release-key.asc"
 echo
 echo "Clave creada. Huella: $HUELLA"
-echo "Clave pública guardada en packaging/release-key.asc (NO va a git: está en .gitignore; el .deb construido en este equipo la incluye y la CI la exporta de tu secreto)."
+echo "Clave pública guardada en packaging/release-key.asc. Ese archivo SÍ va a git (haz commit): el .deb, el tarball y el .pkg lo incluyen. La clave privada no sale de tu llavero."
 echo "Para firmar una publicación:  SENTINEL_SIGN_KEY=$HUELLA ./packaging/make-release.sh   y sube también dist/SHA256SUMS.asc a la release."

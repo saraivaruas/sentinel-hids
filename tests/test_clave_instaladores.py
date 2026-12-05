@@ -37,10 +37,14 @@ class ClaveInstaladoresTests(unittest.TestCase):
         with open(clave) as f:
             return f.read()
 
-    def test_se_conserva_la_clave_instalada(self):
+    def test_manda_la_clave_del_codigo_que_se_instala(self):
+        """Para poder cambiar de clave: se instala la que trae el código nuevo, como hace dpkg con el .deb."""
+        for script, inicio in INSTALADORES:
+            self.assertEqual(self.instalar(script, inicio, instalada="vieja", incluida="nueva"), "nueva", script)
+
+    def test_si_el_codigo_no_trae_clave_se_conserva_la_instalada(self):
         for script, inicio in INSTALADORES:
             self.assertEqual(self.instalar(script, inicio, instalada="mia"), "mia", script)
-            self.assertEqual(self.instalar(script, inicio, instalada="mia", incluida="otra"), "mia", script)
 
     def test_una_instalacion_nueva_pone_la_incluida(self):
         for script, inicio in INSTALADORES:

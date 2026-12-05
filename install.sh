@@ -128,9 +128,11 @@ id sentinel >/dev/null 2>&1 && echo "  ya existe" || do_ useradd --system --no-c
 
 paso "2/8 Programa en $DEST (solo root puede modificarlo)"
 ANTERIOR="$(sed -n 's/^VERSION = "\([0-9.]*\)"/\1/p' "$DEST/sentinel/core.py" 2>/dev/null || true)"
-# Con la clave pública instalada solo se aceptan actualizaciones firmadas: la que ya había se conserva (manda sobre la del código)
+# Con la clave pública instalada solo se aceptan actualizaciones firmadas. Se instala la del código que se está instalando (como hace dpkg con el .deb),
+# para poder cambiar de clave: por la ruta de actualización ese código ya se verificó con la clave anterior; en una instalación manual el usuario
+# ya confía en lo que descargó. Solo si este código no la trae se conserva la que había.
 CLAVE="$(mktemp)"
-for k in "$DEST/release-key.asc" "$AQUI/packaging/release-key.asc"; do if [ -f "$k" ]; then cp "$k" "$CLAVE"; break; fi; done
+for k in "$AQUI/packaging/release-key.asc" "$DEST/release-key.asc"; do if [ -f "$k" ]; then cp "$k" "$CLAVE"; break; fi; done
 do_ rm -rf "$DEST"; do_ mkdir -p "$DEST"
 if [ -s "$CLAVE" ]; then do_ install -m 644 "$CLAVE" "$DEST/release-key.asc"; fi
 rm -f "$CLAVE"

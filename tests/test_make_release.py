@@ -42,12 +42,12 @@ class PublicacionTests(unittest.TestCase):
         self.d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.d, True)
         _git(self.d, "init", "-q")
-        for ruta in ("sentinel/core.py", "install.sh", "docs/a.png", ".github/workflows/x.yml"):
+        for ruta in ("sentinel/core.py", "install.sh", "docs/a.png", ".github/workflows/x.yml", "packaging/release-key.asc"):
             _escribir(self.d, ruta, "versionado\n")
         _git(self.d, "add", "-A")
         _git(self.d, "commit", "-q", "-m", "inicial")
         # lo que hay en la carpeta de trabajo y NO está en git
-        for ruta in ("packaging/release-key.asc", "documentacion/borrador.md", ".claude/scheduled_tasks.lock", "dist/viejo.deb",
+        for ruta in ("documentacion/borrador.md", ".claude/scheduled_tasks.lock", "dist/viejo.deb",
                      "sentinel/__pycache__/core.pyc", "informe-local.md"):
             _escribir(self.d, ruta, "local\n")
         os.makedirs(os.path.join(self.d, "dist"), exist_ok=True)
@@ -57,7 +57,7 @@ class PublicacionTests(unittest.TestCase):
         with tarfile.open(os.path.join(self.d, "dist", "sentinel-9.9.9.tar.gz")) as t:
             return sorted(m.name for m in t.getmembers() if m.isfile())
 
-    def test_el_tarball_lleva_solo_lo_versionado_y_la_clave(self):
+    def test_el_tarball_lleva_solo_lo_versionado(self):
         self.assertEqual(self._armar(), ["sentinel-9.9.9/.github/workflows/x.yml", "sentinel-9.9.9/install.sh",
                                          "sentinel-9.9.9/packaging/release-key.asc", "sentinel-9.9.9/sentinel/core.py"])
 
@@ -67,9 +67,11 @@ class PublicacionTests(unittest.TestCase):
         with tarfile.open(os.path.join(self.d, "dist", "sentinel-9.9.9.tar.gz")) as t:
             self.assertEqual(t.extractfile("sentinel-9.9.9/sentinel/core.py").read(), b"versionado\n")
 
-    def test_sin_clave_local_el_tarball_sale_igual(self):
-        os.remove(os.path.join(self.d, "packaging", "release-key.asc"))
-        self.assertNotIn("sentinel-9.9.9/packaging/release-key.asc", self._armar())
+    def test_la_clave_entra_porque_esta_en_git_y_no_la_de_la_carpeta_de_trabajo(self):
+        _escribir(self.d, "packaging/release-key.asc", "otra, sin commit\n")
+        self._armar()
+        with tarfile.open(os.path.join(self.d, "dist", "sentinel-9.9.9.tar.gz")) as t:
+            self.assertEqual(t.extractfile("sentinel-9.9.9/packaging/release-key.asc").read(), b"versionado\n")
 
     def test_se_niega_si_hay_cambios_sin_commit(self):
         """La comprobación previa de make-release.sh detiene la publicación si lo versionado tiene cambios sin commit."""
