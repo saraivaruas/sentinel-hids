@@ -8,11 +8,13 @@ git diff --quiet HEAD -- || { echo "Hay cambios sin commit: el tarball sale de H
 (cd tests && python3 -W ignore -m unittest discover -s . >/dev/null 2>&1) || { echo "Las pruebas fallan: no se publica"; exit 1; }
 "$AQUI/packaging/build-deb.sh" >/dev/null
 rm -f "dist/sentinel-$VER.tar.gz"
+# --- tarball: inicio (tests/test_make_release.py ejecuta este bloque) ---
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 git archive --format=tar --prefix="sentinel-$VER/" HEAD -- . ':(exclude)docs' | tar -x -C "$TMP"
 # la clave pública de publicación no está en git: se agrega aparte para que el instalador la deje en el equipo
-[ -f packaging/release-key.asc ] && cp packaging/release-key.asc "$TMP/sentinel-$VER/packaging/release-key.asc"
+if [ -f packaging/release-key.asc ]; then mkdir -p "$TMP/sentinel-$VER/packaging"; cp packaging/release-key.asc "$TMP/sentinel-$VER/packaging/release-key.asc"; fi
 tar -C "$TMP" -czf "dist/sentinel-$VER.tar.gz" "sentinel-$VER"
+# --- tarball: fin ---
 (cd dist && sha256sum "sentinel_${VER}_all.deb" "sentinel-$VER.tar.gz" > SHA256SUMS && cat SHA256SUMS)
 # firma (opcional): SENTINEL_SIGN_KEY=<huella de tu clave GPG> ./packaging/make-release.sh  → dist/SHA256SUMS.asc
 if [ -n "${SENTINEL_SIGN_KEY:-}" ]; then
