@@ -18,6 +18,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **El monitor busca shells inversas en cada revisión:** las busca en cada revisión de procesos (cada 5 minutos por omisión), no solo en el informe del equipo unas veces al día. Un aviso alto por proceso; se apaga con `shell_reversa = no` en `[hostcheck]`. El informe del equipo en Linux y en macOS usa la misma comprobación.
 
 ### Cambiado
+- **Leer los últimos eventos ya no carga el registro entero:** con un límite se lee por partes desde el final.
 - **Los registros rotan también por tamaño:** `events.jsonl` y el registro de los señuelos rotan al pasar de 50 MB, además de cada semana (logrotate en Linux, newsyslog en macOS).
 - **La base de incidentes guarda cada registro de una vez:** cada intento, bloqueo o liberación eran dos escrituras, más lentas y con riesgo de quedar a medias. Ahora es una sola transacción.
 - **Una sola revisión completa de archivos:** se recorrían todos los archivos cada 15 minutos desde el monitor y además cada 30 desde el temporizador de respaldo. Ahora, si el monitor está en marcha y la hizo en los últimos 25 minutos, el temporizador no la repite; sí revisa el estado del equipo.
