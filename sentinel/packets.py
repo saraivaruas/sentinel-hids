@@ -24,8 +24,29 @@ def flag_str(b: int) -> str:
     return "+".join(names) if names else "NULL"
 
 
+PASOS_EXTENSION = 8          # tope de cabeceras de extensión IPv6 que se recorren: un paquete armado a propósito no nos deja en un bucle
+
+
+def _cadena_ipv6(data: bytes, pos: int, nxt: int) -> tuple[int, int] | None:
+    """Recorre las cabeceras de extensión de IPv6 hasta la del transporte. Devuelve (posición, protocolo)
+    o None si la cadena es rara, está cortada o pasa del tope."""
+    for _ in range(PASOS_EXTENSION):
+        if nxt in (0, 43, 60):                                  # salto a salto, enrutamiento, opciones de destino: el largo va en unidades de 8 bytes
+            largo = (data[pos + 1] + 1) * 8
+        elif nxt == 44:                                         # fragmento: no trae el transporte completo
+            return None
+        elif nxt == 51:                                         # AH: el largo va en unidades de 4 bytes, sin contar las 2 primeras
+            largo = (data[pos + 1] + 2) * 4
+        else:
+            return pos, nxt
+        nxt = data[pos]
+        pos += largo
+    return None
+
+
 def parse_frame(data: bytes, hatype: int = 1) -> dict | None:
-    """Trama -> {src, dst, proto, sport, dport, flags, size, ver}. None si no es IP o está truncada."""
+    """Trama -> {src, dst, proto, sport, dport, flags, size, ver}. None si no es IP o está truncada.
+    Recorre las cabeceras de extensión de IPv6 hasta llegar al transporte."""
     try:
         off = 0
         if hatype in (1, 772):                                              # Ethernet (772 = interfaz local, también trae cabecera Ethernet)
@@ -40,17 +61,22 @@ def parse_frame(data: bytes, hatype: int = 1) -> dict | None:
             return None
         if ver == 4:
             ihl = (data[off] & 0x0F) * 4
+            if ihl < 20:
+                return None
             total = struct.unpack(">H", data[off + 2:off + 4])[0]
-            frag = struct.unpack(">H", data[off + 6:off + 8])[0] & 0x1FFF
+            campo = struct.unpack(">H", data[off + 6:off + 8])[0]
+            if campo & 0x1FFF:
+                return None
             nxt = data[off + 9]
             src, dst = socket.inet_ntop(socket.AF_INET, data[off + 12:off + 16]), socket.inet_ntop(socket.AF_INET, data[off + 16:off + 20])
             l4 = off + ihl; size = total
-            if frag:
-                return None
         elif ver == 6:
-            nxt = data[off + 6]
             src, dst = socket.inet_ntop(socket.AF_INET6, data[off + 8:off + 24]), socket.inet_ntop(socket.AF_INET6, data[off + 24:off + 40])
-            l4 = off + 40; size = struct.unpack(">H", data[off + 4:off + 6])[0] + 40
+            size = struct.unpack(">H", data[off + 4:off + 6])[0] + 40
+            cadena = _cadena_ipv6(data, off + 40, data[off + 6])
+            if cadena is None:
+                return None
+            l4, nxt = cadena
         else:
             return None
         p = {"src": src, "dst": dst, "size": size, "ver": ver, "sport": None, "dport": None, "flags": None}
