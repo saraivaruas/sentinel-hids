@@ -11,6 +11,8 @@ class RutasTests(unittest.TestCase):
     def setUp(self):
         self.e = Env()
         self.addCleanup(self.e.close)
+        linux = mock.patch.object(fim.plataforma, "ES_MAC", False)          # la lista es de Linux: en la CI de macOS estaría apagada a propósito
+        linux.start(); self.addCleanup(linux.stop)
 
     def cfg(self, extra=""):
         self.e.cfg.read_string("[fim]\n" + extra)
