@@ -6,7 +6,7 @@ import json
 import re
 import subprocess
 
-from . import core, plataforma
+from . import core, packets, plataforma
 
 # El nombre de usuario lo escribe quien intenta entrar y admite espacios: por eso cada patrón va anclado al principio y al final,
 # y la dirección es siempre la ÚLTIMA «from IP», la que añade sshd. Así «x from 8.8.8.8» no carga los fallos a otro.
@@ -70,14 +70,14 @@ class AuthWatch:
         self.ports: dict[str, dict[int, float]] = collections.defaultdict(dict)
 
     def _fail(self, ip: str, user: str, t: float, kind: str = "ssh_clave", detail: str = "") -> None:
-        if self.intel and not self.allow.ip_protected(ip):
+        if self.intel and not self.allow.ip_protected(ip):        # la red local avisa, pero no genera expediente
             self.intel.attempt(ip, kind, user=user, port=22, proto="tcp", detail=detail)
         q = self.fails[ip]
         q.append(t)
         while q and t - q[0] > self.win:
             q.popleft()
         if len(q) >= self.thr:
-            self.alerter.emit("high", "auth", "fuerza_bruta", f"{len(q)} intentos fallidos de acceso desde {ip} en {self.win // 60} min (último usuario probado: {user})", key=f"auth:brute:{ip}:{int(t // self.win)}", ip=ip)
+            self.alerter.emit("high", "auth", "fuerza_bruta", f"{len(q)} intentos fallidos de acceso desde {ip} en {self.win // 60} min (último usuario probado: {user}){self.allow.nota_proteccion(ip)}", key=f"auth:brute:{ip}:{int(t // self.win)}", ip=ip)
             if self.cfg.getboolean("auth", "ban_on_failures", fallback=True):
                 self.banner.ban(ip, f"fuerza bruta ({len(q)} intentos)")
 
@@ -86,7 +86,8 @@ class AuthWatch:
         t = t if t is not None else core.now()
         if kernel:                      # solo el kernel anota bloqueos del cortafuegos: ese texto en otra entrada no significa nada
             m = RE_UFW.search(msg)
-            if m and m.group(3):
+            dst = re.search(r"\bDST=(\S+)", msg)
+            if m and m.group(3) and not (dst and packets.no_dirigido(dst.group(1))):      # los anuncios por difusión de la red local no son un escaneo contra este equipo
                 self._portscan(m.group(1), int(m.group(3)), t)
             return
         ssh = ident in PROGRAMAS_SSH
@@ -133,12 +134,11 @@ class AuthWatch:
             if t - ts > self.scan_win:
                 del d[p]
         if len(d) >= self.scan_ports:
-            prot = self.allow.ip_protected(ip)
-            self.alerter.emit("low" if prot else "high", "auth", "escaneo_de_puertos", f"Escaneo de puertos desde {ip}: {len(d)} puertos distintos en {self.scan_win}s" + (" (red local; no se bloquea)" if prot else ""), key=f"auth:scan:{ip}:{int(t // 600)}", ip=ip, ports=sorted(d)[:30])
-            if not prot and self.intel:
+            self.alerter.emit("high", "auth", "escaneo_de_puertos", f"Escaneo de puertos desde {ip}: {len(d)} puertos distintos en {self.scan_win}s{self.allow.nota_proteccion(ip)}", key=f"auth:scan:{ip}:{int(t // 600)}", ip=ip, ports=sorted(d)[:30])
+            if self.intel and not self.allow.ip_protected(ip):
                 for pt in sorted(d)[:40]:
                     self.intel.attempt(ip, "escaneo_puertos", port=pt, proto="tcp", detail="bloqueado por el cortafuegos")
-            if not prot and self.cfg.getboolean("auth", "ban_on_scan", fallback=True):
+            if self.cfg.getboolean("auth", "ban_on_scan", fallback=True):
                 self.banner.ban(ip, f"escaneo de {len(d)} puertos")
             d.clear()
 

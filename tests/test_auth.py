@@ -36,6 +36,7 @@ class AuthTests(unittest.TestCase):
         for i in range(8):
             self.a.handle("sshd", "Failed password for ana from 192.168.1.50 port 22 ssh2", 1000 + i)
         self.assertIn("fuerza_bruta", self.kinds()); self.assertIn("protegida", self.kinds()); self.assertNotIn("simulado", self.kinds())
+        self.assertIn("no se bloqueó", [x["msg"] for x in self.e.events() if x["kind"] == "fuerza_bruta"][0])
 
     def test_acceso_tras_ataque_es_critico(self):
         for i in range(4):
@@ -52,11 +53,30 @@ class AuthTests(unittest.TestCase):
             self.a.handle("kernel", f"[UFW BLOCK] IN=wlo1 OUT= MAC=aa SRC=198.51.100.77 DST=10.0.0.2 LEN=60 PROTO=TCP SPT=4444 DPT={p} WINDOW=64", 2000 + p * 0.5, kernel=True)
         self.assertIn("escaneo_de_puertos", self.kinds())
 
-    def test_escaneo_local_baja_gravedad_y_no_bloquea(self):
+    def test_escaneo_local_avisa_igual_pero_no_bloquea(self):
         for p in range(1, 15):
             self.a.handle("kernel", f"[UFW BLOCK] SRC=192.168.1.99 DST=192.168.1.2 PROTO=TCP DPT={p}", 2000 + p, kernel=True)
         ev = [x for x in self.e.events() if x["kind"] == "escaneo_de_puertos"]
-        self.assertEqual([x["sev"] for x in ev], ["low"])
+        self.assertEqual([x["sev"] for x in ev], ["high"]); self.assertIn("no se bloqueó", ev[0]["msg"])
+        self.assertIn("protegida", self.kinds()); self.assertNotIn("simulado", self.kinds())
+
+    def test_escaneo_publico_sigue_bloqueando(self):
+        for p in range(1, 15):
+            self.a.handle("kernel", f"[UFW BLOCK] SRC=198.51.100.77 DST=192.168.1.2 PROTO=TCP DPT={p}", 2000 + p, kernel=True)
+        ev = [x for x in self.e.events() if x["kind"] == "escaneo_de_puertos"]
+        self.assertNotIn("no se bloqueó", ev[0]["msg"]); self.assertIn("simulado", self.kinds()); self.assertNotIn("protegida", self.kinds())
+
+    def test_difusion_de_la_red_local_no_es_un_escaneo(self):
+        for p in range(1, 30):
+            self.a.handle("kernel", f"[UFW BLOCK] SRC=192.168.1.99 DST=255.255.255.255 PROTO=UDP DPT={p}", 2000 + p, kernel=True)
+            self.a.handle("kernel", f"[UFW BLOCK] SRC=192.168.1.98 DST=224.0.0.251 PROTO=UDP DPT={p}", 2000 + p, kernel=True)
+        self.assertNotIn("escaneo_de_puertos", self.kinds())
+
+    def test_ingreso_correcto_desde_la_red_local_no_avisa(self):
+        self.a.handle("sshd", "Accepted publickey for ana from 192.168.1.50 port 5555 ssh2", 5)
+        self.a.handle("sshd", "Accepted password for root from 10.0.0.7 port 5555 ssh2", 6)
+        self.a.handle("sshd", "Failed password for ana from 192.168.1.50 port 22 ssh2", 7)         # un descuido suelto
+        self.assertEqual([k for k in self.kinds() if k not in ("protegida",)], [])
 
     def test_su_fallido_de_macos(self):
         self.a.handle("su", "BAD SU ana to root on /dev/ttys001", 1)
