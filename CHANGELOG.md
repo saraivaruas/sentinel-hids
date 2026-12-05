@@ -35,6 +35,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **Endurecimiento «SSH solo con llave»:** el archivo que escribe ahora también apaga `ChallengeResponseAuthentication`, el nombre que usan las versiones de OpenSSH anteriores a la 8.7 para el teclado interactivo. Para deshacerlo basta, como antes, con borrar ese archivo.
 
 ### Corregido
+- **CI de macOS: las pruebas de la lista de persistencia:** comprobaban la lista de Linux, que en macOS está apagada a propósito, y fallaban allí. Ahora se declaran de Linux.
 - **CI de macOS: la prueba de la ruta real del propio proceso:** con el Python de python.org, el programa que de verdad corre es `Python.app` dentro del framework, no `bin/python3.x`. La prueba esperaba esa ruta exacta y fallaba; ahora acepta las dos.
 - **CI de macOS: las pruebas del llavero de APT:** ejecutan el script de instalación de Debian, que usa `stat -c` de GNU, y fallaban en macOS, donde ese script nunca corre. Ahora se omiten allí.
 - **CI de macOS: las pruebas del límite de SSH con ufw:** simulaban ufw sin indicar que corrían en Linux, y en macOS el código tomaba el camino de pf, como corresponde. Ahora se declaran de Linux; el camino de pf tiene sus propias pruebas.
