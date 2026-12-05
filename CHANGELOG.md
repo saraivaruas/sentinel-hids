@@ -4,6 +4,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+### Corregido
+- **La auditoría de SSH lee la configuración que de verdad aplica el servidor:** leía los archivos en el orden equivocado y sin seguir `Include`, así que un archivo como `50-cloud-init.conf` con `PasswordAuthentication yes` pasaba por «endurecido». Ahora usa `sshd -T` cuando se ejecuta como administrador y, si no, lee los archivos como lo hace sshd (gana el primer valor, sigue los `Include` y no cuenta los bloques `Match`), con los valores por defecto de sshd. Sin `PermitRootLogin` escrito vale el de sshd (`prohibit-password`), así que ya no se marca como «sin definir». Pruebas nuevas en `tests/test_ssh_efectivo.py`.
+
 ## [2.12.6] - 2026-12-05
 
 Primera parte del plan de corrección que salió de la revisión completa del 2026-12-05: la fase A, de seguridad urgente. Se recomienda actualizar.
