@@ -120,6 +120,9 @@ www_exts = php,phtml,phar,php5,php7,jsp,asp,aspx,cgi,pl,sh,py
 persistencia = yes
 ; rutas de esa lista fija que NO quieres vigilar (admite comodines), separadas por coma. Ej.: /etc/init.d,/home/*/.zshrc
 persistencia_quitar =
+; solo macOS: vigilar los archivos en vivo con FSEvents (aviso inmediato del sistema). Con «no», o si FSEvents falla, se usa el sondeo cada poll_seconds
+fsevents = yes
+poll_seconds = 10
 ; los excludes valen solo dentro de las carpetas web (www)
 excludes = */node_modules/*,*/.git/*,*/cache/*,*/storage/logs/*,*/storage/framework/*,*.log,*/uploads/*,*/vendor/*
 ; de lo excluido en un sitio web, donde igual se revisa el código (vacío = no revisar)

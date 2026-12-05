@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 
-from . import authwatch, core, endurecer, heartbeat, weblogs, firewall, fim, pin, honeypot, hostcheck, intel as intel_mod, packets, plataforma, update
+from . import authwatch, core, endurecer, fsevents, heartbeat, weblogs, firewall, fim, pin, honeypot, hostcheck, intel as intel_mod, packets, plataforma, update
 
 
 PROFUNDA_CADA = 86400        # una revisión profunda al día
@@ -48,6 +48,10 @@ class Monitor:
         self._vigiladas: set[str] | None = None              # raíces que inotify vigila hoy (None: no se usa inotify)
         self._generacion = 0                                 # sube cada vez que hay que relanzar los vigilantes con otras raíces
         self._cierre_raices = threading.Lock()
+        self.vigilancia = ""                                 # cómo se vigila en vivo, para el aviso de inicio (vacío: inotify)
+        self._arranque_fs = threading.Event()                # FSEvents ya arrancó o ya se cayó al sondeo
+        self._fs_caido = False
+        self._sondeo_activo = False
 
     # ---------- latido: permite saber si Sentinel sigue vivo
     def heartbeat(self) -> None:
@@ -126,6 +130,54 @@ class Monitor:
                 self.alerter.emit("low", "monitor", "error", f"El sondeo de archivos falló ({type(e).__name__})", key="mon:err:sondeo")
             self.stop.wait(max(1, self.cfg.getint("fim", "poll_seconds", fallback=10)))
 
+    def _arrancar_sondeo(self, ok) -> None:
+        """Pone en marcha el sondeo (una sola vez) y anota cómo se vigila para el aviso de inicio."""
+        if self._sondeo_activo:
+            return
+        self._sondeo_activo = True
+        self.vigilancia = f"sondeo cada {max(1, self.cfg.getint('fim', 'poll_seconds', fallback=10))} s"
+        threading.Thread(target=self._sondeo, args=(ok,), daemon=True).start()
+
+    def _caer_al_sondeo(self, ok, motivo: str) -> None:
+        """FSEvents no sirve: se vigila con el sondeo de siempre y se avisa (una sola vez, clave fija)."""
+        self._fs_caido = True
+        self._arrancar_sondeo(ok)
+        try:
+            self.alerter.emit("low", "monitor", "fsevents", f"{motivo}; Sentinel vigila los archivos con sondeo cada {max(1, self.cfg.getint('fim', 'poll_seconds', fallback=10))} s", key="mon:fsevents:sondeo")
+        finally:
+            self._arranque_fs.set()
+
+    def _ciclo_fsevents(self, ok) -> str | None:
+        """Una vida del stream de FSEvents (las raíces se leen en cada arranque). Devuelve «cambio» si hay que relanzarlo a propósito
+        (raíces nuevas o una raíz movida) y False si FSEvents no pudo funcionar: ya se vigila con el sondeo."""
+        if self._fs_caido:
+            return False
+        gen = self._generacion
+        plan = fsevents.Plan(self.fim.roots())
+        if not plan.vigiladas:
+            self._arranque_fs.set()
+            self.stop.wait(30)                               # no hay nada que vigilar hoy: se espera a que vuelva
+            return "cambio"
+        relanzar = threading.Event()
+
+        def entregar(eventos) -> None:
+            cambiadas, revisar, raiz = plan.clasificar(eventos)
+            for p in cambiadas:
+                if ok(p):
+                    self.q.put(p)
+            for p in revisar:                                # se perdieron eventos: esa raíz se revisa entera
+                self.q.put(p)
+            if raiz:
+                relanzar.set()
+
+        try:
+            fsevents.vigilar(plan.vigiladas, entregar, lambda: not (self.stop.is_set() or relanzar.is_set() or self._generacion != gen), listo=self._arranque_fs.set)
+        except Exception as e:           # `vigilar` solo falla al preparar el stream; un error de ctypes (ArgumentError) también cuenta
+            self._caer_al_sondeo(ok, f"FSEvents no pudo arrancar ({e if isinstance(e, OSError) else f'{type(e).__name__}: {e}'})")
+            return False
+        self._revisar_raices()                               # si terminó porque las raíces cambiaron, no es una caída
+        return "cambio" if relanzar.is_set() or self._generacion != gen else None
+
     def live_fim(self) -> bool:
         ex = self.fim.excludes
 
@@ -136,7 +188,15 @@ class Monitor:
         if not shutil.which("inotifywait"):
             if not plataforma.ES_MAC:
                 return False
-            threading.Thread(target=self._sondeo, args=(ok,), daemon=True).start()
+            if not self.cfg.getboolean("fim", "fsevents", fallback=True):
+                self._arrancar_sondeo(ok)                    # el usuario lo apagó: no hay aviso
+            elif not fsevents.disponible():
+                self._caer_al_sondeo(ok, "FSEvents no está disponible en este equipo")
+            else:
+                self._vigiladas = set(self.fim.roots())
+                self.vigilancia = "FSEvents"
+                threading.Thread(target=self._guard, args=("de archivos en vivo (FSEvents)", lambda: self._ciclo_fsevents(ok)), daemon=True).start()
+                self._arranque_fs.wait(5)                    # que el aviso de inicio diga la verdad: si FSEvents falla al arrancar, ya habrá caído al sondeo
             threading.Thread(target=self._consume, daemon=True).start()
             return True
         self._vigiladas = set(self.fim.roots())
@@ -166,7 +226,7 @@ class Monitor:
 
     def _revisar_raices(self) -> None:
         """Si aparecieron o desaparecieron raíces vigiladas (un /etc/sudoers.d que se crea después, una carpeta web borrada), relanza los
-        vigilantes de inotify para que las vean, y manda a revisar las nuevas. Sin inotify (macOS) no hace nada: el sondeo ya las relee."""
+        vigilantes de inotify (o el stream de FSEvents) para que las vean, y manda a revisar las nuevas. Con el sondeo (macOS) no hace nada: ya las relee."""
         if self._vigiladas is None:
             return
         with self._cierre_raices:
@@ -356,7 +416,7 @@ class Monitor:
         for name, fn in jobs:
             t = threading.Thread(target=self._guard, args=(name, fn), daemon=True)
             t.start(); self.threads.append(t)
-        self.alerter.emit("info", "monitor", "inicio", f"Sentinel {core.VERSION} iniciado (vigilancia en vivo de archivos: {'sí' if live else 'no, revisión periódica'})", key=f"mon:start:{int(core.now())}")
+        self.alerter.emit("info", "monitor", "inicio", f"Sentinel {core.VERSION} iniciado (vigilancia en vivo de archivos: {('sí' + (', ' + self.vigilancia if self.vigilancia else '')) if live else 'no, revisión periódica'})", key=f"mon:start:{int(core.now())}")
         self._marcar("bucle")
         threading.Thread(target=self._vigilante_tiempo, daemon=True).start()
         self._ult = {"host": 0.0, "fim": 0.0, "fw": 0.0, "deep": self._primera_profunda(core.now())}
