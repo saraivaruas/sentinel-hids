@@ -38,8 +38,10 @@ class SondeoTests(unittest.TestCase):
         self.assertNotIn(ruido, self.vistos)                        # el filtro dejó fuera el .tmp
         self.m.stop.set(); t.join(5)
 
-    def test_live_fim_usa_el_sondeo_en_macos_sin_inotify(self):
+    def test_live_fim_usa_el_sondeo_en_macos_sin_inotify_ni_fsevents(self):
+        # en un Mac de verdad FSEvents está disponible y se usa en lugar del sondeo: aquí se prueba la caída al sondeo cuando no lo está
         with mock.patch("shutil.which", return_value=None), mock.patch.object(monitor.plataforma, "ES_MAC", True), \
+                mock.patch.object(monitor.fsevents, "disponible", return_value=False), \
                 mock.patch.object(self.m, "_sondeo") as s, mock.patch.object(self.m, "_consume"):
             self.assertTrue(self.m.live_fim())
             time.sleep(0.2)
