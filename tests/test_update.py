@@ -490,6 +490,7 @@ class CaminoDeVueltaTests(unittest.TestCase):
             camino, why = update.preparar_vuelta(self.e.cfg, "2.1.0", False, self.prefix, self.e.dir, run=lambda c, t=0: (1, "disco lleno"))
             self.assertIsNone(camino); self.assertIn("disco lleno", why); self.assertFalse(os.path.exists(dest + ".anterior"))
 
+    @mock.patch.object(update.plataforma, "ES_MAC", False)         # FalsoSistema contesta como systemctl: el camino de Linux, también en la CI de Mac
     def test_esperar_arranque_exige_servicio_activo_version_y_latido_reciente(self):
         sis = FalsoSistema(corriendo="2.1.0")
         sis.latido()
