@@ -6,7 +6,9 @@ import struct
 import unittest
 
 from helpers import Env
-from sentinel import packets
+from unittest import mock
+
+from sentinel import intel as intel_mod, packets
 
 
 def v6(src="2001:db8:1:2::9", dst="2001:db8:ffff::5", cadena=(), nxt=6, flags=0x02, dport=22):
@@ -54,6 +56,78 @@ class ExtensionIPv6Tests(unittest.TestCase):
 
     def test_cadena_cortada_no_revienta(self):
         self.assertIsNone(packets.parse_frame(v6(cadena=[(0, ext8())])[:14 + 40 + 3]))
+
+
+def v4_frag(src="203.0.113.9", dst="10.0.0.5", desplazamiento=0, mf=True, carga=b"", proto=6):
+    """Trama Ethernet + IPv4 que es un fragmento (desplazamiento en bloques de 8 bytes)."""
+    eth = b"\xaa" * 6 + b"\xbb" * 6 + b"\x08\x00"
+    campo = desplazamiento | (0x2000 if mf else 0)
+    ip = struct.pack(">BBHHHBBH4s4s", 0x45, 0, 20 + len(carga), 7, campo, 64, proto, 0, bytes(map(int, src.split("."))), bytes(map(int, dst.split("."))))
+    return eth + ip + carga
+
+
+class FragmentosTests(unittest.TestCase):
+    def test_primer_fragmento_con_la_cabecera_tcp_cortada_trae_los_puertos(self):
+        p = packets.parse_frame(v4_frag(carga=struct.pack(">HH", 40000, 443) + b"\x00" * 4))     # nmap -f: 8 bytes de TCP, sin banderas
+        self.assertEqual((p["proto"], p["dport"], p["flags"]), ("tcp", 443, "FRAG-PEQ"))
+        self.assertEqual(packets.interesting(p), "fragmento")
+
+    def test_fragmentos_siguientes_no_traen_transporte_pero_cuentan(self):
+        p = packets.parse_frame(v4_frag(desplazamiento=1, carga=b"\x00" * 8))
+        self.assertEqual((p["proto"], p["flags"]), ("frag", "FRAG-PEQ"))
+        self.assertEqual(packets.interesting(p), "fragmento")
+
+    def test_fragmentos_normales_de_respuestas_grandes_no_cuentan(self):
+        grande = packets.parse_frame(v4_frag(desplazamiento=185, carga=b"\x00" * 200))           # no es el último, pero es grande
+        ultimo = packets.parse_frame(v4_frag(desplazamiento=185, mf=False, carga=b"\x00" * 10))  # el último siempre puede ser corto
+        for p in (grande, ultimo):
+            self.assertIsNotNone(p); self.assertIsNone(packets.interesting(p))
+
+    def test_fragmento_ipv6_con_cabecera_de_fragmento(self):
+        def frag6(offset, mf):
+            fh = struct.pack(">BHI", 0, (offset << 3) | (1 if mf else 0), 99)       # cabecera de fragmento sin el byte «siguiente»
+            return v6(cadena=[(44, fh)])
+        primero = packets.parse_frame(frag6(0, True))
+        self.assertEqual((primero["proto"], primero["dport"], primero["flags"]), ("tcp", 22, "FRAG-PEQ"))
+        otro = packets.parse_frame(frag6(1, True))
+        self.assertEqual((otro["proto"], otro["flags"]), ("frag", "FRAG-PEQ"))
+
+    def test_muchos_fragmentos_diminutos_son_evasion(self):
+        e = Env()
+        try:
+            det = packets.Detector(e.cfg)
+            visto = []
+            for i in range(25):
+                p = packets.parse_frame(v4_frag(desplazamiento=i + 1, carga=b"\x00" * 8))
+                visto += det.feed(p["src"], packets.interesting(p), p, 1000.0 + i)
+            self.assertEqual([f["kind"] for f in visto], ["fragmentacion"])
+        finally:
+            e.close()
+
+    def test_fragmentos_con_puertos_suman_al_escaneo_de_su_origen(self):
+        e = Env()
+        try:
+            det = packets.Detector(e.cfg)
+            visto = []
+            for i in range(16):
+                p = packets.parse_frame(v4_frag(carga=struct.pack(">HH", 40000, 1000 + i) + b"\x00" * 4))
+                visto += det.feed(p["src"], packets.interesting(p), p, 1000.0 + i)
+            self.assertIn("escaneo_syn", [f["kind"] for f in visto])
+        finally:
+            e.close()
+
+    def test_fragmento_dirigido_a_este_equipo_pasa_por_handle(self):
+        e = Env()
+        try:
+            it = intel_mod.Intel(e.cfg); it.geo.mode = "off"
+            w = packets.PacketWatcher(e.cfg, e.alerter, e.allow, mock.Mock(), it)
+            w.local = {"10.0.0.5"}
+            hallazgos = []
+            for i in range(25):
+                hallazgos += w.handle(packets.parse_frame(v4_frag(desplazamiento=i + 1, carga=b"\x00" * 8)), 2000.0 + i)
+            self.assertEqual([f["kind"] for f in hallazgos], ["fragmentacion"])
+        finally:
+            e.close()
 
 
 if __name__ == "__main__":

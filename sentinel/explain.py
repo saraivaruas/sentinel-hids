@@ -71,6 +71,10 @@ TIPOS = {
         "nino": "Como tirar cartas por muchas rendijas para ver cuáles responden. UDP son mensajes sueltos, sin «¿lo recibiste?».",
         "sirve": "UDP lo usan servicios como DNS, música o videollamadas.",
         "peligro": "Medio: busca servicios olvidados o mal protegidos."},
+    "fragmentacion": {"nombre": "Paquetes cortados en trocitos (evasión)", "nivel": "alto",
+        "nino": "Como quien corta una carta en tiras minúsculas y las manda una por una para que el vigilante de la puerta no entienda lo que dicen.",
+        "sirve": "Sirve para esquivar cortafuegos y detectores simples mientras se explora un equipo (nmap -f).",
+        "peligro": "Alto: el tráfico normal no se parte en trozos tan pequeños. Es una herramienta de hacking, casi seguro."},
     "inundacion_syn": {"nombre": "Inundación de timbres (SYN flood)", "nivel": "alto",
         "nino": "Como si mil personas tocaran tu timbre al mismo tiempo, tantas veces, que no puedes atender a nadie más. El objetivo es dejar tu servicio sin responder.",
         "sirve": "No sirve para nada bueno: es un ataque para tumbar servicios (denegación de servicio).",
@@ -101,6 +105,8 @@ PAQUETES = {
         "sirve": "Solo lo usan herramientas de exploración como nmap.", "peligro": "Peligroso: no existe en el uso normal de internet."},
     "rst": {"nombre": "Portazo (RST)", "nivel": "bajo", "nino": "Es cerrar la puerta de golpe: «aquí no se habla, vete».",
         "sirve": "Sirve para rechazar una conexión que no se desea o que falló.", "peligro": "Normal en pequeñas cantidades."},
+    "fragmento": {"nombre": "Fragmento diminuto", "nivel": "alto", "nino": "Es como cortar una carta en tiras de apenas una palabra y mandarlas por separado, para que el vigilante de la puerta no entienda lo que dicen hasta que se juntan.",
+        "sirve": "Internet puede partir mensajes grandes en trozos, pero los trozos suelen ser grandes. Trocitos minúsculos solo los usan herramientas como nmap -f para esquivar los cortafuegos.", "peligro": "Peligroso: es una técnica para pasar desapercibido mientras se explora tu equipo."},
     "otro": {"nombre": "Paquete poco común", "nivel": "medio", "nino": "Un mensaje de internet con un formato inusual.", "sirve": "Depende de quién lo mande.", "peligro": "Para vigilar."},
 }
 
@@ -129,6 +135,8 @@ def nivel_str(n: str) -> str:
 def clasificar_paquete(proto: str, flags: str | None, dport: int | None = None) -> str:
     """Nombre sencillo de un paquete según su protocolo y banderas."""
     f = set((flags or "").replace("+", " ").split())
+    if (flags or "").startswith("FRAG"):
+        return "fragmento"
     if proto == "icmp":
         return "ping"
     if proto == "udp":
@@ -149,7 +157,7 @@ def clasificar_paquete(proto: str, flags: str | None, dport: int | None = None) 
 
 
 def puntaje(by_kind: dict, ports: int = 0, packets: int = 0) -> tuple[int, str]:
-    peso = {"ssh_clave": 2.5, "ssh_usuario_invalido": 1.5, "ssh_llave": 2.0, "web_rce": 40, "web_sqli": 12, "web_traversal": 10, "web_xss": 4, "web_secretos": 5, "web_escaner": 20, "web_sondeo": 3, "web_login": 3, "web_404": 15, "escaneo_puertos": 18, "escaneo_syn": 22, "escaneo_sigiloso": 40, "escaneo_udp": 16, "inundacion_syn": 55, "ping_masivo": 15, "senuelo": 45}
+    peso = {"ssh_clave": 2.5, "ssh_usuario_invalido": 1.5, "ssh_llave": 2.0, "web_rce": 40, "web_sqli": 12, "web_traversal": 10, "web_xss": 4, "web_secretos": 5, "web_escaner": 20, "web_sondeo": 3, "web_login": 3, "web_404": 15, "escaneo_puertos": 18, "escaneo_syn": 22, "escaneo_sigiloso": 40, "escaneo_udp": 16, "fragmentacion": 35, "inundacion_syn": 55, "ping_masivo": 15, "senuelo": 45}
     tope = {"ssh_clave": 45, "ssh_usuario_invalido": 25, "ssh_llave": 25}
     s = 0.0
     for k, n in by_kind.items():

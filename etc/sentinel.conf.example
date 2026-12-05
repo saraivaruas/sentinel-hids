@@ -90,6 +90,11 @@ ssh_limit = no
 ; Cada cuántos segundos el monitor vuelve a leer el firewall para el panel
 refresh_seconds = 60
 
+[packets]
+; Captura de paquetes (necesita root). Valores por omisión; quita el «;» solo para cambiarlos.
+; Fragmentos diminutos (nmap -f) desde un mismo origen que se toman como intento de esquivar el cortafuegos:
+;fragment_count = 20
+
 [honeypot]
 ports = 2222,2323,3390,5900,60009
 

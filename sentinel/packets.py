@@ -25,28 +25,33 @@ def flag_str(b: int) -> str:
 
 
 PASOS_EXTENSION = 8          # tope de cabeceras de extensión IPv6 que se recorren: un paquete armado a propósito no nos deja en un bucle
+FRAGMENTO_PEQUENO = 64       # un fragmento que no es el último y lleva tan pocos bytes solo se ve en herramientas de evasión (nmap -f); los legítimos pesan cientos
 
 
-def _cadena_ipv6(data: bytes, pos: int, nxt: int) -> tuple[int, int] | None:
-    """Recorre las cabeceras de extensión de IPv6 hasta la del transporte. Devuelve (posición, protocolo)
+def _cadena_ipv6(data: bytes, pos: int, nxt: int) -> tuple[int, int, int, bool] | None:
+    """Recorre las cabeceras de extensión de IPv6 hasta la del transporte. Devuelve (posición, protocolo, desplazamiento del fragmento, más fragmentos)
     o None si la cadena es rara, está cortada o pasa del tope."""
+    frag, mf = 0, False
     for _ in range(PASOS_EXTENSION):
         if nxt in (0, 43, 60):                                  # salto a salto, enrutamiento, opciones de destino: el largo va en unidades de 8 bytes
             largo = (data[pos + 1] + 1) * 8
-        elif nxt == 44:                                         # fragmento: no trae el transporte completo
-            return None
+        elif nxt == 44:                                         # fragmento: siempre 8 bytes
+            campo = struct.unpack(">H", data[pos + 2:pos + 4])[0]
+            frag, mf, largo = campo >> 3, bool(campo & 1), 8
         elif nxt == 51:                                         # AH: el largo va en unidades de 4 bytes, sin contar las 2 primeras
             largo = (data[pos + 1] + 2) * 4
         else:
-            return pos, nxt
+            return pos, nxt, frag, mf
         nxt = data[pos]
         pos += largo
+        if pos >= len(data) and nxt in (0, 43, 44, 51, 60):
+            return None
     return None
 
 
 def parse_frame(data: bytes, hatype: int = 1) -> dict | None:
     """Trama -> {src, dst, proto, sport, dport, flags, size, ver}. None si no es IP o está truncada.
-    Recorre las cabeceras de extensión de IPv6 hasta llegar al transporte."""
+    Un fragmento da proto «frag» (o el del transporte si es el primero y trae los puertos) y flags «FRAG» o «FRAG-PEQ» (no es el último y es diminuto)."""
     try:
         off = 0
         if hatype in (1, 772):                                              # Ethernet (772 = interfaz local, también trae cabecera Ethernet)
@@ -65,8 +70,7 @@ def parse_frame(data: bytes, hatype: int = 1) -> dict | None:
                 return None
             total = struct.unpack(">H", data[off + 2:off + 4])[0]
             campo = struct.unpack(">H", data[off + 6:off + 8])[0]
-            if campo & 0x1FFF:
-                return None
+            frag, mf = campo & 0x1FFF, bool(campo & 0x2000)
             nxt = data[off + 9]
             src, dst = socket.inet_ntop(socket.AF_INET, data[off + 12:off + 16]), socket.inet_ntop(socket.AF_INET, data[off + 16:off + 20])
             l4 = off + ihl; size = total
@@ -76,10 +80,16 @@ def parse_frame(data: bytes, hatype: int = 1) -> dict | None:
             cadena = _cadena_ipv6(data, off + 40, data[off + 6])
             if cadena is None:
                 return None
-            l4, nxt = cadena
+            l4, nxt, frag, mf = cadena
         else:
             return None
         p = {"src": src, "dst": dst, "size": size, "ver": ver, "sport": None, "dport": None, "flags": None}
+        if frag or mf:                                    # fragmento: solo el primero trae (parte de) la cabecera del transporte
+            p["proto"] = "frag"
+            if frag == 0 and nxt in (6, 17) and len(data) >= l4 + 4:
+                p["proto"] = "tcp" if nxt == 6 else "udp"; p["sport"], p["dport"] = struct.unpack(">HH", data[l4:l4 + 4])
+            p["flags"] = "FRAG-PEQ" if mf and size - (l4 - off) <= FRAGMENTO_PEQUENO else "FRAG"
+            return p
         if nxt == 6 and len(data) >= l4 + 14:
             p["proto"] = "tcp"; p["sport"], p["dport"] = struct.unpack(">HH", data[l4:l4 + 4]); p["flags"] = flag_str(data[l4 + 13] & 0x3F)
         elif nxt == 17 and len(data) >= l4 + 8:
@@ -95,6 +105,8 @@ def parse_frame(data: bytes, hatype: int = 1) -> dict | None:
 
 def interesting(p: dict) -> str | None:
     """¿Es un paquete «no solicitado» que vale la pena mirar? Devuelve su nombre sencillo, o None si es tráfico normal."""
+    if (p.get("flags") or "").startswith("FRAG"):
+        return "fragmento" if p["flags"] == "FRAG-PEQ" else None          # los fragmentos normales (respuestas grandes) no cuentan; los diminutos sí
     if p["proto"] == "tcp":
         f = set(p["flags"].split("+"))
         if "ACK" in f and "SYN" not in f:
@@ -155,7 +167,7 @@ class Detector:
         g = lambda k, d: cfg.getint("packets", k, fallback=d)
         self.scan_ports, self.window = g("syn_scan_ports", 15), g("window", 60)
         self.stealth, self.flood_syn, self.flood_ping, self.udp_ports = g("stealth_count", 3), g("flood_syn", 300), g("flood_ping", 100), g("udp_scan_ports", 20)
-        self.cool = g("cooldown", 600)
+        self.cool, self.frag_count = g("cooldown", 600), g("fragment_count", 20)
         self.src: dict[str, collections.deque] = {}
         self.done: dict[tuple, float] = {}
 
@@ -171,12 +183,15 @@ class Detector:
                 self.done[(ip, k)] = t
                 found.append({"kind": k, "n": n, "detail": detail, "packets": list(q)})
         tc = [x for x in q if x[1] == "toc_toc"]
-        ports = {x[2] for x in tc}
+        ports = {x[2] for x in tc} | {x[2] for x in q if x[1] == "fragmento" and x[3] == "tcp" and x[2]}      # el primer fragmento de un escaneo con nmap -f trae los puertos pero no las banderas
         if len(ports) >= self.scan_ports:
             fire("escaneo_syn", len(ports), f"{len(tc)} intentos de conexión a {len(ports)} puertos distintos en {self.window}s")
         st = [x for x in q if x[1] in ("null", "fin", "xmas")]
         if len(st) >= self.stealth:
             fire("escaneo_sigiloso", len(st), f"{len(st)} paquetes sigilosos ({', '.join(sorted({x[1] for x in st}))}) hacia {len({x[2] for x in st})} puertos")
+        frag = [x for x in q if x[1] == "fragmento"]
+        if len(frag) >= self.frag_count:
+            fire("fragmentacion", len(frag), f"{len(frag)} fragmentos diminutos en {self.window}s (trozos tan pequeños solo sirven para esquivar el cortafuegos)")
         if sum(1 for x in recent if x[1] == "toc_toc") >= self.flood_syn:
             fire("inundacion_syn", sum(1 for x in recent if x[1] == "toc_toc"), f"más de {self.flood_syn} intentos de conexión en 10 segundos")
         if sum(1 for x in recent if x[1] == "ping") >= self.flood_ping:
