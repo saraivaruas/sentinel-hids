@@ -99,6 +99,43 @@ def coincide_con_paquete(path: str, paquete: str, info_dir: str = INFO_DIR) -> b
     return bool(want) and _md5_de(path) == want
 
 
+_conf_cache: dict = {"stamp": None, "idx": None, "dir": None}
+
+
+def conffiles(info_dir: str = INFO_DIR) -> dict[str, str]:
+    """ruta → md5 de los archivos de configuración (conffiles) que dpkg anota en `status`, campo `Conffiles:`.
+
+    No están en los `*.md5sums`. Se lee de corrido, línea a línea (el archivo puede pesar varios MB), y solo cuando alguien lo pide;
+    se cachea con la misma marca que `index()` (la fecha de `status`) y se rehace solo si apt lo cambió. Se ignoran los
+    marcados `obsolete` o `remove-on-upgrade` y los `newconffile` (aún sin md5)."""
+    st = _stamp(info_dir)
+    if _conf_cache["idx"] is not None and _conf_cache["stamp"] == st and _conf_cache["dir"] == info_dir:
+        return _conf_cache["idx"]
+    idx: dict[str, str] = {}
+    try:
+        with open(os.path.join(info_dir, "..", "status"), encoding="utf-8", errors="replace") as fh:
+            dentro = False
+            for ln in fh:
+                if ln.startswith("Conffiles:"):
+                    dentro = True
+                elif dentro and ln[:1] in (" ", "\t"):
+                    partes = ln.split()
+                    if len(partes) == 2 and len(partes[1]) == 32:          # ruta + md5, sin marca de obsoleto
+                        idx[partes[0]] = partes[1].lower()
+                else:
+                    dentro = False
+    except OSError:
+        pass
+    _conf_cache.update(stamp=st, idx=idx, dir=info_dir)
+    return idx
+
+
+def coincide_con_conffile(path: str, info_dir: str = INFO_DIR) -> bool:
+    """¿Es un archivo de configuración de un paquete, idéntico al que dpkg anotó en `status`? Si el usuario o alguien más lo editó, no."""
+    want = conffiles(info_dir).get(path)
+    return bool(want) and _md5_de(path) == want
+
+
 def is_pristine(path: str, info_dir: str = INFO_DIR) -> bool:
     if not path.startswith(ROOTS):
         return False

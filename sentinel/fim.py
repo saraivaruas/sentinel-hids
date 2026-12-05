@@ -282,13 +282,23 @@ def coincide_con_sentinel(path: str) -> bool:
     return pkgcheck.coincide_con_paquete(p, "sentinel")
 
 
-def reclassify(path: str, kind: str, sev: str, detail: str, pkg: bool, sigs: list, pristine: bool = False, de_sentinel: bool = False) -> tuple[str, str]:
+def coincide_con_conffile(path: str) -> bool:
+    """¿Es un archivo de configuración de un paquete (dpkg `status`) idéntico al que instaló apt? Nunca /etc/sentinel: la edita su dueño."""
+    p = normalizar(path)
+    if p == "/etc/sentinel" or p.startswith("/etc/sentinel/"):
+        return False
+    return pkgcheck.coincide_con_conffile(p)
+
+
+def reclassify(path: str, kind: str, sev: str, detail: str, pkg: bool, sigs: list, pristine: bool = False, de_sentinel: bool = False, conffile: bool = False) -> tuple[str, str]:
     """Baja la gravedad de cambios que son esperables (la propia actualización de Sentinel, el firewall, apt) para que el informe solo muestre lo real.
 
     La actividad de paquetes (`pkg`) sola no baja nada: hace falta COMPROBAR que el archivo es el del paquete instalado (`pristine`, por
-    pkgcheck) o, en los de Sentinel, el de `sentinel.md5sums` (`de_sentinel`). Sin dpkg (Fedora, macOS, tarball) no se rebaja por esto."""
+    pkgcheck), un archivo de configuración idéntico al que anotó dpkg (`conffile`) o, en los de Sentinel, el de `sentinel.md5sums` (`de_sentinel`). Sin dpkg (Fedora, macOS, tarball) no se rebaja por esto."""
     if pristine and not sigs and kind in ("modified", "added"):
         return "info", detail + " — coincide con el archivo oficial del paquete (no hay nada raro)"
+    if pkg and conffile and not sigs and kind in ("modified", "added"):
+        return "info", detail + " — archivo de configuración idéntico al que instaló el paquete (actualización de paquetes)"
     if pkg and de_sentinel and not sigs and kind in ("modified", "added", "perm", "owner"):
         return "info", detail + " (actualización de Sentinel: coincide con su paquete)"
     if kind in ("removed", "link", "type") and es_de_sentinel(path) and path.startswith("/etc/systemd/system/"):
@@ -437,7 +447,8 @@ class Fim:
                     sev = "high"; detail = "archivo ejecutable nuevo en carpeta web"
             pristine = f["kind"] in ("modified", "added") and not sigs and pkgcheck.is_pristine(f["path"])
             de_sentinel = pkg and not sigs and f["kind"] in ("modified", "added", "perm", "owner") and coincide_con_sentinel(f["path"])
-            sev, detail = reclassify(f["path"], f["kind"], sev, detail, pkg, sigs, pristine, de_sentinel)
+            conffile = pkg and not sigs and not pristine and f["kind"] in ("modified", "added") and coincide_con_conffile(f["path"])
+            sev, detail = reclassify(f["path"], f["kind"], sev, detail, pkg, sigs, pristine, de_sentinel, conffile)
             if f["path"] in mios and not sigs:
                 sev, detail = "info", detail + " (cambio hecho por Sentinel)"
             rutina = aceptar_rutina and not sigs and es_rutina(f["path"], f["kind"], f["sev"], pristine, pkg)
