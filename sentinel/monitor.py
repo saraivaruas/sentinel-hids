@@ -227,7 +227,10 @@ class Monitor:
 
     def _ciclo_fsevents(self, ok) -> str | None:
         """Una vida del stream de FSEvents (las raíces se leen en cada arranque). Devuelve «cambio» si hay que relanzarlo a propósito
-        (raíces nuevas o una raíz movida) y False si FSEvents no pudo funcionar: ya se vigila con el sondeo."""
+        (raíces nuevas o una raíz movida) y False si FSEvents no pudo funcionar: ya se vigila con el sondeo.
+
+        Relevo: `vigilar` corre en un hilo propio, así el ciclo puede devolver «cambio» con el stream viejo todavía activo; lo detiene el ciclo
+        siguiente cuando su stream avisa que arrancó (sin hueco sin vigilancia)."""
         if self._fs_caido:
             return False
         gen = self._generacion
@@ -236,7 +239,8 @@ class Monitor:
             self._arranque_fs.set()
             self.stop.wait(30)                               # no hay nada que vigilar hoy: se espera a que vuelva
             return "cambio"
-        relanzar = threading.Event()
+        relanzar, parar, listo, fin = threading.Event(), threading.Event(), threading.Event(), threading.Event()
+        fallo: list[BaseException] = []
 
         def entregar(eventos) -> None:
             cambiadas, revisar, raiz = plan.clasificar(eventos)
@@ -248,13 +252,46 @@ class Monitor:
             if raiz:
                 relanzar.set()
 
+        def correr() -> None:
+            try:
+                fsevents.vigilar(plan.vigiladas, entregar, lambda: not (self.stop.is_set() or parar.is_set()), listo=listo.set)
+            except BaseException as e:   # `vigilar` solo falla al preparar el stream; un error de ctypes (ArgumentError) también cuenta
+                fallo.append(e)
+            finally:
+                fin.set()
+        hilo = threading.Thread(target=correr, daemon=True)
+        hilo.start()
+        limite = time.monotonic() + self._plazo_listo
+        relevado = False
         try:
-            fsevents.vigilar(plan.vigiladas, entregar, lambda: not (self.stop.is_set() or relanzar.is_set() or self._generacion != gen), listo=self._arranque_fs.set)
-        except Exception as e:           # `vigilar` solo falla al preparar el stream; un error de ctypes (ArgumentError) también cuenta
-            self._caer_al_sondeo(ok, f"FSEvents no pudo arrancar ({e if isinstance(e, OSError) else f'{type(e).__name__}: {e}'})")
-            return False
-        self._revisar_raices()                               # si terminó porque las raíces cambiaron, no es una caída
-        return "cambio" if relanzar.is_set() or self._generacion != gen else None
+            while not (listo.is_set() or fin.is_set() or self.stop.is_set() or time.monotonic() >= limite):
+                listo.wait(0.2)
+            if fallo and not listo.is_set():
+                if self._relevo.get("fsevents"):             # había un stream viejo vigilando: se queda, y el _guard reintenta
+                    raise fallo[0]
+                e = fallo[0]
+                self._caer_al_sondeo(ok, f"FSEvents no pudo arrancar ({e if isinstance(e, OSError) else f'{type(e).__name__}: {e}'})")
+                return False
+            if listo.is_set():
+                self._arranque_fs.set()
+                self._listo_nuevo("fsevents", gen)
+                while not fin.wait(1):
+                    if self.stop.is_set():
+                        return None
+                    if relanzar.is_set() or self._generacion != gen:
+                        self._dejar_relevo("fsevents", parar.set)
+                        relevado = True
+                        return "cambio"
+            if fallo:                                        # falló con el stream ya andando: lo cuenta el _guard
+                raise fallo[0]
+            self._revisar_raices()                           # si terminó porque las raíces cambiaron, no es una caída
+            return "cambio" if relanzar.is_set() or self._generacion != gen else None
+        finally:
+            if not relevado:
+                parar.set()                                  # murió, no llegó a estar listo o el monitor se detiene (un viejo pendiente sigue vigilando)
+            if self.stop.is_set():
+                self._soltar_relevos()
+                hilo.join(3)                                 # que el stream se cierre limpio antes de salir
 
     def live_fim(self) -> bool:
         ex = self.fim.excludes

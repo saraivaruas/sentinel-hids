@@ -2,11 +2,28 @@
 import ctypes
 import os
 import threading
+import time
 import unittest
 from unittest import mock
 
 from helpers import Env
 from sentinel import fsevents, monitor
+
+
+def esperar(cond, seg=5.0):
+    limite = time.time() + seg
+    while time.time() < limite:
+        if cond():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def corre_hasta_que_lo_paren(seguir, limite=20):
+    """Lo que hace el stream real: no termina hasta que `seguir()` sea falso."""
+    fin = time.time() + limite
+    while seguir() and time.time() < fin:
+        time.sleep(0.02)
 
 
 class FsEventsMonitorTests(unittest.TestCase):
@@ -64,8 +81,13 @@ class FsEventsMonitorTests(unittest.TestCase):
             self.assertFalse(self.m.live_fim())
 
     # ---------- el ciclo del stream
-    def ciclo(self, vigilar):
-        with mock.patch.object(monitor.fsevents, "vigilar", side_effect=vigilar):
+    def ciclo(self, vigilar, arranca=True):
+        """Una vida del ciclo con un `vigilar` falso (que corre en su propio hilo, como el real). Si `arranca`, avisa «listo» antes de empezar."""
+        def envuelto(rutas, entregar, seguir, **kw):
+            if arranca:
+                kw["listo"]()
+            return vigilar(rutas, entregar, seguir, **kw)
+        with mock.patch.object(monitor.fsevents, "vigilar", side_effect=envuelto):
             return self.m._ciclo_fsevents(self.ok)
 
     def test_los_eventos_se_traducen_filtran_y_encolan(self):
@@ -92,17 +114,23 @@ class FsEventsMonitorTests(unittest.TestCase):
 
     def test_raiz_cambiada_encola_la_raiz_y_relanza(self):
         base = os.path.realpath(self.e.tree)
+        fin = []
 
         def vigilar(rutas, entregar, seguir, **kw):
             entregar([(base, fsevents.ROOT_CHANGED)])
-            self.assertFalse(seguir())                                    # el stream se cierra para relanzarse
+            corre_hasta_que_lo_paren(seguir)
+            fin.append(seguir())
         self.assertEqual(self.ciclo(vigilar), "cambio")
         self.assertEqual(self.m.q.get_nowait(), self.e.tree)
+        time.sleep(0.2)
+        self.assertEqual(fin, [])                                         # el stream viejo sigue vigilando hasta que el nuevo esté listo
+        self.m._soltar_relevos()                                          # (lo que hace el monitor al detenerse)
+        self.assertTrue(esperar(lambda: fin == [False]))
 
     def test_si_cambian_las_raices_se_relanza_con_las_nuevas(self):
         nueva = os.path.join(self.e.dir, "nueva"); os.makedirs(nueva)
         raices = {"r": [self.e.tree]}
-        vistas = []
+        vistas, primero_siguio = [], []
         self.m._vigiladas = set(raices["r"])
 
         def vigilar(rutas, entregar, seguir, **kw):
@@ -111,10 +139,13 @@ class FsEventsMonitorTests(unittest.TestCase):
                 self.assertTrue(seguir())
                 raices["r"] = [self.e.tree, nueva]                        # aparece una raíz mientras el stream corre
                 self.m._revisar_raices()                                  # lo que hace el bucle principal cada 30 s
-                self.assertFalse(seguir())
+                self.assertTrue(seguir())                                 # revisar las raíces ya no detiene el stream
+                corre_hasta_que_lo_paren(seguir)
+                primero_siguio.append(seguir())
         with mock.patch.object(self.m.fim, "roots", side_effect=lambda: list(raices["r"])):
             self.assertEqual(self.ciclo(vigilar), "cambio")
             self.assertEqual(self.ciclo(vigilar), None)                   # la segunda vida ya ve las dos
+        self.assertTrue(esperar(lambda: primero_siguio == [False]))       # el segundo stream, ya listo, soltó al primero
         self.assertEqual([sorted(v) for v in vistas], [[os.path.realpath(self.e.tree)], sorted([os.path.realpath(self.e.tree), os.path.realpath(nueva)])])
         self.assertEqual(self.m.q.get_nowait(), nueva)                    # la raíz nueva se manda a revisar
 
@@ -122,7 +153,7 @@ class FsEventsMonitorTests(unittest.TestCase):
         def vigilar(*a, **kw):
             raise OSError("FSEventStreamStart no pudo arrancar el stream")
         with mock.patch.object(self.m, "_sondeo") as sondeo:
-            self.assertIs(self.ciclo(vigilar), False)
+            self.assertIs(self.ciclo(vigilar, arranca=False), False)
             self.assertIs(self.m._ciclo_fsevents(self.ok), False)         # los reintentos del _guard no vuelven a intentarlo
             threading.Event().wait(0.2)
         sondeo.assert_called_once()
@@ -134,7 +165,7 @@ class FsEventsMonitorTests(unittest.TestCase):
         def vigilar(*a, **kw):
             raise ctypes.ArgumentError("argument 2: wrong type")       # una firma mal declarada no debe dejar reintentando para siempre
         with mock.patch.object(self.m, "_sondeo") as sondeo:
-            self.assertIs(self.ciclo(vigilar), False)
+            self.assertIs(self.ciclo(vigilar, arranca=False), False)
             threading.Event().wait(0.2)
         sondeo.assert_called_once()
         self.assertTrue(self.m._arranque_fs.is_set())                     # el aviso de inicio no espera en vano
@@ -143,15 +174,117 @@ class FsEventsMonitorTests(unittest.TestCase):
         self.assertIn("ArgumentError", a[0]["msg"])
 
     def test_si_se_detiene_el_monitor_el_ciclo_termina_sin_caida(self):
+        vistos = []
+
         def vigilar(rutas, entregar, seguir, **kw):
             self.m.stop.set()
-            self.assertFalse(seguir())
+            vistos.append(seguir())
         self.assertIsNone(self.ciclo(vigilar))
+        self.assertEqual(vistos, [False])
 
     def test_sin_nada_que_vigilar_espera_y_pide_reintentar(self):
         with mock.patch.object(self.m.fim, "roots", return_value=[]), mock.patch.object(self.m.stop, "wait") as espera:
             self.assertEqual(self.m._ciclo_fsevents(self.ok), "cambio")
         espera.assert_called_once_with(30)
+
+    # ---------- relevo del stream: el nuevo arranca con el viejo activo y solo cuando está listo se suelta el viejo
+    def stream_falso(self):
+        """Un `vigilar` falso controlable: cada llamada anota su estado; `listo` se avisa a mano y termina cuando `seguir()` es falso."""
+        streams = []
+
+        def vigilar(rutas, entregar, seguir, **kw):
+            st = {"listo": kw["listo"], "activo": True, "rutas": rutas}
+            streams.append(st)
+            corre_hasta_que_lo_paren(seguir)
+            st["activo"] = False
+        return streams, vigilar
+
+    def lanzar_ciclo(self, vigilar):
+        resultados = []
+
+        def hilo():
+            try:
+                resultados.append(self.m._ciclo_fsevents(self.ok))
+            except Exception as e:
+                resultados.append(e)
+        t = threading.Thread(target=hilo, daemon=True); t.start()
+        self.addCleanup(t.join, 5)
+        self.addCleanup(self.m.stop.set)                                  # se ejecuta antes que el join
+        return t, resultados
+
+    def primer_stream_relevado(self, streams, vigilar):
+        t1, r1 = self.lanzar_ciclo(vigilar)
+        self.assertTrue(esperar(lambda: len(streams) == 1)); streams[0]["listo"]()
+        self.assertTrue(esperar(lambda: self.m._gen_viva.get("fsevents") == 0))
+        self.m._generacion += 1                                           # cambian las raíces
+        t1.join(5)
+        self.assertEqual(r1, ["cambio"])
+
+    def test_el_stream_viejo_no_se_detiene_antes_de_que_el_nuevo_este_listo(self):
+        self.m._vigiladas = set(self.m.fim.roots())
+        streams, vigilar = self.stream_falso()
+        with mock.patch.object(monitor.fsevents, "vigilar", side_effect=vigilar):
+            self.primer_stream_relevado(streams, vigilar)
+            self.assertTrue(streams[0]["activo"])                         # el ciclo terminó SIN detener su stream
+            t2, r2 = self.lanzar_ciclo(vigilar)
+            self.assertTrue(esperar(lambda: len(streams) == 2))
+            time.sleep(0.5)
+            self.assertTrue(streams[0]["activo"])                         # el nuevo aún no arrancó: el viejo sigue vigilando
+            streams[1]["listo"]()
+            self.assertTrue(esperar(lambda: not streams[0]["activo"]))    # ya arrancó: se suelta el viejo
+            self.assertTrue(streams[1]["activo"])
+            self.m.stop.set(); t2.join(5)
+            self.assertTrue(esperar(lambda: not streams[1]["activo"]))
+
+    def test_si_el_stream_nuevo_no_arranca_el_viejo_sigue_y_no_se_cae_al_sondeo(self):
+        self.m._vigiladas = set(self.m.fim.roots())
+        streams = []
+
+        def vigilar(rutas, entregar, seguir, **kw):
+            if streams:
+                raise OSError("FSEventStreamStart no pudo arrancar el stream")
+            st = {"activo": True, "listo": kw["listo"]}; streams.append(st)
+            kw["listo"]()
+            corre_hasta_que_lo_paren(seguir)
+            st["activo"] = False
+        with mock.patch.object(self.m, "_sondeo") as sondeo, mock.patch.object(monitor.fsevents, "vigilar", side_effect=vigilar):
+            self.primer_stream_relevado(streams, vigilar)
+            t2, r2 = self.lanzar_ciclo(vigilar)
+            t2.join(5)
+            self.assertEqual(len(r2), 1); self.assertIsInstance(r2[0], OSError)     # el ciclo lanza la excepción: el _guard la avisa y reintenta
+            self.assertFalse(self.m._fs_caido)
+            sondeo.assert_not_called()
+            self.assertTrue(streams[0]["activo"])                         # el viejo sigue vigilando
+            self.m._soltar_relevos()
+            self.assertTrue(esperar(lambda: not streams[0]["activo"]))
+
+    def test_al_parar_el_monitor_se_detiene_el_stream_pendiente(self):
+        self.m._vigiladas = set(self.m.fim.roots())
+        streams, vigilar = self.stream_falso()
+        with mock.patch.object(monitor.fsevents, "vigilar", side_effect=vigilar):
+            self.primer_stream_relevado(streams, vigilar)
+            self.assertTrue(streams[0]["activo"])
+            self.m._soltar_relevos()                                      # lo que hace «run» al terminar
+            self.assertTrue(esperar(lambda: not streams[0]["activo"]))
+
+    def test_las_raices_nuevas_se_vuelven_a_encolar_cuando_el_nuevo_stream_esta_listo(self):
+        self.m._vigiladas = {self.e.tree}
+        streams, vigilar = self.stream_falso()
+        with mock.patch.object(monitor.fsevents, "vigilar", side_effect=vigilar):
+            t1, r1 = self.lanzar_ciclo(vigilar)
+            self.assertTrue(esperar(lambda: len(streams) == 1)); streams[0]["listo"]()
+            self.assertTrue(esperar(lambda: self.m._gen_viva.get("fsevents") == 0))
+            with mock.patch.object(self.m.fim, "roots", return_value=[self.e.tree, "/nueva"]):
+                self.m._revisar_raices()
+            self.assertEqual(self.m.q.get_nowait(), "/nueva")             # al detectarla
+            t1.join(5)
+            t2, r2 = self.lanzar_ciclo(vigilar)
+            self.assertTrue(esperar(lambda: len(streams) == 2))
+            self.assertTrue(self.m.q.empty())
+            streams[1]["listo"]()
+            self.assertTrue(esperar(lambda: not self.m.q.empty()))
+            self.assertEqual(self.m.q.get_nowait(), "/nueva")             # y otra vez al quedar listo
+            self.m.stop.set()
 
 
 if __name__ == "__main__":
