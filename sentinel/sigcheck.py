@@ -45,13 +45,31 @@ def fingerprints(key_file: str) -> set[str]:
 
 def verify(sums: bytes, sig: bytes, key_file: str | None = None) -> tuple[bool, str]:
     """(válida, motivo). Válida si al menos una firma de `sig` es correcta y la hizo una de las claves de `key_file` (puede traer varias) y ninguna
-    firma de esas claves falla. Las firmas de claves ajenas al archivo se ignoran."""
+    firma de esas claves falla. Las firmas de claves ajenas al archivo se ignoran.
+
+    En Linux con gpg se exige que acepten la firma gpg Y el verificador propio (`openpgp.py`, el que usa macOS): así los dos sistemas dan el mismo
+    resultado, y si alguna vez discrepan se rechaza en vez de confiar en uno solo."""
     key_file = key_file or key_path()
     if not os.path.exists(key_file):
         return False, "este equipo no tiene la clave pública de las publicaciones"
-    if plataforma.ES_MAC or not shutil.which("gpg"):           # en macOS un gpg instalado por el usuario no se ejecuta como administrador
+    try:
         with open(key_file, "rb") as f:
-            return openpgp.verificar(sums, sig, f.read())
+            clave = f.read()
+    except OSError:
+        return False, "no se pudo leer la clave pública de las publicaciones"
+    propio = openpgp.verificar(sums, sig, clave)
+    if plataforma.ES_MAC or not shutil.which("gpg"):           # en macOS un gpg instalado por el usuario no se ejecuta como administrador
+        return propio
+    con_gpg = _verificar_con_gpg(sums, sig, key_file)
+    if con_gpg[0] and propio[0]:
+        return True, "firma verificada"
+    if not con_gpg[0] and not propio[0]:
+        return con_gpg
+    quien, otro = ("gpg", "el verificador propio de Sentinel") if con_gpg[0] else ("el verificador propio de Sentinel", "gpg")
+    return False, f"la firma no pasó las dos comprobaciones (la aceptó {quien} pero la rechazó {otro}: {(propio if con_gpg[0] else con_gpg)[1]})"
+
+
+def _verificar_con_gpg(sums: bytes, sig: bytes, key_file: str) -> tuple[bool, str]:
     ok_fprs = fingerprints(key_file)
     if not ok_fprs:
         return False, "la clave pública instalada no es válida"
@@ -63,6 +81,10 @@ def verify(sums: bytes, sig: bytes, key_file: str | None = None) -> tuple[bool, 
         sf = os.path.join(home, "SHA256SUMS"); sg = sf + ".asc"
         open(sf, "wb").write(sums); open(sg, "wb").write(sig)
         r = _gpg(home, "--status-fd", "1", "--verify", sg, sf)
+        try:
+            subprocess.run(["gpgconf", "--homedir", home, "--kill", "all"], capture_output=True, check=False, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            pass
     return _veredicto(r.stdout.decode("utf-8", "replace"), ok_fprs)
 
 
@@ -74,7 +96,7 @@ def _veredicto(estado: str, ok_fprs: set[str]) -> tuple[bool, str]:
     nueva, y un equipo que solo conoce una de ellas la acepta igual. Por eso NO se exige que gpg termine con código 0 (con una clave desconocida
     termina con error aunque la otra firma sea buena). Una firma de una clave que no está en el archivo, sola, no vale.
 
-    Las claves de publicación no deben llevar subclave de firma: aquí solo se acepta la huella de la clave principal (el último campo de VALIDSIG)."""
+    Las claves de publicación no deben llevar subclave de firma: solo cuenta la firma de la clave principal (el último campo de VALIDSIG)."""
     ids = {h[-16:] for h in ok_fprs}                                   # gpg nombra algunas firmas solo por el identificador corto
     valida = False
     for ln in estado.splitlines():
@@ -82,8 +104,11 @@ def _veredicto(estado: str, ok_fprs: set[str]) -> tuple[bool, str]:
         if len(t) < 3 or t[0] != "[GNUPG:]":
             continue
         marca = t[1]
-        if marca == "VALIDSIG" and len(t) >= 12 and t[11] in ok_fprs:
-            valida = True
+        if marca == "VALIDSIG":
+            # solo cuenta la firma de DATOS (clase 00), hecha por la clave principal (no por una subclave), con EdDSA y SHA-256/384/512: lo mismo
+            # que acepta el verificador propio
+            if len(t) >= 12 and t[2] == t[11] and t[11] in ok_fprs and t[8] == "22" and t[9] in ("8", "9", "10") and t[10] == "00":
+                valida = True
         elif marca in ("BADSIG", "EXPKEYSIG", "REVKEYSIG", "EXPSIG") and t[2][-16:] in ids:
             return False, "la firma de una clave de Sentinel NO es válida (alterada, caducada o revocada)"
         elif marca == "ERRSIG" and t[2][-16:] in ids:

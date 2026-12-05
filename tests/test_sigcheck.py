@@ -159,6 +159,101 @@ class VerificadorPropioContraGpgTests(unittest.TestCase):
         self.assertFalse(openpgp.verificar(SUMS, firma, gpg(otro, "--armor", "--export", fpr).stdout)[0])
 
 
+@unittest.skipUnless(shutil.which("gpg"), "falta gpg")
+class MismoVeredictoQueGpgTests(unittest.TestCase):
+    """En Linux, `sigcheck.verify` exige gpg Y el verificador propio. Aquí se comprueba que en los casos difíciles los dos dicen lo mismo."""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp(); os.chmod(self.d, 0o700)
+        self.addCleanup(shutil.rmtree, self.d, True)
+        self.addCleanup(subprocess.run, ["gpgconf", "--homedir", self.d, "--kill", "all"], capture_output=True)
+        self.ruta = os.path.join(self.d, "claves.asc")
+
+    def g(self, *a, hora=None, data=None):
+        extra = ["--faked-system-time", hora + "!"] if hora else []
+        return gpg(self.d, *extra, "--pinentry-mode", "loopback", "--passphrase", "", *a, data=data).stdout
+
+    def nueva(self, correo="autor@example.cl", hora=None, dura="1d"):
+        self.g("--quick-generate-key", f"Prueba <{correo}>", "ed25519", "sign", dura, hora=hora)
+        return [ln.split(":")[9] for ln in self.g("--list-keys", "--with-colons", correo).decode().splitlines() if ln.startswith("fpr:")][0]
+
+    def ambos(self, datos, firma, publica):
+        """(gpg, propio, verify) con el mismo archivo de claves. gpg y el propio deben coincidir, y verify con ellos."""
+        with open(self.ruta, "wb") as f:
+            f.write(publica)
+        con_gpg, propio, final = sigcheck._verificar_con_gpg(datos, firma, self.ruta)[0], openpgp.verificar(datos, firma, publica)[0], sigcheck.verify(datos, firma, self.ruta)[0]
+        self.assertEqual((con_gpg, propio), (final, final), (con_gpg, propio, final))
+        return final
+
+    def test_firma_normal(self):
+        fpr = self.nueva()
+        self.assertTrue(self.ambos(SUMS, self.g("--armor", "--detach-sign", "--local-user", fpr, data=SUMS), self.g("--armor", "--export", fpr)))
+
+    def test_firma_de_una_subclave_no_vale(self):
+        fpr = self.nueva()
+        self.g("--quick-add-key", fpr, "ed25519", "sign", "1d")
+        sub = [ln.split(":")[9] for ln in self.g("--list-keys", "--with-colons", "--with-subkey-fingerprint", fpr).decode().splitlines() if ln.startswith("fpr:")][1]
+        firma = self.g("--armor", "--detach-sign", "--local-user", sub + "!", data=SUMS)
+        self.assertFalse(self.ambos(SUMS, firma, self.g("--armor", "--export", fpr)))
+
+    def test_firma_con_sha1_no_vale(self):
+        fpr = self.nueva()
+        firma = self.g("--digest-algo", "SHA1", "--armor", "--detach-sign", "--local-user", fpr, data=SUMS)
+        self.assertFalse(self.ambos(SUMS, firma, self.g("--armor", "--export", fpr)))
+
+    def test_firma_en_modo_texto_no_vale(self):
+        fpr = self.nueva()
+        firma = self.g("--textmode", "--armor", "--detach-sign", "--local-user", fpr, data=SUMS)
+        self.assertFalse(self.ambos(SUMS, firma, self.g("--armor", "--export", fpr)))
+
+    def test_clave_caducada_revocada_y_renovada(self):
+        fpr = self.nueva("vieja@example.cl", hora="20200101T000000")
+        firma = self.g("--armor", "--detach-sign", "--local-user", fpr, hora="20200101T120000", data=SUMS)
+        self.assertFalse(self.ambos(SUMS, firma, self.g("--armor", "--export", fpr)))                      # hoy ya caducó
+        self.g("--quick-set-expire", fpr, "10y")
+        self.assertTrue(self.ambos(SUMS, firma, self.g("--armor", "--export", fpr)))                       # renovada: la firma de entonces vuelve a valer
+        with open(os.path.join(self.d, "openpgp-revocs.d", fpr + ".rev"), encoding="utf-8", errors="replace") as f:
+            cert = f.read().replace(":-----BEGIN", "-----BEGIN")
+        self.g("--import", data=cert[cert.index("-----BEGIN"):].encode())
+        self.assertFalse(self.ambos(SUMS, firma, self.g("--armor", "--export", fpr)))                      # revocada
+
+    def test_autofirma_alterada(self):
+        fpr = self.nueva()
+        firma = self.g("--armor", "--detach-sign", "--local-user", fpr, data=SUMS)
+        binario = bytearray(openpgp.desarmar(self.g("--armor", "--export", fpr)))
+        for pos in (len(binario) - 80, len(binario) - 5):          # dentro de la autofirma del usuario o de la firma de la subclave: la clave deja de valer o sigue igual
+            alterada = bytearray(binario); alterada[pos] ^= 0x01
+            b64 = base64.b64encode(bytes(alterada)).decode()
+            armada = ("-----BEGIN PGP PUBLIC KEY BLOCK-----\n\n" + "\n".join(b64[i:i + 64] for i in range(0, len(b64), 64)) + "\n-----END PGP PUBLIC KEY BLOCK-----\n").encode()
+            with open(self.ruta, "wb") as f:
+                f.write(armada)
+            self.assertEqual(sigcheck._verificar_con_gpg(SUMS, firma, self.ruta)[0], openpgp.verificar(SUMS, firma, armada)[0], pos)
+
+    def test_si_uno_de_los_dos_dice_que_no_verify_rechaza(self):
+        fpr = self.nueva()
+        firma, publica = self.g("--armor", "--detach-sign", "--local-user", fpr, data=SUMS), self.g("--armor", "--export", fpr)
+        with open(self.ruta, "wb") as f:
+            f.write(publica)
+        self.assertEqual(sigcheck.verify(SUMS, firma, self.ruta), (True, "firma verificada"))
+        with mock.patch.object(sigcheck.openpgp, "verificar", return_value=(False, "no me convence")):
+            ok, motivo = sigcheck.verify(SUMS, firma, self.ruta)
+        self.assertFalse(ok); self.assertIn("las dos comprobaciones", motivo); self.assertIn("no me convence", motivo)
+        with mock.patch.object(sigcheck, "_verificar_con_gpg", return_value=(False, "gpg dice que no")):
+            ok, motivo = sigcheck.verify(SUMS, firma, self.ruta)
+        self.assertFalse(ok); self.assertIn("las dos comprobaciones", motivo)
+        with mock.patch.object(sigcheck, "_verificar_con_gpg", return_value=(False, "gpg dice que no")), mock.patch.object(sigcheck.openpgp, "verificar", return_value=(False, "x")):
+            self.assertEqual(sigcheck.verify(SUMS, firma, self.ruta), (False, "gpg dice que no"))
+        with mock.patch.object(sigcheck, "_verificar_con_gpg", side_effect=AssertionError), mock.patch.object(sigcheck.plataforma, "ES_MAC", True):
+            self.assertTrue(sigcheck.verify(SUMS, firma, self.ruta)[0])                                  # en macOS sigue como siempre: solo el propio
+
+    def test_veredicto_solo_cuenta_firmas_de_la_clave_principal_de_datos(self):
+        huella = {"A" * 40}
+        def v(t2="A" * 40, t11="A" * 40, t8="22", t9="8", t10="00"):
+            return sigcheck._veredicto(f"[GNUPG:] VALIDSIG {t2} 2026-12-05 1796503547 0 4 0 {t8} {t9} {t10} {t11}\n", huella)[0]
+        self.assertTrue(v())
+        self.assertFalse(v(t2="B" * 40)); self.assertFalse(v(t8="1")); self.assertFalse(v(t9="2")); self.assertFalse(v(t10="01"))
+
+
 def _gpg_dos_firmas(home, fprs, data):
     """Una sola firma «armored» con los paquetes de las dos claves (gpg --detach-sign -u A -u B)."""
     args = ["--pinentry-mode", "loopback", "--passphrase", "", "--armor", "--detach-sign"]
