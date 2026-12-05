@@ -22,8 +22,9 @@ def aplicar(restrict="", probar=0, sin_prueba=False, origen=None, keep_ssh=None)
         cfg.set("firewall", "restrict", restrict)
     if keep_ssh:
         cfg.set("firewall", "keep_ssh", keep_ssh)
+    # ufw es de Linux: en un Mac (la CI corre también ahí) el código tomaría el camino de pf, que tiene sus propias pruebas (MacTests)
     with tempfile.TemporaryDirectory() as d, mock.patch.object(core, "is_root", return_value=True), mock.patch.object(core, "run", side_effect=run), \
-         mock.patch.object(firewall, "pick", return_value=ufw), mock.patch.object(ufw, "outgoing_allowed", return_value=True), mock.patch.object(firewall, "ssh_ports", return_value=SSH), \
+         mock.patch.object(firewall.plataforma, "ES_MAC", False), mock.patch.object(firewall, "pick", return_value=ufw), mock.patch.object(ufw, "outgoing_allowed", return_value=True), mock.patch.object(firewall, "ssh_ports", return_value=SSH), \
          mock.patch.object(firewall.shutil, "which", return_value="/usr/bin/x"), mock.patch.object(firewall.os.path, "isdir", return_value=True), \
          mock.patch.dict("os.environ", {"SENTINEL_STATE": d}):
         log = firewall.apply(cfg, state_dir=d, conf_dirs=[], probar=probar, sin_prueba=sin_prueba, origen=origen)
