@@ -14,6 +14,7 @@ import time
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EVENTOS = "/var/log/sentinel/events.jsonl"
 DEMONIO = "/Library/LaunchDaemons/com.ejemplo.intruso.plist"
+ARCHIVO_ETC = "/etc/ssh/prueba-sentinel.conf"      # /etc/ssh está vigilada en macOS (/private/etc/ssh): FSEvents lo entrega como /private/etc/ssh/...
 fallos: list[str] = []
 
 
@@ -62,11 +63,16 @@ def main() -> int:
     try:
         comprobar("el monitor arranca", esperar(lambda: hay("inicio"), 180))
         comprobar("vigila los archivos en vivo", hay("inicio", "en vivo de archivos: sí"))
-        time.sleep(20)  # primera pasada del sondeo y del registro
+        comprobar("lo hace con FSEvents (no con el sondeo)", hay("inicio", "en vivo de archivos: sí, FSEvents"))
+        time.sleep(3)  # FSEvents ya está escuchando al avisar el inicio; solo se deja asentar el arranque
 
         with open(DEMONIO, "w", encoding="utf-8") as f:
             f.write("<plist/>\n")
-        comprobar("avisa de un programa de arranque nuevo en LaunchDaemons", esperar(lambda: hay(texto=DEMONIO), 60))
+        comprobar("avisa en pocos segundos de un programa de arranque nuevo en LaunchDaemons", esperar(lambda: hay(texto=DEMONIO), 15))
+
+        with open(ARCHIVO_ETC, "w", encoding="utf-8") as f:
+            f.write("# prueba de Sentinel\n")
+        comprobar("avisa en pocos segundos de un archivo nuevo bajo /etc (que FSEvents entrega como /private/etc)", esperar(lambda: hay(texto="prueba-sentinel.conf"), 15))
 
         for i in range(6):
             subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", f"noexiste{i}@127.0.0.1", "true"], capture_output=True, timeout=30)
@@ -88,8 +94,9 @@ def main() -> int:
         except subprocess.TimeoutExpired:
             monitor.kill()
             comprobar("se detiene al pedírselo", False)
-        if os.path.exists(DEMONIO):
-            os.remove(DEMONIO)
+        for ruta in (DEMONIO, ARCHIVO_ETC):
+            if os.path.exists(ruta):
+                os.remove(ruta)
     print("\n===== salida del monitor")
     print(open("/tmp/monitor.txt", encoding="utf-8").read()[-4000:])
     print("===== eventos")
