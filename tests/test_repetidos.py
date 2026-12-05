@@ -52,6 +52,28 @@ class RepetidosCriticos(unittest.TestCase):
         self._retrasar("c", 3700)
         self.assertIsNotNone(a.emit("critical", "t", "k", "m", key="c"))              # otra vez a la hora
 
+    def test_la_memoria_poda_primero_lo_vencido(self):
+        a = self.a
+        t = core.now()
+        for i in range(core.TOPE_DEDUPE):
+            a.dedupe[f"viejo{i}"] = [t - 7200, 1, 0, t - 7200, 3600]                   # vencidos
+        a.dedupe["vigente"] = [t - 100, 1, 0, t - 100, 3600]
+        a.emit("high", "t", "k", "nuevo", key="nuevo")
+        self.assertIn("vigente", a.dedupe)
+        self.assertIn("nuevo", a.dedupe)
+        self.assertEqual(len(a.dedupe), 2)
+
+    def test_si_nada_vence_se_tira_solo_lo_mas_viejo(self):
+        a = self.a
+        t = core.now()
+        for i in range(core.TOPE_DEDUPE):
+            a.dedupe[f"k{i}"] = [t - 3000 + i * 0.01, 1, 0, t, 3600]
+        a.emit("high", "t", "k", "nuevo", key="nuevo")
+        self.assertLessEqual(len(a.dedupe), core.TOPE_DEDUPE)
+        self.assertGreater(len(a.dedupe), core.TOPE_DEDUPE * 8 // 10)
+        self.assertNotIn("k0", a.dedupe)
+        self.assertIn(f"k{core.TOPE_DEDUPE - 1}", a.dedupe)
+
 
 if __name__ == "__main__":
     unittest.main()

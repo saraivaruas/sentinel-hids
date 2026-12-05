@@ -615,6 +615,7 @@ atexit.register(_vaciar_colas_al_salir)
 
 
 INTERVALOS_CRITICOS = (3600, 21600, 86400)      # una crítica que sigue igual: a la hora, a las 6 y después cada 24 horas
+TOPE_DEDUPE = 5000
 
 
 class Alerter:
@@ -787,10 +788,22 @@ class Alerter:
             if claves:
                 self._save_dedupe()
 
+    @staticmethod
+    def _vigente(e: list, t: float) -> bool:
+        """¿Sigue dentro de su ventana de repetidos? (la ventana va guardada en cada entrada; sin ella, una hora)"""
+        ultima = max(e[0], e[3]) if len(e) > 3 else e[0]
+        return t - ultima < (e[4] if len(e) > 4 else 3600)
+
     def _prune(self) -> None:
-        if len(self.dedupe) > 5000:
-            old = sorted(self.dedupe.items(), key=lambda kv: kv[1][0])[:2500]
-            for k, _ in old:
+        """Si la memoria pasa de 5000 claves, primero se tira lo vencido según su ventana y solo si hace falta lo más viejo."""
+        if len(self.dedupe) <= TOPE_DEDUPE:
+            return
+        t = now()
+        for k in [k for k, e in self.dedupe.items() if not self._vigente(e, t)]:
+            del self.dedupe[k]
+        if len(self.dedupe) > TOPE_DEDUPE:
+            viejas = sorted(self.dedupe.items(), key=lambda kv: kv[1][0])[:len(self.dedupe) - TOPE_DEDUPE * 9 // 10]
+            for k, _ in viejas:
                 self.dedupe.pop(k, None)
 
     def _save_dedupe(self) -> None:
