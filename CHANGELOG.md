@@ -4,6 +4,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+### Corregido
+- **CI de macOS: la prueba de `[allow] ips` con la captura de paquetes:** exigía que un escaneo desde la lista no ejecutara ninguna orden, y en macOS contaba como orden la consulta de las direcciones propias del equipo (`ifconfig -a`). Fallaba en los 5 tipos de escaneo. Ahora esa consulta no cuenta, igual que en Linux.
+
 ## [2.12.7] - 2026-12-05
 
 Segunda parte del plan de corrección que salió de la revisión completa del 2026-12-05: la fase B, detección más completa en Linux y macOS. Es la primera versión firmada con la clave nueva. Se recomienda actualizar.
