@@ -210,7 +210,7 @@ class GeoIP:
         return c["geo"] if c and core.now() - c["at"] < 30 * 86400 else None
 
     def lookup(self, ip: str, network: bool = True) -> dict:
-        if self.allow.ip_protected(ip):
+        if self.allow.red_protegida(ip):
             return {"country": "Red local", "country_code": "--", "geo_source": "local"}
         hit = self.cached(ip)
         if hit is not None:

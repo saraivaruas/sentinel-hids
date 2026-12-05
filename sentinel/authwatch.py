@@ -217,18 +217,20 @@ class AuthWatch:
         self._purga(t)
         d = self.ports[ip]
         d[port] = t
-        if self.intel and not self.allow.ip_protected(ip):
+        if self.intel and not self.allow.sin_expediente(ip, "escaneo_puertos"):
             self.intel.store.add_packets({(ip, "tcp", port, "SYN"): (t, t, 1, 0)}, []) if self.intel.store.get_ip(ip) else None
         for p, ts in list(d.items()):
             if t - ts > self.scan_win:
                 del d[p]
         if len(d) >= self.scan_ports:
-            self.alerter.emit("high", "auth", "escaneo_de_puertos", f"Escaneo de puertos desde {ip}: {len(d)} puertos distintos en {self.scan_win}s{self.allow.nota_proteccion(ip)}", key=f"auth:scan:{ip}:{int(t // 600)}", ip=ip, ports=sorted(d)[:30])
-            if self.intel and not self.allow.ip_protected(ip):
+            bloquea = self.cfg.getboolean("auth", "ban_on_scan", fallback=True)
+            claro = "escaneo_puertos" in self.allow.CLAROS          # falso: el origen de un escaneo se puede falsificar
+            self.alerter.emit("high", "auth", "escaneo_de_puertos", f"Escaneo de puertos desde {ip}: {len(d)} puertos distintos en {self.scan_win}s{self.allow.nota_proteccion(ip, claro=claro and bloquea)}", key=f"auth:scan:{ip}:{int(t // 600)}", ip=ip, ports=sorted(d)[:30])
+            if self.intel and not self.allow.sin_expediente(ip, "escaneo_puertos"):          # la red protegida avisa, pero no genera expediente; una IP de tu lista sí
                 for pt in sorted(d)[:40]:
                     self.intel.attempt(ip, "escaneo_puertos", port=pt, proto="tcp", detail="bloqueado por el cortafuegos")
-            if self.cfg.getboolean("auth", "ban_on_scan", fallback=True):
-                self.banner.ban(ip, f"escaneo de {len(d)} puertos")
+            if bloquea:
+                self.banner.ban(ip, f"escaneo de {len(d)} puertos", claro=claro)
             d.clear()
 
     def follow(self, stop=lambda: False) -> None:

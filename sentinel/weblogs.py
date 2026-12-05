@@ -210,7 +210,7 @@ class WebWatch:
             n = self._count(r["ip"], kind, t)
             limit = {"web_rce": 1, "web_escaner": 1, "web_404": self.n404, "web_login": self.nlogin, "web_login_redir": self.nlogin * REDIRIGE_MAS,
                      "web_sondeo": self.nsondeo}.get(kind, self.nattack)
-            if self.intel and not self.allow.ip_protected(r["ip"]) and kind not in ("web_404", "web_login_redir"):          # una redirección suelta puede ser alguien entrando
+            if self.intel and not self.allow.sin_expediente(r["ip"], kind) and kind not in ("web_404", "web_login_redir"):          # una redirección suelta puede ser alguien entrando
                 self.intel.attempt(r["ip"], kind, port=80, proto="tcp", detail=f"{r['method']} {r['raw'][:120]} → {r['status']}")
             if n >= limit and t - self.fired.get((r["ip"], kind), 0) > self.win:
                 self.fired[(r["ip"], kind)] = t
@@ -227,11 +227,13 @@ class WebWatch:
         via = f" (a través del proxy {r['via']})" if r.get("via") else ""
         if r.get("sin_bloqueo"):
             via = f" (a través del proxy local {r['via']}; no se bloquea: para bloquear, decláralo en [weblog] proxies)"
+        claro = kind in self.allow.CLAROS
+        bloquea = self.ban_on and not self.es_proxy(r["ip"]) and not r.get("sin_bloqueo")          # nunca se bloquea un proxy: detrás de una CDN sería cortar el sitio a todos
         graves = kind in ("web_rce", "web_sqli", "web_traversal", "web_escaner", "web_login")
-        self.alerter.emit("high" if graves else "medium", "web", kind, f"{self.LABEL[kind].capitalize()} desde {r['ip']} ({n} vez/veces): {r['method']} {r['raw'][:100]} → {r['status']}{via}{self.allow.nota_proteccion(r['ip'])}",
+        self.alerter.emit("high" if graves else "medium", "web", kind, f"{self.LABEL[kind].capitalize()} desde {r['ip']} ({n} vez/veces): {r['method']} {r['raw'][:100]} → {r['status']}{via}{self.allow.nota_proteccion(r['ip'], claro=claro and bloquea)}",
                           key=f"web:{kind}:{r['ip']}:{int(core.now() // 3600)}", ip=r["ip"], path=r["raw"][:160], status=r["status"])
-        if self.ban_on and not self.es_proxy(r["ip"]) and not r.get("sin_bloqueo"):          # nunca se bloquea un proxy: detrás de una CDN sería cortar el sitio a todos
-            self.banner.ban(r["ip"], f"ataque web: {self.LABEL[kind]}")
+        if bloquea:
+            self.banner.ban(r["ip"], f"ataque web: {self.LABEL[kind]}", claro=claro)
 
     def follow(self, stop=lambda: False, poll: float = 1.0) -> None:
         """Sigue los registros como `tail -F` (aguanta la rotación) y analiza solo lo nuevo."""

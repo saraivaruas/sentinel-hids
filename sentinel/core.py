@@ -58,7 +58,7 @@ enable_desktop = yes
 enable_journal = yes
 
 [allow]
-; IPs o redes que nunca se bloquean (además de la red local, loopback y Tailscale si protect_private = yes)
+; IPs o redes de confianza: avisan, pero no se bloquean por contraseñas fallidas ni ráfagas de páginas inexistentes. Se bloquean solo los ataques que exigen una conexión completa (tocar un señuelo, ejecutar comandos en la web, inyección SQL, salir de la carpeta, buscar archivos secretos, escáner de vulnerabilidades). Los escaneos e inundaciones solo avisan, porque su IP de origen se puede falsificar para dejarte fuera. La red local, loopback y Tailscale (protect_private = yes) nunca se bloquean
 ips =
 ; procesos que pueden estar en escucha o leer el teclado sin generar alerta (nombre del ejecutable)
 procs =
@@ -571,30 +571,66 @@ class Allow:
 
     PROTECTED = ["127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "fe80::/10", "fc00::/7", "100.64.0.0/10"]
 
+    # Ataques que se bloquean aunque la IP esté en «[allow] ips»: exigen una conexión completa (el señuelo, HTTP), así que su IP de origen no se puede falsificar.
+    # Las contraseñas fallidas y las ráfagas de 404 NO están aquí: el dueño puede equivocarse de clave y quedarse fuera de su propio servidor.
+    CLAROS = {"senuelo", "web_rce", "web_sqli", "web_traversal", "web_secretos", "web_escaner"}
+    # Escaneos e inundaciones: la IP de origen se puede falsificar (nmap -S/-D, SYN flood), y bloquearla dejaría fuera al dueño. Desde la lista solo avisan y quedan en el expediente.
+    ESCANEOS = {"escaneo_puertos", "escaneo_syn", "escaneo_sigiloso", "escaneo_udp", "fragmentacion", "inundacion_syn"}
+
     def __init__(self, cfg: configparser.ConfigParser):
-        nets = csv(cfg.get("allow", "ips", fallback=""))
-        if cfg.getboolean("ban", "protect_private", fallback=True):
-            nets += self.PROTECTED
-        self.nets = []
-        for n in nets:
-            try:
-                self.nets.append(ipaddress.ip_network(n, strict=False))
-            except ValueError:
-                pass
+        self.red: list = []          # (a) redes protegidas (protect_private): avisan y nunca se bloquean
+        self.lista: list = []        # (b) «[allow] ips», la lista del usuario: avisan, y solo se bloquean ante un ataque claro
+        self.nets = []               # (a) + (b)
+        for destino, nets in ((self.lista, csv(cfg.get("allow", "ips", fallback=""))),
+                              (self.red, self.PROTECTED if cfg.getboolean("ban", "protect_private", fallback=True) else [])):
+            for n in nets:
+                try:
+                    destino.append(ipaddress.ip_network(n, strict=False))
+                except ValueError:
+                    pass
+        self.nets = self.lista + self.red
         self.procs = set(csv(cfg.get("allow", "procs", fallback="")))
         self.ports = {int(p) for p in csv(cfg.get("allow", "ports", fallback="")) if p.isdigit()}
         self.paths = csv(cfg.get("allow", "paths", fallback=""))
 
-    def ip_protected(self, ip: str) -> bool:
+    @staticmethod
+    def _en(ip: str, nets: list) -> bool:
         try:
             a = ipaddress.ip_address(ip.split("%")[0].strip("[]"))
         except ValueError:
             return True  # algo que no es una IP nunca se bloquea
-        return any(a in n for n in self.nets if n.version == a.version)
+        return any(a in n for n in nets if n.version == a.version)
 
-    def nota_proteccion(self, ip: str) -> str:
-        """Texto para los avisos: si la IP es de una red protegida se avisa igual, pero no se bloquea, y el usuario debe saberlo."""
-        return " (no se bloqueó: es de una red protegida)" if self.ip_protected(ip) else ""
+    def ip_protected(self, ip: str) -> bool:
+        """(a) o (b): la dirección no se trata como un atacante cualquiera (ruido de red local, avisos de acceso...). No dice si se bloquea: para eso, `se_bloquea`."""
+        return self._en(ip, self.nets)
+
+    def red_protegida(self, ip: str) -> bool:
+        """(a): red local, loopback, Tailscale (protect_private). Nunca se bloquea ni abre expediente."""
+        return self._en(ip, self.red)
+
+    def en_lista(self, ip: str) -> bool:
+        """(b): está en `[allow] ips` y no en una red protegida."""
+        return not self.red_protegida(ip) and self._en(ip, self.lista)
+
+    def sin_expediente(self, ip: str, kind: str) -> bool:
+        """¿No se abre expediente para esta IP y este tipo de ataque? Los ataques claros y los escaneos lo abren aunque la IP sea de la lista; solo la red protegida no."""
+        return self.red_protegida(ip) if kind in self.CLAROS | self.ESCANEOS else self.ip_protected(ip)
+
+    def se_bloquea(self, ip: str, claro: bool = False) -> bool:
+        """¿Se puede bloquear? Una red protegida nunca; una IP de la lista del usuario solo ante un ataque claro."""
+        if self.red_protegida(ip):
+            return False
+        return claro or not self.en_lista(ip)
+
+    def nota_proteccion(self, ip: str, claro: bool = False) -> str:
+        """Texto para los avisos: dice la verdad sobre si la IP se bloquea. `claro`: el ataque es de los que se bloquean aunque la IP esté en la lista del usuario
+        (quien llama lo pasa solo si de verdad va a pedir el bloqueo)."""
+        if self.red_protegida(ip):
+            return " (no se bloqueó: es de una red protegida)"
+        if self.en_lista(ip):
+            return " (se bloqueó aunque está en tu lista de IPs permitidas: es un ataque claro)" if claro else " (no se bloqueó: está en tu lista de IPs permitidas)"
+        return ""
 
     def path_ignored(self, path: str) -> bool:
         return any(fnmatch.fnmatch(path, p) for p in self.paths)
@@ -1188,13 +1224,14 @@ class Banner:
                 continue
         return ""
 
-    def ban(self, ip: str, reason: str, ttl: int | None = None, manual: bool = False) -> bool:
+    def ban(self, ip: str, reason: str, ttl: int | None = None, manual: bool = False, claro: bool = False) -> bool:
+        """`claro`: ataque que se bloquea aunque la IP esté en `[allow] ips`. El bloqueo manual sigue negándose a bloquear cualquier IP protegida."""
         with self._exclusivo():
-            return self._ban(ip, reason, ttl, manual)
+            return self._ban(ip, reason, ttl, manual, claro)
 
-    def _ban(self, ip: str, reason: str, ttl: int | None, manual: bool) -> bool:
+    def _ban(self, ip: str, reason: str, ttl: int | None, manual: bool, claro: bool = False) -> bool:
         ttl = ttl or self.cfg.getint("ban", "ttl_seconds", fallback=86400)
-        if self.allow.ip_protected(ip):
+        if manual and self.allow.ip_protected(ip) or not self.allow.se_bloquea(ip, claro):
             self.alerter.emit("info", "ban", "protegida", f"{ip} no se bloquea (red protegida o en lista blanca): {reason}", key=f"protegida:{ip}")
             return False
         cur = self.bans.get(ip)

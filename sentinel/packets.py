@@ -319,8 +319,10 @@ class PacketWatcher:
         red, ips = f.get("red"), f.get("ips") or [ip]
         quien = f"la red {red} ({len(ips)} direcciones, p. ej. {', '.join(ips[:3])})" if red else ip
         where = self.intel.geo_text(ip)
-        nuevas = [i for i in ips if not self.allow.ip_protected(i)]
-        if nuevas:          # la red local avisa, pero no genera expediente ni se recuerda en la captura
+        claro = f["kind"] in self.allow.CLAROS          # ping_masivo no: explorar una red no es atacar un puerto
+        bloquea = self.cfg.getboolean("packets", "ban", fallback=True)
+        nuevas = [i for i in ips if not self.allow.sin_expediente(i, f["kind"])]
+        if nuevas:          # la red local avisa, pero no genera expediente ni se recuerda en la captura; una IP de tu lista sí, si el ataque es claro
             for i in nuevas[:MAX_EXPEDIENTES]:
                 self.intel.attempt(i, f["kind"], n=f["n"], proto="tcp" if f["kind"] != "escaneo_udp" else "udp", detail=f["detail"])
             agg: dict = {}
@@ -336,12 +338,12 @@ class PacketWatcher:
             except Exception:
                 pass
             self.known.update(nuevas[:MAX_EXPEDIENTES])
-        self.alerter.emit("high" if info["nivel"] == "alto" else "medium", "packets", f["kind"], f"{info['nombre']} desde {quien}{f' ({where})' if where else ''}: {f['detail']}{self.allow.nota_proteccion(ip)}", key=f"pkt:{f['kind']}:{red or ip}:{int(t // 600)}", ip=ip, **({"red": red} if red else {}))
-        if self.cfg.getboolean("packets", "ban", fallback=True):
+        self.alerter.emit("high" if info["nivel"] == "alto" else "medium", "packets", f["kind"], f"{info['nombre']} desde {quien}{f' ({where})' if where else ''}: {f['detail']}{self.allow.nota_proteccion(ip, claro=claro and bloquea)}", key=f"pkt:{f['kind']}:{red or ip}:{int(t // 600)}", ip=ip, **({"red": red} if red else {}))
+        if bloquea:
             # El bloqueo es por dirección (el motor no acepta redes enteras: una /64 bloquearía de más y los motores no lo garantizan igual).
             # Se bloquean las direcciones vistas; el atacante puede estrenar otras, pero así no se queda con ninguna de las que ya usó.
             for i in (ips[:MAX_BLOQUEOS_RED] if red else [ip]):
-                self.banner.ban(i, f"{info['nombre'].lower()} ({f['detail']})")
+                self.banner.ban(i, f"{info['nombre'].lower()} ({f['detail']})", claro=claro)
 
     def guardar_estado(self) -> None:
         """Estado de la captura para el panel y «sentinel packets». Se escribe siempre (antes solo cuando había algo sospechoso que guardar, y en una red tranquila

@@ -92,10 +92,10 @@ class Monitor:
     # ---------- señuelos
     def on_decoy(self, rec: dict) -> None:
         ip, port = rec.get("ip", "?"), rec.get("port")
-        self.alerter.emit("high", "decoy", "toque", f"{ip} se conectó al puerto señuelo {port} (nadie legítimo lo usa)" + (f"; envió: {rec['preview']!r}" if rec.get("preview") else "") + self.allow.nota_proteccion(ip), key=f"decoy:{ip}:{port}:{int(core.now() // 600)}", ip=ip, port=port)
-        if not self.allow.ip_protected(ip):          # la red local avisa, pero no genera expediente
+        self.alerter.emit("high", "decoy", "toque", f"{ip} se conectó al puerto señuelo {port} (nadie legítimo lo usa)" + (f"; envió: {rec['preview']!r}" if rec.get("preview") else "") + self.allow.nota_proteccion(ip, claro=True), key=f"decoy:{ip}:{port}:{int(core.now() // 600)}", ip=ip, port=port)
+        if not self.allow.sin_expediente(ip, "senuelo"):          # la red local avisa, pero no genera expediente; una IP de tu lista sí
             self.intel.attempt(ip, "senuelo", port=port, proto="tcp", detail=rec.get("preview", ""))
-        self.banner.ban(ip, f"tocó el señuelo {port}")
+        self.banner.ban(ip, f"tocó el señuelo {port}", claro=True)
 
     # ---------- vigilancia de tiempo: si un hilo clave deja de avanzar, el monitor avisa y se reinicia
     NOMBRES_PULSO = {"bucle": "el bucle principal", "consume": "la vigilancia en vivo de archivos"}
