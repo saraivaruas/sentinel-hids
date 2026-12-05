@@ -16,11 +16,11 @@ from dataclasses import dataclass
 from . import core, openpgp, plataforma, servicio, sigcheck, update
 
 OK, AVISO, FALLO = "ok", "aviso", "fallo"
-DIAS_AVISO_CLAVE = 180
+DIAS_AVISO_CLAVE = sigcheck.DIAS_AVISO_CLAVE            # un único valor compartido con la actualización automática
 LATIDO_MAX = 120
 SUFIJOS_SOBRANTES = (".nuevo", ".viejo", ".fallida", ".anterior")
 LLAVERO_APT = "sentinel-archive-keyring.gpg"         # el único llavero de /etc/apt/keyrings que pone al día el postinst (y que se repara)
-GUIA_REINSTALAR = "https://github.com/saraivaruas/sentinel-hids/releases"
+GUIA_REINSTALAR = sigcheck.GUIA_REINSTALAR
 
 
 @dataclass

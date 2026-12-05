@@ -572,6 +572,53 @@ def install(cfg=None, log=print, automatica: bool = False, run=None, dormir=time
     return ok, msg
 
 
+AVISO_CLAVE_CADA = 30 * 86400
+
+
+def aviso_caducidad_clave(cfg, ahora=None) -> bool:
+    """Avisa (como mucho una vez cada 30 días) si la clave de firma instalada en este equipo está por caducar, o ya caducó: sin una clave vigente
+    Sentinel no puede comprobar ni instalar actualizaciones. Si la fecha de caducidad cambia (se renovó la clave), el plazo empieza de nuevo.
+    Devuelve True si emitió el aviso."""
+    from . import openpgp, sigcheck
+    ahora = time.time() if ahora is None else ahora
+    with open(sigcheck.key_path(), "rb") as f:
+        claves = openpgp.claves(f.read(1_000_000))
+    if not claves:
+        return False
+    vigentes = [k for k in claves if not k["revocada"] and (not k["caduca"] or k["caduca"] > ahora)]
+    fecha = lambda t: time.strftime("%Y-%m-%d", time.localtime(t))  # noqa: E731
+    if not vigentes:
+        caduca = max((k["caduca"] for k in claves if not k["revocada"]), default=0)
+        sev = "high"
+        if caduca:
+            msg = (f"La clave de firma de las publicaciones que tiene este equipo caducó el {fecha(caduca)}. Sentinel ya no puede comprobar ni instalar actualizaciones. "
+                   f"Reinstala Sentinel desde la última versión publicada: {sigcheck.GUIA_REINSTALAR}")
+        else:
+            msg = ("Las claves de firma de las publicaciones que tiene este equipo están revocadas. Sentinel ya no puede comprobar ni instalar actualizaciones. "
+                   f"Reinstala Sentinel desde la última versión publicada: {sigcheck.GUIA_REINSTALAR}")
+    elif all(k["caduca"] for k in vigentes):
+        caduca = max(k["caduca"] for k in vigentes)
+        dias = int((caduca - ahora) // 86400)
+        if dias >= sigcheck.DIAS_AVISO_CLAVE:
+            return False
+        sev = "high" if dias < 30 else "medium"
+        msg = (f"La clave de firma de las publicaciones que tiene este equipo caduca el {fecha(caduca)} (en {dias} días). Después Sentinel no podrá comprobar ni instalar "
+               "actualizaciones. Actualiza Sentinel cuando salga la versión con la clave renovada.")
+    else:
+        return False                                   # alguna clave vigente no caduca: no hay nada que avisar
+    ruta = os.path.join(core.state_dir(), "clave_aviso.json")
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            previo = json.load(f)
+        if previo.get("caduca") == caduca and 0 <= ahora - float(previo.get("ts", 0)) < AVISO_CLAVE_CADA:
+            return False
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    core.Alerter(cfg).emit(sev, "update", "clave", msg, key=f"update:clave:{caduca}")
+    core.atomic_write_json(ruta, {"ts": ahora, "caduca": caduca})
+    return True
+
+
 def automatica(cfg=None, log=print) -> tuple[bool, str]:
     """Lo que ejecuta el temporizador: instala sola la versión nueva, y solo si viene firmada con la clave de este equipo.
 
@@ -582,6 +629,10 @@ def automatica(cfg=None, log=print) -> tuple[bool, str]:
     if plataforma.ES_MAC:
         return True, "En macOS todavía no hay actualización automática: usa el botón «Actualizar» del panel o «sudo sentinel update --instalar»."
     from . import pin, sigcheck
+    try:
+        aviso_caducidad_clave(cfg)
+    except Exception:
+        pass                                  # el aviso nunca debe cambiar lo que pasa con la actualización
     if not os.path.exists(sigcheck.key_path()):
         info = check(cfg, force=True)
         if info.get("available"):          # solo cuenta como intento si de verdad había algo que instalar

@@ -22,7 +22,7 @@ En cada versión:
 ### Cambio de clave (por qué y cómo)
 Hay que cambiar de clave porque la actual estuvo guardada en GitHub como secreto (`APT_GPG_PRIVATE_KEY`, `APT_GPG_PASSPHRASE`): quien tuviera acceso a la cuenta pudo leerla. Se hace en dos tiempos para no dejar fuera a nadie:
 
-1. **Crea la clave nueva** con `./tools/crear-clave-de-publicacion.sh "Tu Nombre" tu@correo`. Añade su parte pública a `packaging/release-key.asc` y conserva la vieja. Guarda las copias fuera del equipo.
+1. **Crea la clave nueva** con `./tools/crear-clave-de-publicacion.sh "Tu Nombre" tu@correo`. Añade su parte pública a `packaging/release-key.asc` y conserva la vieja. Guarda las copias fuera del equipo. **La clave nueva debe venir certificada (firmada) por una clave vigente que los equipos ya tengan**: el script lo hace solo con las claves vigentes cuya clave privada esté en tu llavero (gpg te pedirá la frase de la vieja). Si no puede, se detiene con error y no toca `release-key.asc`; el script te explica cómo certificarla a mano.
 2. **Haz commit** de `packaging/release-key.asc` (ya con las dos claves públicas).
 3. **Publica la 2.12.6 firmada solo con la clave vieja**: `SENTINEL_SIGN_KEY=E46805D3F897C5C5F09D4CD879D4AF9784AD0C94 ./packaging/make-release.sh`. El repositorio APT sí se firma con las dos: `./tools/publicar-apt.sh E46805D3F897C5C5F09D4CD879D4AF9784AD0C94 <huella-nueva> --subir`.
 4. **Borra los secretos** `APT_GPG_PRIVATE_KEY` y `APT_GPG_PASSPHRASE` en GitHub (Settings → Secrets and variables → Actions). Con eso GitHub deja de guardar ninguna clave privada.
@@ -31,7 +31,22 @@ Hay que cambiar de clave porque la actual estuvo guardada en GitHub como secreto
 
 **Por qué la 2.12.6 va firmada solo con la vieja.** Los equipos que hoy tienen la 2.12.5 comprueban la firma con `gpg` y exigen que `gpg` termine sin ningún error. Si el `.asc` trae una segunda firma de una clave que esos equipos todavía no conocen, `gpg` la marca como «clave desconocida» y termina con error, aunque la otra firma sea buena: la actualización se rechazaría. Esos equipos aún no tienen la clave nueva (la reciben justamente con la 2.12.6, que trae el `release-key.asc` con las dos), así que a ellos hay que darles una publicación con una sola firma, la que ya conocen. Desde la 2.12.6 el verificador acepta varias firmas (basta una buena de una clave que tenga), y por eso a partir de la siguiente versión ya se puede firmar con la nueva, o con las dos.
 
+**Por qué hay que certificar.** Desde la versión que trae este cambio, cuando un equipo se actualiza **rechaza** una clave nueva del paquete que no venga certificada por una clave vigente que ese equipo ya tenía. Así la confianza en la clave nueva queda escrita en el propio archivo (cualquiera puede comprobar qué clave la avaló) y no se puede publicar por error una clave que los equipos no conocen. Ojo: esto no protege si alguien roba una clave vigente, porque con ella podría certificar la suya; ante un robo, lo que sirve es retirar esa clave del archivo y revocarla. (Renovar la caducidad de una clave que el equipo ya tiene sí se acepta sin más: ver la sección siguiente.) `make-release.sh` comprueba lo mismo antes de armar la publicación y se detiene si la clave nueva no está certificada.
+
 El repositorio APT es distinto: `apt` acepta si **al menos una** de las firmas es de una clave de su llavero, así que ahí desde ya se firma con las dos. Además, el `.deb` trae el llavero (`/usr/share/keyrings/sentinel-archive-keyring.gpg`) y, al instalarse, reemplaza la copia que quien usa APT puso en `/etc/apt/keyrings/`: así, cuando retires la clave vieja, esos usuarios ya tendrán la nueva.
+
+### Renovar la clave antes de que caduque
+Las claves de publicación caducan, y **un equipo solo se actualiza solo mientras tenga alguna clave vigente**. Las que trae hoy `packaging/release-key.asc` caducan:
+- `E46805D3F897C5C5F09D4CD879D4AF9784AD0C94`: **2029-11-13**.
+- `F25C02CD5C56C98D345D6BB9411C54B7B3EA279E`: **2029-12-04**.
+
+Qué hacer, bastante antes (**al menos 6 meses antes** de la primera fecha):
+1. Renueva la caducidad **sin cambiar de clave**: `./tools/renovar-clave.sh <huella> [duración]` (por defecto 3 años; hazlo con cada clave que quieras seguir usando). Pide tu frase secreta, alarga la caducidad y reemplaza en `packaging/release-key.asc` solo el bloque de esa clave.
+2. Haz commit de `packaging/release-key.asc`.
+3. **Publica una versión nueva** (la guía de arriba) para que los equipos reciban la fecha nueva: la clave renovada llega a cada equipo dentro de esa publicación, que todavía va firmada con la clave vigente.
+4. **Los equipos que no actualicen antes de la fecha vieja se quedan sin poder actualizarse** y hay que reinstalarlos a mano desde la última versión publicada.
+
+Para que no te pase por sorpresa, cada equipo avisa **180 días antes** de que caduque la clave que más dura (en `sentinel doctor` y, en Linux, como alerta de la actualización automática, como mucho una vez al mes; con menos de 30 días el aviso es de gravedad alta). Eso es el último recurso: lo normal es renovar mucho antes.
 
 ## 2. Snap Store (confinamiento *classic*)
 1. Cuenta en https://snapcraft.io y `snapcraft register sentinel-hids` (si el nombre está tomado, cambia `name:` en `snap/snapcraft.yaml`).

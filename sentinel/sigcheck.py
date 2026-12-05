@@ -14,6 +14,8 @@ import tempfile
 
 from . import core, openpgp, plataforma
 
+DIAS_AVISO_CLAVE = 180      # cuántos días antes de que caduque la clave que más dura se avisa (doctor y la actualización automática)
+GUIA_REINSTALAR = "https://github.com/saraivaruas/sentinel-hids/releases"
 KEY_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(core.__file__))), "release-key.asc")
 
 
