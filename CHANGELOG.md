@@ -35,6 +35,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **Endurecimiento «SSH solo con llave»:** el archivo que escribe ahora también apaga `ChallengeResponseAuthentication`, el nombre que usan las versiones de OpenSSH anteriores a la 8.7 para el teclado interactivo. Para deshacerlo basta, como antes, con borrar ese archivo.
 
 ### Corregido
+- **CI de macOS: las pruebas del límite de SSH con ufw:** simulaban ufw sin indicar que corrían en Linux, y en macOS el código tomaba el camino de pf, como corresponde. Ahora se declaran de Linux; el camino de pf tiene sus propias pruebas.
 - **El README ya no promete que ningún aviso se repite en una hora:** ahora explica cómo se repite cada tipo de aviso, la cola en segundo plano y el tope en pantalla.
 - **El monitor, la CLI y el temporizador ya no se pisan la memoria de repetidos:** `dedupe.json` se escribe con un candado y fusionando con lo que hay en disco.
 - **La memoria de repetidos ya no se vacía con una avalancha:** al pasar de 5000 claves se tiraba la mitad más vieja, así que quien generara miles de avisos distintos hacía que un aviso real se repitiera. Ahora se tira primero lo vencido y, solo si hace falta, lo más viejo.
