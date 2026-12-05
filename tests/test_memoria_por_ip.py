@@ -5,7 +5,7 @@ import unittest
 import unittest.mock as m
 
 from helpers import Env
-from sentinel import authwatch, packets
+from sentinel import authwatch, packets, weblogs
 
 SSH = "Failed password for root from {ip} port 22 ssh2"
 
@@ -59,6 +59,26 @@ class AuthTests(unittest.TestCase):
         for i in range(50):
             self.w.handle("sshd", SSH.format(ip="203.0.113.7"), t=1000.0 + i)
         self.assertTrue(self.banner.ban.called)
+
+
+class WebTests(unittest.TestCase):
+    def setUp(self):
+        self.e = Env(extra="[weblog]\nmax_ips = 100")
+        self.w = weblogs.WebWatch(self.e.cfg, self.e.alerter, self.e.allow, m.Mock())
+
+    def tearDown(self):
+        self.e.close()
+
+    @staticmethod
+    def linea(ip):
+        return f'{ip} - - [01/Nov/2026:15:00:00 -0300] "GET /no-existe HTTP/1.1" 404 5 "-" "Mozilla/5.0"'
+
+    def test_tope_duro_y_vencimiento(self):
+        for i in range(500):
+            self.w.feed(self.linea(ip_n(i)), 1000.0 + i * 0.01)
+        self.assertLessEqual(len(self.w.hits), 100)
+        self.w.feed(self.linea("198.51.100.9"), 1000.0 + 2 * self.w.win)
+        self.assertEqual([k[0] for k in self.w.hits], ["198.51.100.9"])
 
 
 class DetectorTests(unittest.TestCase):

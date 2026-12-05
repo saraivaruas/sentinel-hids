@@ -108,6 +108,8 @@ refresh_seconds = 60
 ; Ojo: detrás de una CDN o un túnel, bloquear en el cortafuegos de este equipo no frena al visitante (no se conecta aquí); bloquéalo en la CDN.
 ; En nginx hay que agregar al final del formato:  "$http_x_forwarded_for"   (en Apache:  "%{X-Forwarded-For}i")
 ;proxies = 127.0.0.1, 173.245.48.0/20
+; Contadores por visitante que se recuerdan a la vez (lo vencido se olvida solo; pasado el tope, se descartan los más viejos):
+;max_ips = 20000
 
 [honeypot]
 ports = 2222,2323,3390,5900,60009

@@ -90,6 +90,8 @@ ban = yes
 ; proxies de confianza (IP o redes, separados por comas), p. ej. cloudflared o la CDN: de ellos se lee el visitante real en X-Forwarded-For. El propio equipo (127.0.0.1) siempre cuenta.
 ; Si declaras el proxy aquí, se bloquea al visitante real; el equipo (127.0.0.1) sin declarar solo avisa, porque su X-Forwarded-For lo puede escribir cualquiera del equipo. Los proxies nunca se bloquean. Para que el registro lo traiga en nginx: log_format ... '... "$http_user_agent" "$http_x_forwarded_for"'
 proxies =
+; contadores por visitante que se recuerdan a la vez (lo vencido se olvida solo; pasado el tope, se descartan los más viejos)
+max_ips = 20000
 window = 600
 scan_404 = 30
 login_fail = 15

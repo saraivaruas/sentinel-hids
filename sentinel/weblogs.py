@@ -11,6 +11,7 @@ import time
 import urllib.parse
 
 from . import core
+from .packets import podar
 
 # el usuario lo escribe quien se conecta y puede llevar espacios o corchetes, pero no comillas sin escapar (nginx y apache las escapan)
 LINE = re.compile(r'^(\S+) \S+ (?:""|(?:\\.|[^"\\])*?) \[[^\]]+\] "(\S+) (\S+)[^"]*" (\d{3}) \S+(?: "[^"]*" "([^"]*)"((?: "[^"]*")*))?')
@@ -134,6 +135,8 @@ class WebWatch:
         self.hits: dict[tuple, collections.deque] = collections.defaultdict(collections.deque)
         self.fired: dict[tuple, float] = {}
         self.pos: dict[str, tuple[int, int]] = {}
+        self.max_ips = max(100, g("max_ips", 20000))          # contadores (IP + clase de ataque) que se recuerdan a la vez; pasado esto se olvidan los más viejos
+        self._purga_t = 0.0
         self.proxies = []
         for x in core.csv(cfg.get("weblog", "proxies", fallback="")):
             try:
@@ -173,7 +176,16 @@ class WebWatch:
             out += glob.glob(pat)
         return sorted({p for p in out if os.path.isfile(p)})
 
+    def _purga(self, t: float) -> None:
+        """Cada minuto olvida los contadores cuya ventana ya venció (y, si hay más de `max_ips`, los más viejos): sin esto cada visitante se queda en memoria."""
+        if t - self._purga_t < 60 and len(self.hits) <= self.max_ips:
+            return
+        self._purga_t = t
+        podar(self.hits, lambda k, q: not q or t - q[-1] > (60 if k[1] == "web_404" else self.win), lambda q: q[-1] if q else 0, self.max_ips)
+        podar(self.fired, lambda k, ts: t - ts > self.win, lambda ts: ts, self.max_ips)
+
     def _count(self, ip: str, kind: str, t: float) -> int:
+        self._purga(t)
         q = self.hits[(ip, kind)]
         q.append(t)
         window = 60 if kind == "web_404" else self.win
