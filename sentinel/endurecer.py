@@ -551,7 +551,7 @@ def _ssh_llaves_estado(ctx: Contexto):
 
 
 def _ssh_llaves_cambios(ctx: Contexto):
-    return [Cambio("/etc/ssh/sshd_config.d/91-sentinel-solo-llaves.conf", "# Sentinel · SSH solo con llave (se puede borrar este archivo para deshacerlo)\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n")]
+    return [Cambio("/etc/ssh/sshd_config.d/91-sentinel-solo-llaves.conf", "# Sentinel · SSH solo con llave (se puede borrar este archivo para deshacerlo)\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nChallengeResponseAuthentication no\n")]      # el último es el nombre antiguo del anterior: OpenSSH previo a 8.7 lo lee como ajuste propio
 
 
 def _ssh_recargar(ctx: Contexto) -> list:
@@ -612,7 +612,7 @@ MEDIDAS = [
            nota="Si programas y depuras, dejarás de tener volcados para analizar."),
     Medida("auditoria-basica", "Auditoría: vigilar cuentas, sudo y SSH", "Agrega reglas a auditd para registrar cambios en usuarios, sudo, SSH y carga de módulos.",
            "Permite saber quién cambió qué si algo sale mal.", "bajo", "recomendado", _audit_estado, _audit_cambios, lambda ctx: [["augenrules", "--load"]]),
-    Medida("ssh-solo-llaves", "SSH: entrar solo con llave, sin contraseña", "Desactiva el ingreso por contraseña en SSH.",
+    Medida("ssh-solo-llaves", "SSH: entrar solo con llave, sin contraseña", "Desactiva el ingreso por contraseña en SSH, también el que pasa por PAM (teclado interactivo).",
            "Las contraseñas se prueban a la fuerza todo el día; una llave no.", "medio", "estricto", _ssh_llaves_estado, _ssh_llaves_cambios,
            _ssh_recargar, _sshd_comprobar, "Solo se aplica si ya hay una llave autorizada; así no te quedas sin acceso."),
 ]

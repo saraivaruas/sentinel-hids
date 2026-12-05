@@ -334,6 +334,20 @@ class SshTests(Base):
             self.escribir("/etc/ssh/sshd_config", conf)
             self.assertEqual(self.estado("ssh-solo-llaves").codigo, esperado, conf)
 
+    def test_al_endurecer_tambien_se_apaga_el_teclado_interactivo_y_se_puede_revertir(self):
+        self.servidor(); self.escribir("/etc/ssh/sshd_config", "UsePAM yes\nPasswordAuthentication yes\n"); self.escribir("/home/ana/.ssh/authorized_keys", "ssh-ed25519 " + "A" * 60 + " ana@pc\n")
+        r = en.aplicar([self.estado("ssh-solo-llaves")], self.ctx())
+        self.assertEqual(r["aplicadas"], ["ssh-solo-llaves"])
+        txt = self.leer("/etc/ssh/sshd_config.d/91-sentinel-solo-llaves.conf")
+        for linea in ("PasswordAuthentication no", "KbdInteractiveAuthentication no", "ChallengeResponseAuthentication no"):
+            self.assertIn(linea, txt)
+        self.assertIn(["sshd", "-t"], self.llamadas)
+        self.escribir("/etc/ssh/sshd_config", "Include /etc/ssh/sshd_config.d/*.conf\nUsePAM yes\nPasswordAuthentication yes\n")          # con el Include, el archivo de Sentinel manda
+        self.assertEqual(self.estado("ssh-solo-llaves").codigo, en.APLICADA)
+        self.assertEqual(en.revertir(ctx=self.ctx())["error"], "")
+        self.assertFalse(os.path.exists(os.path.join(self.raiz, "etc/ssh/sshd_config.d/91-sentinel-solo-llaves.conf")))
+        self.assertEqual(self.estado("ssh-solo-llaves").codigo, en.PENDIENTE)
+
     def test_con_pam_sin_llave_no_se_ofrece_apagar_las_contrasenas(self):
         self.servidor(); self.escribir("/etc/ssh/sshd_config", "PasswordAuthentication no\nUsePAM yes\n")
         self.assertEqual(self.estado("ssh-solo-llaves").codigo, en.BLOQUEADA)
