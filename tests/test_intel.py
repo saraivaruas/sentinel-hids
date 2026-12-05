@@ -206,12 +206,11 @@ class PacketTests(unittest.TestCase):
         finally:
             e.close()
 
-    def test_la_red_local_y_el_trafico_normal_no_se_cuentan(self):
+    def test_el_trafico_normal_no_se_cuenta(self):
         e, w, banner, it = self._watcher()
         try:
             t = time.time()
             for port in range(1, 40):
-                w.handle(packets.parse_frame(frame(src="192.168.1.50", dport=port)), t)          # red local: protegida
                 w.handle(packets.parse_frame(frame(src="203.0.113.7", flags=0x10, dport=port)), t)  # solo ACK: normal
             self.assertFalse(banner.ban.called); self.assertEqual(it.store.list_ips(), [])
             self.assertEqual(w.stats["interesantes"], 0)

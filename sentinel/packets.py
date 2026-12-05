@@ -5,6 +5,7 @@ de los paquetes, solo quién los mandó, a qué puerta, de qué clase y cuántos
 from __future__ import annotations
 
 import collections
+import ipaddress
 import json
 import os
 import socket
@@ -109,6 +110,18 @@ def bound_udp_ports(ttl: float = 5.0) -> set:
     return _bound["ports"]
 
 
+def no_dirigido(dst: str | None) -> bool:
+    """¿El paquete va a una dirección de difusión o multidifusión? No se dirige a este equipo, así que no puede ser un escaneo contra él."""
+    if not dst:
+        return False
+    if dst == "255.255.255.255":
+        return True
+    try:
+        return ipaddress.ip_address(dst.split("%")[0]).is_multicast
+    except ValueError:
+        return False
+
+
 class Detector:
     """Cuenta, por IP de origen y en ventanas de tiempo, qué paquetes manda y decide si es un escaneo o un ataque."""
 
@@ -186,8 +199,10 @@ class PacketWatcher:
         t = t or core.now()
         self.stats["vistos"] += 1
         ip = p["src"]
-        if ip in self.local or self.allow.ip_protected(ip):
-            return []
+        if ip in self.local:
+            return []        # paquetes del propio equipo (incluido loopback): sus conexiones y las de sus servicios no son un ataque
+        if self.allow.ip_protected(ip) and no_dirigido(p.get("dst")):
+            return []        # anuncios por difusión o multidifusión de la red local (mDNS, SSDP...): no van dirigidos a este equipo
         kind = interesting(p)
         if kind is None:
             return []
@@ -222,7 +237,7 @@ class PacketWatcher:
         except Exception:
             pass
         self.known.add(ip)
-        self.alerter.emit("high" if info["nivel"] == "alto" else "medium", "packets", f["kind"], f"{info['nombre']} desde {ip}{f' ({where})' if where else ''}: {f['detail']}", key=f"pkt:{f['kind']}:{ip}:{int(t // 600)}", ip=ip)
+        self.alerter.emit("high" if info["nivel"] == "alto" else "medium", "packets", f["kind"], f"{info['nombre']} desde {ip}{f' ({where})' if where else ''}: {f['detail']}{self.allow.nota_proteccion(ip)}", key=f"pkt:{f['kind']}:{ip}:{int(t // 600)}", ip=ip)
         if self.cfg.getboolean("packets", "ban", fallback=True):
             self.banner.ban(ip, f"{info['nombre'].lower()} ({f['detail']})")
 

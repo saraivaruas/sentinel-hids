@@ -578,6 +578,10 @@ class Allow:
             return True  # algo que no es una IP nunca se bloquea
         return any(a in n for n in self.nets if n.version == a.version)
 
+    def nota_proteccion(self, ip: str) -> str:
+        """Texto para los avisos: si la IP es de una red protegida se avisa igual, pero no se bloquea, y el usuario debe saberlo."""
+        return " (no se bloqueó: es de una red protegida)" if self.ip_protected(ip) else ""
+
     def path_ignored(self, path: str) -> bool:
         return any(fnmatch.fnmatch(path, p) for p in self.paths)
 
