@@ -614,6 +614,9 @@ def _vaciar_colas_al_salir() -> None:
 atexit.register(_vaciar_colas_al_salir)
 
 
+INTERVALOS_CRITICOS = (3600, 21600, 86400)      # una crítica que sigue igual: a la hora, a las 6 y después cada 24 horas
+
+
 class Alerter:
     """Registra cada evento (JSONL), lo manda al journal y, según su gravedad, al escritorio, al correo o a ntfy. Evita repetir el mismo aviso."""
 
@@ -654,11 +657,36 @@ class Alerter:
             # algo que sigue igual (un archivo cambiado, un puerto, un USB) se anota una vez y no se repite cada hora
             win = max(win, self.cfg.getint("ruido", "repetir_cada_horas", fallback=168) * 3600)
         prev = self.dedupe.get(ev.key)
-        if prev and ev.epoch - prev[0] < win and SEV[sev] < SEV["critical"]:
+        nivel, calladas = 0, 0
+        if SEV[sev] >= SEV["critical"]:
+            # lo crítico no se agrupa como repetido cada hora, pero tampoco se repite en cada pasada: mientras siga igual
+            # vuelve a avisar a la hora, a las 6 horas, a las 24 horas y después cada 24 horas, contando las veces que se calló
+            win = 172800
+            if prev and len(prev) > 2 and prev[2] > 0:          # (si antes era menos grave, que ahora sea crítica es una escalada: avisa)
+                nivel = prev[2]
+                visto = prev[3] if len(prev) > 3 else prev[0]
+                intervalo = INTERVALOS_CRITICOS[min(nivel - 1, len(INTERVALOS_CRITICOS) - 1)]
+                if ev.epoch - visto > 2 * intervalo:
+                    nivel = 0                                   # dejó de verse un buen rato: es otro episodio
+                elif ev.epoch - prev[0] < intervalo:
+                    prev[1] += 1
+                    if len(prev) > 3:
+                        prev[3] = ev.epoch
+                    self._save_dedupe()
+                    return None
+                else:
+                    calladas = max(0, prev[1] - 1)
+            nivel += 1
+            if calladas:
+                ev.msg += f" (se repitió {calladas} {'vez' if calladas == 1 else 'veces'} desde el último aviso)"
+                ev.data["repeticiones_calladas"] = calladas
+        elif prev and ev.epoch - prev[0] < win:
             prev[1] += 1
+            if len(prev) > 3:
+                prev[3] = ev.epoch
             self._save_dedupe()
             return None
-        self.dedupe[ev.key] = [ev.epoch, 1]
+        self.dedupe[ev.key] = [ev.epoch, 1, nivel, ev.epoch, win]
         self._prune()
         self._save_dedupe()
         self._write(ev)
