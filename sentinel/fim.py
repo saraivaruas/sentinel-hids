@@ -265,25 +265,36 @@ def es_de_sentinel(path: str) -> bool:
 
 
 def package_activity(window: int = 300, log: str = "/var/log/dpkg.log") -> bool:
-    """¿Se instaló o actualizó algún paquete hace poco? (para no alarmar por cambios normales de apt)"""
+    """¿Se instaló o actualizó algún paquete hace poco? Es solo una pista: cualquiera con permiso de administrador puede hacer `touch`
+    a ese registro, así que por sí sola NUNCA rebaja un aviso (ver `reclassify`: además el archivo debe coincidir con su paquete)."""
     try:
         return time.time() - os.path.getmtime(log) < window
     except OSError:
         return False
 
 
-def reclassify(path: str, kind: str, sev: str, detail: str, pkg: bool, sigs: list, pristine: bool = False) -> tuple[str, str]:
-    """Baja la gravedad de cambios que son esperables (la propia actualización de Sentinel, el firewall, apt) para que el informe solo muestre lo real."""
+def coincide_con_sentinel(path: str) -> bool:
+    """¿Es un archivo de Sentinel idéntico al que publica el paquete `sentinel` (`sentinel.md5sums`)? La configuración (/etc/sentinel)
+    nunca: la edita su dueño y es justo lo que un atacante querría cambiar."""
+    p = normalizar(path)
+    if not es_de_sentinel(p) or p == "/etc/sentinel" or p.startswith("/etc/sentinel/"):
+        return False
+    return pkgcheck.coincide_con_paquete(p, "sentinel")
+
+
+def reclassify(path: str, kind: str, sev: str, detail: str, pkg: bool, sigs: list, pristine: bool = False, de_sentinel: bool = False) -> tuple[str, str]:
+    """Baja la gravedad de cambios que son esperables (la propia actualización de Sentinel, el firewall, apt) para que el informe solo muestre lo real.
+
+    La actividad de paquetes (`pkg`) sola no baja nada: hace falta COMPROBAR que el archivo es el del paquete instalado (`pristine`, por
+    pkgcheck) o, en los de Sentinel, el de `sentinel.md5sums` (`de_sentinel`). Sin dpkg (Fedora, macOS, tarball) no se rebaja por esto."""
     if pristine and not sigs and kind in ("modified", "added"):
         return "info", detail + " — coincide con el archivo oficial del paquete (no hay nada raro)"
-    if pkg and not sigs and es_de_sentinel(path):
-        return "info", detail + " (actualización de Sentinel)"
+    if pkg and de_sentinel and not sigs and kind in ("modified", "added", "perm", "owner"):
+        return "info", detail + " (actualización de Sentinel: coincide con su paquete)"
     if kind in ("removed", "link", "type") and es_de_sentinel(path) and path.startswith("/etc/systemd/system/"):
         return "low", detail + " — copia antigua de un servicio de Sentinel; el paquete la reemplazó por la de /lib/systemd/system"
     if re.match(r"^/etc/ufw/user6?\.rules$", path) and kind == "modified" and not sigs:
         return "low", detail + " — las reglas del firewall cambiaron; el módulo Firewall avisa con detalle qué regla se agregó o quitó"
-    if pkg and not sigs and path.startswith(("/usr/", "/etc/", "/opt/", "/lib")) and kind in ("modified", "added", "perm") and sev in ("medium", "high"):
-        return "low", detail + " (durante una actualización de paquetes)"
     return sev, detail
 
 
@@ -425,7 +436,8 @@ class Fim:
                 elif f["kind"] == "added" and os.path.splitext(f["path"])[1].lstrip(".").lower() in self.exts:
                     sev = "high"; detail = "archivo ejecutable nuevo en carpeta web"
             pristine = f["kind"] in ("modified", "added") and not sigs and pkgcheck.is_pristine(f["path"])
-            sev, detail = reclassify(f["path"], f["kind"], sev, detail, pkg, sigs, pristine)
+            de_sentinel = pkg and not sigs and f["kind"] in ("modified", "added", "perm", "owner") and coincide_con_sentinel(f["path"])
+            sev, detail = reclassify(f["path"], f["kind"], sev, detail, pkg, sigs, pristine, de_sentinel)
             if f["path"] in mios and not sigs:
                 sev, detail = "info", detail + " (cambio hecho por Sentinel)"
             rutina = aceptar_rutina and not sigs and es_rutina(f["path"], f["kind"], f["sev"], pristine, pkg)
@@ -454,6 +466,7 @@ class Fim:
             avisos.append((f, sev, detail, sigs))
         for f, sev, detail, sigs in self._juntar(avisos):
             clave = f.get("sha") or hashlib.sha256(f["detail"].encode("utf-8", "surrogatepass")).hexdigest()[:12]
+            clave += "." + sev          # si el mismo cambio sube de gravedad (p. ej. se quitó una rebaja) es un aviso nuevo, no un repetido
             self.alerter.emit(sev, "fim", f["kind"], f"{f['path']}: {detail}", key=f"fim:{f['kind']}:{f['path']}:{clave}", path=f["path"], detail=detail, signatures=sigs)
         if aceptadas:
             lista = sorted(set(aceptadas))

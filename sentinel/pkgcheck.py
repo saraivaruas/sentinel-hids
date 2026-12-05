@@ -70,6 +70,35 @@ def paquete_instalado(testigo: str, info_dir: str = INFO_DIR) -> bool:
     return pertenece(testigo, info_dir)
 
 
+def _md5_de(path: str) -> str | None:
+    f = core.abrir_regular(path, seguir_enlaces=True)      # un tubo o un dispositivo con ese nombre no se lee
+    if f is None:
+        return None
+    try:
+        h = _md5()                                         # md5 solo porque es lo que publica dpkg; la comparación es con su lista oficial
+        with f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+    except OSError:
+        return None
+    return h.hexdigest()
+
+
+def coincide_con_paquete(path: str, paquete: str, info_dir: str = INFO_DIR) -> bool:
+    """¿Es exactamente el archivo que trae ESE paquete (su lista `<paquete>.md5sums`)? Sin lista, no: instalación por tarball, Fedora o macOS."""
+    idx: dict[str, str] = {}
+    try:
+        with open(os.path.join(info_dir, paquete + ".md5sums"), encoding="utf-8", errors="replace") as fh:
+            for ln in fh:
+                md5, _, rel = ln.rstrip("\n").partition("  ")
+                if rel:
+                    idx["/" + rel] = md5
+    except OSError:
+        return False
+    want = next((idx[c] for c in candidates(path) if c in idx), None)
+    return bool(want) and _md5_de(path) == want
+
+
 def is_pristine(path: str, info_dir: str = INFO_DIR) -> bool:
     if not path.startswith(ROOTS):
         return False
@@ -77,14 +106,4 @@ def is_pristine(path: str, info_dir: str = INFO_DIR) -> bool:
     want = next((idx[c] for c in candidates(path) if c in idx), None)
     if not want:
         return False
-    f = core.abrir_regular(path, seguir_enlaces=True)      # un tubo o un dispositivo con ese nombre no se lee
-    if f is None:
-        return False
-    try:
-        h = _md5()                                         # md5 solo porque es lo que publica dpkg; la comparación es con su lista oficial
-        with f:
-            for chunk in iter(lambda: f.read(1 << 20), b""):
-                h.update(chunk)
-    except OSError:
-        return False
-    return h.hexdigest() == want
+    return _md5_de(path) == want

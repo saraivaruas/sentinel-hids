@@ -93,11 +93,12 @@ class InformeTests(unittest.TestCase):
 
     def test_cambios_del_firewall_y_servicios_propios_no_son_alta(self):
         from sentinel import fim
-        r = lambda path, kind, sev="high", pkg=False, sigs=(): fim.reclassify(path, kind, sev, "x", pkg, list(sigs))[0]
+        r = lambda path, kind, sev="high", pkg=False, sigs=(), de_sentinel=False: fim.reclassify(path, kind, sev, "x", pkg, list(sigs), False, de_sentinel)[0]
         self.assertEqual(r("/etc/ufw/user.rules", "modified"), "low")
         self.assertEqual(r("/etc/systemd/system/sentinel-monitor.service", "removed"), "low")
         self.assertEqual(r("/etc/systemd/system/timers.target.wants/sentinel-scan.timer", "link"), "low")
-        self.assertEqual(r("/opt/sentinel/sentinel/core.py", "modified", pkg=True), "info")
+        self.assertEqual(r("/opt/sentinel/sentinel/core.py", "modified", pkg=True, de_sentinel=True), "info")
+        self.assertEqual(r("/opt/sentinel/sentinel/core.py", "modified", pkg=True), "high")         # solo la actividad de paquetes no basta: hay que comprobar el archivo
         # lo que sí debe seguir avisando
         self.assertEqual(r("/etc/ssh/sshd_config", "modified"), "high")
         self.assertEqual(r("/etc/systemd/system/backdoor.service", "added"), "high")
