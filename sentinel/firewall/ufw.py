@@ -8,6 +8,7 @@ import shutil
 from .. import core
 
 NAME = "ufw"
+ACTIVO = re.compile(r"^(status|estado):\s*(active|activo)$", re.I)          # inglés y español; «inactive»/«inactivo» no encajan
 RULE = re.compile(r"^\[\s*(\d+)\]\s+(.+?)\s{2,}(ALLOW|DENY|REJECT|LIMIT)(?: (IN|OUT|FWD))?\s+(.+?)(?:\s+#\s*(.*))?\s*$")
 
 
@@ -16,8 +17,9 @@ def available() -> bool:
 
 
 def active() -> bool:
+    """Solo la primera línea y exacta: «Status: inactive» contiene «active» y no por eso está encendido."""
     rc, out = core.run(["ufw", "status"])
-    return rc == 0 and "active" in out.lower().split("\n")[0] or "activo" in out.lower().split("\n")[0]
+    return rc == 0 and bool(ACTIVO.match(out.strip().split("\n")[0].strip()))
 
 
 PUERTOS = re.compile(r"^([\d,:]+)(?:/(tcp|udp))?$")
