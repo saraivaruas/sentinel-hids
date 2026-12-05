@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Agregado
+- **`sentinel baseline host --usb=NOMBRE` y `--modulo=NOMBRE`:** aceptan solo ese dispositivo o ese módulo, sin dar por buenos los demás puertos, USB y módulos.
 - **`sentinel baseline accept --solo RUTA…`:** acepta exactamente esas rutas, sin el contenido de las carpetas.
 - **Registros web detrás de un proxy o de cloudflared:** antes, detrás de un proxy local todo llegaba como 127.0.0.1 y no se avisaba nada, ni siquiera de ejecución remota de código. Si la línea viene de un proxy y trae X-Forwarded-For (en nginx, agregando `"$http_x_forwarded_for"` al final del formato), el aviso nombra al visitante real. Solo se bloquea al visitante si el proxy está declarado en la opción nueva `[weblog] proxies`. Un proxy nunca se bloquea, y un proxy local no declarado solo avisa, porque esa cabecera la puede escribir cualquiera del equipo.
 - **Escaneos IPv6 repartidos en una /64:** quien cambia de dirección en cada paquete dentro de su /64 ya no reparte el escaneo entre miles de contadores. Se suma por /64, el aviso nombra la red y se bloquean las direcciones vistas, hasta 16 por aviso.
