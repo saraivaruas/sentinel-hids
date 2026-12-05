@@ -14,6 +14,10 @@ import time
 from . import authwatch, core, endurecer, heartbeat, weblogs, firewall, fim, pin, honeypot, hostcheck, intel as intel_mod, packets, plataforma, update
 
 
+PROFUNDA_CADA = 86400        # una revisión profunda al día
+PROFUNDA_MARGEN = 600        # tras arrancar, una revisión profunda atrasada espera 10 min: deja pasar el arranque del equipo (discos, red, servicios) y aun así corre antes de que el portátil se apague
+PROFUNDA_REINTENTO = 3600    # si una revisión profunda falla, se reintenta en una hora
+
 class Monitor:
     def __init__(self, cfg=None):
         self.cfg = cfg or core.load_config()
@@ -252,9 +256,31 @@ class Monitor:
         if t - ult["fim"] >= 900:
             ult["fim"] = t
             self._paso("revisión de integridad", lambda: self.fim.scan())
-        if t - ult["deep"] >= 86400:
+        if t - ult["deep"] >= PROFUNDA_CADA:
             ult["deep"] = t
-            self._paso("revisión profunda", lambda: (self.fim.scan(deep=True), self.host.run(deep=True)), "medium", factor=3)   # la revisión profunda puede tardar mucho más
+            if self._paso("revisión profunda", lambda: (self.fim.scan(deep=True), self.host.run(deep=True)), "medium", factor=3):   # la revisión profunda puede tardar mucho más
+                self._guardar_profunda(core.now())        # la fecha se guarda solo cuando la revisión terminó
+            else:
+                ult["deep"] = t - PROFUNDA_CADA + PROFUNDA_REINTENTO      # falló: se reintenta en una hora, no en un día
+
+    @staticmethod
+    def _ruta_profunda() -> str:
+        return os.path.join(core.state_dir(), "ultima_revision_profunda.json")
+
+    def _guardar_profunda(self, t: float) -> None:
+        try:
+            core.atomic_write_json(self._ruta_profunda(), {"fin": t})
+        except OSError:
+            pass          # sin disco no se puede recordar: la próxima vez correrá antes de tiempo, que es lo seguro
+
+    def _primera_profunda(self, t: float) -> float:
+        """Valor inicial de `ult["deep"]` al arrancar. El monitor se reinicia al apagar, al actualizar y al cambiar un ajuste, así que
+        la fecha de la última revisión profunda se lee del disco. Si pasó más de un día (o nunca corrió, o la fecha es ilegible o del
+        futuro) se lanza `PROFUNDA_MARGEN` segundos después del arranque, para no sumar esa carga al inicio del equipo."""
+        ultima = (core.read_json(self._ruta_profunda(), {}) or {}).get("fin")
+        if not isinstance(ultima, (int, float)) or isinstance(ultima, bool) or ultima > t or t - ultima >= PROFUNDA_CADA:
+            return t + PROFUNDA_MARGEN - PROFUNDA_CADA
+        return float(ultima)
 
     def _buscar_actualizacion(self) -> None:
         u = update.check(self.cfg, force=True)
@@ -285,7 +311,7 @@ class Monitor:
         self.alerter.emit("info", "monitor", "inicio", f"Sentinel {core.VERSION} iniciado (vigilancia en vivo de archivos: {'sí' if live else 'no, revisión periódica'})", key=f"mon:start:{int(core.now())}")
         self._marcar("bucle")
         threading.Thread(target=self._vigilante_tiempo, daemon=True).start()
-        self._ult = {"host": 0.0, "fim": 0.0, "fw": 0.0, "deep": core.now()}
+        self._ult = {"host": 0.0, "fim": 0.0, "fw": 0.0, "deep": self._primera_profunda(core.now())}
         every = self.cfg.getint("hostcheck", "interval_seconds", fallback=300)
         while not self.stop.is_set():
             self._vuelta()
