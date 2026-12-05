@@ -783,7 +783,7 @@ class Fim:
         """Lo que vuelve a coincidir con la referencia (se deshizo o se aceptó) deja de contar como «ya avisado»: un cambio nuevo se avisa."""
         def sobra(clave: str) -> bool:
             partes = clave.split(":", 2)
-            return len(partes) == 3 and partes[0] == "fim" and partes[1] in CAMBIOS and partes[2].rsplit(":", 1)[0] in iguales
+            return len(partes) == 3 and partes[0] == "fim" and (partes[1] in CAMBIOS or partes[1] == "rafaga_alta") and partes[2].rsplit(":", 1)[0] in iguales
         self.alerter.olvidar(sobra)
         ruta = os.path.join(core.state_dir(), "rafagas.json")
         memoria = core.read_json(ruta, {}) or {}
@@ -801,12 +801,40 @@ class Fim:
             except OSError:
                 pass
 
+    def _juntar_altos(self, avisos: list) -> list:
+        """Una ráfaga de avisos ALTOS en la misma carpeta y la misma pasada (más de `agrupar_altos_desde`, por defecto 5: un chown -R sobre /etc/ssh,
+        una copia en /usr/local/bin) sale como un solo aviso con la lista de rutas, y no como decenas de avisos iguales. Lo crítico y las
+        puertas traseras nunca se agrupan. Devuelve los avisos que siguen uno por uno."""
+        tope = self.cfg.getint("ruido", "agrupar_altos_desde", fallback=5)
+        if tope <= 0:
+            return avisos
+        grupos: dict[str, list] = {}
+        for a in avisos:
+            if not a[3] and a[1] == "high":
+                grupos.setdefault(carpeta_de_rafaga(a[0]["path"]), []).append(a)
+        sueltos = [a for a in avisos if a[3] or a[1] != "high" or len(grupos[carpeta_de_rafaga(a[0]["path"])]) <= tope]
+        for carpeta, lista in grupos.items():
+            if len(lista) <= tope:
+                continue
+            rutas = sorted(a[0]["path"] for a in lista)
+            tipos = {}
+            for a in lista:
+                tipos[a[0]["kind"]] = tipos.get(a[0]["kind"], 0) + 1
+            nombre = {"owner": "de dueño", "perm": "de permisos", "added": "archivos nuevos", "modified": "de contenido", "removed": "eliminados", "type": "de tipo", "link": "de enlace"}
+            resumen = ", ".join(f"{n} {nombre.get(k, k)}" for k, n in sorted(tipos.items(), key=lambda kv: -kv[1]))
+            digest = hashlib.sha256("\n".join(f"{a[0]['path']}|{a[0].get('sha') or a[0]['detail']}" for a in sorted(lista, key=lambda a: a[0]["path"])).encode("utf-8", "surrogatepass")).hexdigest()[:12]
+            muestra = ", ".join(rutas[:5]) + (f" y {len(rutas) - 5} más" if len(rutas) > 5 else "")
+            self.alerter.emit("high", "fim", "rafaga_alta", f"{carpeta}: {len(lista)} cambios importantes en la misma revisión ({resumen}). Rutas: {muestra}. Revisa la lista completa antes de aceptarlos.",
+                              key=f"fim:rafaga_alta:{rutas[0]}:{digest}", path=carpeta, paths=rutas[:LISTA_RAFAGA], total=len(rutas))
+        return sueltos
+
     def _juntar(self, avisos: list) -> list:
         """Muchos archivos con el mismo cambio en la misma carpeta (un chown -R, una copia, una compilación) son un solo hecho:
-        se anota un resumen en vez de miles de avisos. Devuelve los que sí se avisan uno por uno. Nunca junta lo alto, lo
-        crítico ni las puertas traseras.
+        se anota un resumen en vez de miles de avisos. Devuelve los que sí se avisan uno por uno. Esto es para lo
+        bajo y medio: las ráfagas de lo alto se juntan aparte (`_juntar_altos`, con lista completa y tope más bajo); lo crítico y las puertas traseras nunca.
 
         Lo ya resumido no se repite, pero otra tanda (archivos o contenidos distintos) en la misma carpeta es un aviso nuevo."""
+        avisos = self._juntar_altos(avisos)
         tope = self.cfg.getint("ruido", "agrupar_desde", fallback=20)
         if tope <= 0:
             return avisos
