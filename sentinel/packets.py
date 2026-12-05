@@ -201,8 +201,10 @@ class PacketWatcher:
         ip = p["src"]
         if ip in self.local:
             return []        # paquetes del propio equipo (incluido loopback): sus conexiones y las de sus servicios no son un ataque
-        if self.allow.ip_protected(ip) and no_dirigido(p.get("dst")):
-            return []        # anuncios por difusión o multidifusión de la red local (mDNS, SSDP...): no van dirigidos a este equipo
+        if self.allow.ip_protected(ip) and (no_dirigido(p.get("dst")) or (self.local and p.get("dst") not in self.local)):
+            # de la red local solo cuenta lo que va a este equipo: no los anuncios por difusión (mDNS, SSDP, NetBIOS a x.x.x.255...)
+            # ni lo que solo pasa por aquí, como las conexiones de salida de los contenedores (Docker) o las máquinas virtuales
+            return []
         kind = interesting(p)
         if kind is None:
             return []
