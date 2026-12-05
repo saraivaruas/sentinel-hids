@@ -3,7 +3,8 @@
 Admite exactamente lo que usa Sentinel para publicar: clave pública v4 EdDSA (algoritmo 22) que firma con su clave principal, firma v4 de un archivo
 binario con SHA-256, SHA-384 o SHA-512, ambas en texto («armored»). Cualquier otra cosa se rechaza. La parte Ed25519 sigue el RFC 8032.
 
-El archivo de claves puede traer varias claves públicas (la vigente y la siguiente, en una transición) y el `.asc` varias firmas. Se acepta si al menos
+Las autofirmas de las claves se comprueban con la criptografía (como hace gpg al importar), y `continuidad` decide si una clave nueva puede sustituir
+a la instalada (solo si viene certificada por ella). El archivo de claves puede traer varias claves públicas (la vigente y la siguiente, en una transición) y el `.asc` varias firmas. Se acepta si al menos
 una firma verifica con una clave del archivo y NINGUNA firma hecha por una clave del archivo falla (alterada, hecha antes de existir la clave,
 caducada, con la clave revocada o caducada, o con un subpaquete crítico desconocido). Las firmas de claves que no están en el archivo se ignoran.
 Las claves de publicación no deben usar subclave de firma: no se admiten, solo firma la clave principal."""
@@ -191,31 +192,173 @@ def _clave(cuerpo: bytes) -> dict | None:
     if len(punto) != 33 or punto[0] != 0x40:
         return None
     huella = hashlib.sha1(b"\x99" + len(cuerpo).to_bytes(2, "big") + cuerpo).digest()
-    return {"publica": punto[1:], "huella": huella, "creada": int.from_bytes(cuerpo[1:5], "big"), "revocada": False, "ultima": -1, "caduca": 0}
+    return {"publica": punto[1:], "huella": huella, "creada": int.from_bytes(cuerpo[1:5], "big"), "revocada": False, "ultima": -1, "caduca": 0,
+            "cuerpo": cuerpo}
+
+
+def _firma_segura(cuerpo: bytes) -> dict | None:
+    """Como `_firma`, pero una firma que no se entiende (versión distinta, subpaquete crítico desconocido, cortada) simplemente no cuenta."""
+    try:
+        return _firma(cuerpo)
+    except (Invalido, IndexError, ValueError):
+        return None
+
+
+def _dato_clave(cuerpo: bytes) -> bytes:
+    return b"\x99" + len(cuerpo).to_bytes(2, "big") + cuerpo
+
+
+def _dato_usuario(uid: bytes) -> bytes:
+    return b"\xb4" + len(uid).to_bytes(4, "big") + uid
+
+
+def _es_de(emisor: bytes, huella: bytes) -> bool:
+    """¿El emisor que dice la firma (huella de 20 bytes o identificador de 8) es esta clave?"""
+    return (len(emisor) == 20 and emisor == huella) or (len(emisor) == 8 and emisor == huella[-8:])
+
+
+def _fecha_de(f: dict, tipo: int) -> int:
+    v = f["sub"].get(tipo, b"")
+    return int.from_bytes(v, "big") if len(v) == 4 else 0
+
+
+def _firma_buena(f: dict, publica: bytes, prefijo: bytes) -> bool:
+    """¿La firma `f` (v4, EdDSA, resumen admitido) verifica con la clave pública `publica` sobre `prefijo` (lo que firma: la clave, o la clave y el usuario)?"""
+    if f["algoritmo"] != EDDSA or f["hash"] not in HUELLAS_HASH:
+        return False
+    try:
+        cola = b"\x04\xff" + len(f["firmado"]).to_bytes(4, "big")
+        resumen = HUELLAS_HASH[f["hash"]](prefijo + f["firmado"] + cola).digest()
+        r, i = _mpi(f["resto"], 0)
+        s, _ = _mpi(f["resto"], i)
+    except (Invalido, IndexError, ValueError):
+        return False
+    if resumen[:2] != f["inicio"] or len(r) > 32 or len(s) > 32:
+        return False
+    return ed25519_valida(publica, resumen, r.rjust(32, b"\0") + s.rjust(32, b"\0"))
+
+
+def _agrupar(texto: bytes) -> list[dict]:
+    """Cada clave principal con sus firmas directas y sus usuarios (con las firmas de cada uno). Las subclaves, los atributos de usuario y sus firmas
+    no cuentan; los paquetes de confianza se ignoran."""
+    out, grupo, sitio = [], None, None
+    for tipo, cuerpo in paquetes(desarmar(texto)):
+        if tipo == 12:
+            continue
+        if tipo == 6:
+            k = _clave(cuerpo)
+            grupo = {"clave": k, "directas": [], "usuarios": []} if k else None
+            sitio = grupo["directas"] if grupo else None
+            if grupo:
+                out.append(grupo)
+        elif tipo == 13 and grupo:
+            grupo["usuarios"].append({"uid": cuerpo, "firmas": []})
+            sitio = grupo["usuarios"][-1]["firmas"]
+        elif tipo == 2:
+            f = _firma_segura(cuerpo) if sitio is not None else None
+            if f:
+                sitio.append(f)
+        else:                                         # subclave, atributo de usuario u otra cosa: lo que sigue no se toma
+            sitio = None
+    unidos = {}                                       # la misma clave dos veces en el archivo (como al importar): se juntan sus firmas
+    for g in out:
+        previo = unidos.setdefault(g["clave"]["huella"], g)
+        if previo is not g:
+            previo["directas"] += g["directas"]
+            for u in g["usuarios"]:
+                igual = next((x for x in previo["usuarios"] if x["uid"] == u["uid"]), None)
+                if igual:
+                    igual["firmas"] += u["firmas"]
+                else:
+                    previo["usuarios"].append(u)
+    return list(unidos.values())
+
+
+def _evaluar(g: dict) -> dict | None:
+    """Comprueba las autofirmas de una clave (como hace gpg al importarla). La clave, o None si ningún usuario tiene una autofirma válida."""
+    k = g["clave"]
+    base = _dato_clave(k["cuerpo"])
+
+    def propia(f: dict, prefijo: bytes) -> bool:
+        return ((not f["emisor"] or _es_de(f["emisor"], k["huella"])) and _fecha_de(f, 2) >= k["creada"] and _fecha_de(f, 2) > 0
+                and _firma_buena(f, k["publica"], prefijo))
+
+    vigentes, usuarios = [], []
+    for u in g["usuarios"]:
+        pref = base + _dato_usuario(u["uid"])
+        certs = [f for f in u["firmas"] if f["tipo"] in (0x10, 0x11, 0x12, 0x13) and propia(f, pref)]
+        anuladas = [_fecha_de(f, 2) for f in u["firmas"] if f["tipo"] == 0x30 and propia(f, pref)]
+        valido = bool(certs) and not (anuladas and max(anuladas) >= max(_fecha_de(f, 2) for f in certs))
+        usuarios.append({"uid": u["uid"], "firmas": u["firmas"], "valido": valido})
+        if valido:
+            vigentes += certs
+    if not vigentes:
+        return None
+    vigentes += [f for f in g["directas"] if f["tipo"] == 0x1F and propia(f, base)]
+    k = dict(k, usuarios=usuarios)
+    k["revocada"] = any(f["tipo"] == 0x20 and propia(f, base) for f in g["directas"])
+    for f in vigentes:
+        creada = _fecha_de(f, 2)
+        if creada >= k["ultima"]:                     # manda la autofirma válida más reciente
+            dura = _fecha_de(f, 9)
+            k.update(ultima=creada, caduca=k["creada"] + dura if dura else 0)
+    return k
 
 
 def claves(texto: bytes) -> list[dict]:
-    """Las claves principales del archivo, con su caducidad y revocación. El archivo es el que ya está instalado en el equipo: se confía en lo que dice."""
-    out, actual = [], None
-    for tipo, cuerpo in paquetes(desarmar(texto)):
-        if tipo == 6:
-            actual = _clave(cuerpo)
-            if actual:
-                out.append(actual)
-        elif tipo == 14:
-            actual = None                             # lo que sigue habla de una subclave
-        elif tipo == 2 and actual and cuerpo[:1] == b"\x04":
-            f = _firma(cuerpo)
-            if f["emisor"] and not actual["huella"].endswith(f["emisor"]):
-                continue                              # certificación de otra persona
-            if f["tipo"] == 0x20:
-                actual["revocada"] = True
-            elif f["tipo"] in (0x10, 0x11, 0x12, 0x13, 0x1F):
-                creada = int.from_bytes(f["sub"].get(2, b""), "big")
-                if creada >= actual["ultima"]:        # manda la autofirma más reciente
-                    dura = int.from_bytes(f["sub"].get(9, b""), "big")
-                    actual.update(ultima=creada, caduca=actual["creada"] + dura if dura else 0)
-    return out
+    """Las claves principales del archivo con su caducidad y revocación. Las autofirmas se comprueban con la criptografía, como hace gpg al importar:
+    una autofirma que no vale se ignora, y una clave sin ningún usuario con autofirma válida no cuenta. Cada clave trae también `usuarios`."""
+    return [k for k in (_evaluar(g) for g in _agrupar(texto)) if k]
+
+
+def _vigente(k: dict, ahora: float) -> bool:
+    return not k["revocada"] and not (k["caduca"] and k["caduca"] <= ahora)
+
+
+def _certifica(f: dict, certificador: dict, k: dict, u: dict, ahora: float) -> bool:
+    """¿`f` es una certificación vigente de `certificador` sobre el usuario `u` de la clave `k`, que nadie anuló?"""
+    if f["tipo"] not in (0x10, 0x11, 0x12, 0x13) or not f["emisor"] or not _es_de(f["emisor"], certificador["huella"]):
+        return False
+    creada, dura = _fecha_de(f, 2), _fecha_de(f, 3)
+    if not creada or creada < certificador["creada"] or creada < k["creada"] or creada > ahora or (dura and creada + dura <= ahora):
+        return False
+    prefijo = _dato_clave(k["cuerpo"]) + _dato_usuario(u["uid"])
+    if not _firma_buena(f, certificador["publica"], prefijo):
+        return False
+    for a in u["firmas"]:                             # la anulación (0x30) del mismo certificador, igual o más reciente, la deja sin efecto
+        if (a["tipo"] == 0x30 and a["emisor"] and _es_de(a["emisor"], certificador["huella"]) and _fecha_de(a, 2) >= creada
+                and _firma_buena(a, certificador["publica"], prefijo)):
+            return False
+    return True
+
+
+def continuidad(instalado: bytes, nuevo: bytes, ahora: float | None = None) -> tuple[bool, str]:
+    """(válida, motivo). ¿Puede un equipo que tiene el archivo de claves `instalado` aceptar `nuevo` como su archivo de claves?
+
+    Sí si `nuevo` trae al menos una clave vigente y cada clave suya que el equipo aún no conoce viene certificada (firma 0x10 a 0x13 sobre uno de sus
+    usuarios) por una clave vigente de `instalado`. Las claves que ya estaban pueden cambiar sus autofirmas (renovar la caducidad, revocarse) y se
+    pueden quitar claves. Así una publicación alterada no puede traer claves propias, pero la clave del autor puede rotarse."""
+    ahora = time.time() if ahora is None else ahora
+    try:
+        viejas = claves(instalado)
+    except (Invalido, IndexError, ValueError):
+        viejas = []
+    if not viejas:
+        return False, "la clave de firma instalada en este equipo no es válida"
+    try:
+        nuevas = claves(nuevo)
+    except (Invalido, IndexError, ValueError):
+        return False, "el archivo de claves de la versión nueva está dañado"
+    if not any(_vigente(k, ahora) for k in nuevas):
+        return False, "no trae ninguna clave de firma vigente (este equipo no podría comprobar más actualizaciones)"
+    certificadores = [k for k in viejas if _vigente(k, ahora)]
+    conocidas = {k["huella"] for k in viejas}
+    for k in nuevas:
+        if k["huella"] in conocidas:
+            continue
+        if not any(_certifica(f, c, k, u, ahora) for u in k["usuarios"] if u["valido"] for f in u["firmas"] for c in certificadores):
+            return False, f"trae una clave nueva ({k['huella'].hex().upper()}) que no viene certificada por ninguna clave vigente de este equipo"
+    return True, ""
 
 
 def verificar(datos: bytes, firma: bytes, clave: bytes, ahora: float | None = None) -> tuple[bool, str]:

@@ -283,14 +283,37 @@ def _paquete(etiqueta: int, cuerpo: bytes) -> bytes:
     return bytes([0xC0 | etiqueta]) + largo + cuerpo
 
 
+def _sub(tipo: int, contenido: bytes) -> bytes:
+    return bytes([len(contenido) + 1, tipo]) + contenido
+
+
+def _firma_v4(semilla: bytes, emisor: bytes, tipo: int, prefijo: bytes, creada: int, extra: bytes = b"", dura: int = 0, dura_clave: int = 0) -> bytes:
+    """El paquete de una firma v4 EdDSA/SHA-256 armada a mano sobre `prefijo` (lo que cubre según el tipo: la clave, o la clave y el usuario)."""
+    hashed = _sub(2, creada.to_bytes(4, "big")) + _sub(33, b"\x04" + emisor) + extra
+    hashed += (_sub(3, dura.to_bytes(4, "big")) if dura else b"") + (_sub(9, dura_clave.to_bytes(4, "big")) if dura_clave else b"")
+    firmado = bytes([4, tipo, 22, 8]) + len(hashed).to_bytes(2, "big") + hashed
+    resumen = hashlib.sha256(prefijo + firmado + b"\x04\xff" + len(firmado).to_bytes(4, "big")).digest()
+    _, crudo = _ed_firmar(semilla, resumen)
+    return _paquete(2, firmado + b"\x00\x00" + resumen[:2] + _mpi(crudo[:32]) + _mpi(crudo[32:]))
+
+
+def clave_a_mano(semilla: bytes, correo: str = "a@example.cl", creada: int = 1_700_000_000, **autofirma) -> dict:
+    """Una clave pública con un usuario y su autofirma, armada sin gpg. `autofirma` cambia cómo se firma el usuario (creada_firma, extra, dura_clave…)."""
+    publica, _ = _ed_firmar(semilla, b"")
+    cuerpo = b"\x04" + creada.to_bytes(4, "big") + bytes([22, len(openpgp.OID_ED25519)]) + openpgp.OID_ED25519 + _mpi(b"\x40" + publica)
+    huella = hashlib.sha1(b"\x99" + len(cuerpo).to_bytes(2, "big") + cuerpo).digest()
+    uid = f"Prueba <{correo}>".encode()
+    prefijo = openpgp._dato_clave(cuerpo) + openpgp._dato_usuario(uid)
+    firma = _firma_v4(semilla, huella, 0x13, prefijo, autofirma.pop("creada_firma", creada + 1), **autofirma)
+    return {"semilla": semilla, "huella": huella, "cuerpo": cuerpo, "uid": uid, "creada": creada,
+            "paquetes": _paquete(6, cuerpo) + _paquete(13, uid) + firma, "armada": armar(_paquete(6, cuerpo) + _paquete(13, uid) + firma)}
+
+
 class ClaveSinteticaTests(unittest.TestCase):
     """Claves y firmas OpenPGP armadas a mano (sin gpg): permiten fabricar casos que gpg no firmaría, como un subpaquete crítico desconocido."""
 
     def clave(self, semilla: bytes, creada: int = 1_700_000_000):
-        publica, _ = _ed_firmar(semilla, b"")
-        cuerpo = b"\x04" + creada.to_bytes(4, "big") + bytes([22, len(openpgp.OID_ED25519)]) + openpgp.OID_ED25519 + _mpi(b"\x40" + publica)
-        huella = hashlib.sha1(b"\x99" + len(cuerpo).to_bytes(2, "big") + cuerpo).digest()
-        return {"semilla": semilla, "huella": huella, "armada": armar(_paquete(6, cuerpo))}
+        return clave_a_mano(semilla, creada=creada)
 
     def firma(self, k, datos, creada=1_700_000_100, extra=b"", dura=0):
         def sub(t, c):
