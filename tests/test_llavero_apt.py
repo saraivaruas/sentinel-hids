@@ -3,6 +3,7 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -48,6 +49,7 @@ class LlaveroEnElDebTests(unittest.TestCase):
         self.assertNotIn("sentinel-archive-keyring.gpg", cont)
 
 
+@unittest.skipIf(sys.platform == "darwin", "el postinst solo corre en Debian y usa «stat -c» de GNU")
 class PostinstLlaveroTests(unittest.TestCase):
     """Ejecuta de verdad el bloque del postinst, con rutas temporales."""
 
