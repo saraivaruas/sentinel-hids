@@ -193,6 +193,13 @@ def _instalar(cfg, log, est: dict, run=None, dormir=time.sleep, reloj=time.time)
             if o == "mac" and not os.path.isfile(instalador[0]):
                 return False, f"La publicación {ver} todavía no trae el instalador de macOS. No se instaló nada."
             nuevo = d
+        from . import sigcheck
+        if sigcheck.policy(cfg) != "no":
+            est["etapa"] = "clave_nueva"
+            ok, why = revisar_claves_del_paquete(os.path.join(nuevo, "release-key.asc" if use_deb else os.path.join("packaging", "release-key.asc")), ver)
+            if not ok:
+                return False, why
+            log("Claves de firma del paquete revisadas ✔")
         est["etapa"] = "comprobacion"
         log("Probando el código nuevo con el Python de este equipo…")
         ok, why = comprobar_codigo(nuevo, ver)
@@ -238,6 +245,30 @@ def _instalar(cfg, log, est: dict, run=None, dormir=time.sleep, reloj=time.time)
         return False, f"No se pudo actualizar: {type(e).__name__}: {e}"
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _leer_clave(ruta: str) -> bytes:
+    with open(ruta, "rb") as f:
+        datos = f.read(1_000_001)
+    if len(datos) > 1_000_000:
+        raise OSError("el archivo de claves es demasiado grande")
+    return datos
+
+
+def revisar_claves_del_paquete(ruta_nueva: str, ver: str) -> tuple[bool, str]:
+    """Antes de instalar: ¿las claves de firma que trae el paquete las puede aceptar este equipo? Solo si las claves nuevas vienen certificadas por la
+    que ya está instalada (`openpgp.continuidad`). Así una publicación alterada no puede cambiar la clave en que confía el equipo."""
+    from . import openpgp, sigcheck
+    try:
+        if not os.path.isfile(ruta_nueva):
+            motivo = "el paquete no trae su archivo de claves de firma (release-key.asc) y, al instalarlo, borraría la que este equipo tiene"
+        else:
+            ok, motivo = openpgp.continuidad(_leer_clave(sigcheck.key_path()), _leer_clave(ruta_nueva))
+            if ok:
+                return True, ""
+    except OSError as e:
+        motivo = f"no se pudo leer el archivo de claves ({e.strerror or e})"
+    return False, f"La versión {ver} trae claves de firma que este equipo no puede aceptar: {motivo}. No se instaló nada."
 
 
 def _descargar_verificado(cfg, urls: dict, prefix: str, name: str, ver: str, tmp: str, est: dict, log, es_deb: bool) -> tuple[str | None, str]:
@@ -482,9 +513,9 @@ def _arranque_fallido(est: dict, camino, sin_camino: str, ver: str, why: str, ru
     return False, f"La versión {ver} no arrancó ({why}) y no se pudo volver a la {vieja}: {motivo}. El monitor puede estar detenido: revisa «sudo systemctl status sentinel-monitor»."
 
 
-ETAPAS = ("descarga", "clave", "firma", "huella", "paquete", "comprobacion", "instalacion", "arranque", "vuelta_atras", "listo")
+ETAPAS = ("descarga", "clave", "firma", "huella", "paquete", "clave_nueva", "comprobacion", "instalacion", "arranque", "vuelta_atras", "listo")
 ETAPA_TEXTO = {"descarga": "la descarga", "clave": "la clave de firma", "firma": "la comprobación de la firma", "huella": "la comprobación de la huella",
-               "paquete": "la revisión del paquete", "comprobacion": "la prueba del código nuevo", "instalacion": "la instalación",
+               "paquete": "la revisión del paquete", "clave_nueva": "la revisión de las claves de firma nuevas", "comprobacion": "la prueba del código nuevo", "instalacion": "la instalación",
                "arranque": "el arranque del monitor", "vuelta_atras": "la vuelta a la versión anterior"}
 
 
@@ -525,7 +556,7 @@ def _registrar(cfg, est: dict, ok: bool, msg: str, automatica: bool) -> None:
         pass
 
 
-GRAVEDAD = {"descarga": "low", "clave": "medium", "firma": "high", "huella": "high", "paquete": "high", "comprobacion": "high", "instalacion": "high", "arranque": "high"}
+GRAVEDAD = {"descarga": "low", "clave": "medium", "firma": "high", "huella": "high", "paquete": "high", "clave_nueva": "high", "comprobacion": "high", "instalacion": "high", "arranque": "high"}
 
 
 def _texto_aviso(reg: dict) -> str:
@@ -535,7 +566,7 @@ def _texto_aviso(reg: dict) -> str:
                 "revisa «sudo systemctl status sentinel-monitor» (o «sudo sentinel status») ahora.")
     if reg.get("vuelta_atras") == "hecha":
         return f"La actualización a la versión {hacia} no funcionó y Sentinel volvió solo a la versión anterior ({reg.get('desde')}). {motivo}"
-    if etapa in ("firma", "huella", "paquete"):
+    if etapa in ("firma", "huella", "paquete", "clave_nueva"):
         return (f"La actualización automática a la versión {hacia} falló al comprobar lo descargado: {motivo} No se instaló nada. "
                 "Puede ser una publicación alterada: revisa la publicación en GitHub antes de volver a intentarlo.")
     if etapa == "descarga":

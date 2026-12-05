@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import io
 import os
 import shutil
 import subprocess
+import tarfile
 import tempfile
 import unittest
 import unittest.mock as mock
@@ -471,7 +473,7 @@ class PoliticaDeFirmaEnLaActualizacionTests(unittest.TestCase):
         with mock.patch.object(core, "is_root", return_value=True), mock.patch.object(update, "check", return_value=self.info), mock.patch.object(update, "_get", side_effect=get), \
              mock.patch.object(update.shutil, "which", side_effect=lambda n: f"/usr/bin/{n}"), mock.patch.object(core, "run", return_value=(0, "Package: sentinel\nVersion: 2.2.0\n")), \
              mock.patch.object(subprocess, "run", apt), mock.patch.object(update, "comprobar_codigo", return_value=(True, "")), mock.patch.object(update, "preparar_vuelta", return_value=(None, "")), mock.patch.object(update, "_monitor_activo", return_value=None), \
-             mock.patch.object(sigcheck, "verify", return_value=(bool(firma_ok), "x")) as v:
+             mock.patch.object(update, "revisar_claves_del_paquete", return_value=(True, "")), mock.patch.object(sigcheck, "verify", return_value=(bool(firma_ok), "x")) as v:
             return update.install(self.e.cfg, log=lambda *a: None), apt, v
 
     def test_sin_clave_en_el_equipo_auto_y_yes_rechazan(self):
@@ -491,6 +493,96 @@ class PoliticaDeFirmaEnLaActualizacionTests(unittest.TestCase):
     def test_exigir_siempre_o_nunca(self):
         (ok, _), apt, _ = self.instalar(firma_ok=False, requiere="yes"); self.assertFalse(ok); self.assertFalse(apt.called)
         (ok, _), apt, _ = self.instalar(firma_ok=False, con_clave=True, requiere="no"); self.assertTrue(ok)
+
+
+class ClavesNuevasEnLaActualizacionTests(unittest.TestCase):
+    """Una actualización que trae una clave de firma nueva solo se instala si la clave instalada la certificó. Se prueba con el .deb y con el .tar.gz."""
+
+    def setUp(self):
+        self.e = Env(); self.addCleanup(self.e.close)
+        self.vieja, self.nueva = clave_a_mano(b"v" * 32, "vieja@example.cl"), clave_a_mano(b"n" * 32, "nueva@example.cl")
+        prefijo = openpgp._dato_clave(self.nueva["cuerpo"]) + openpgp._dato_usuario(self.nueva["uid"])
+        self.certificacion = _firma_v4(self.vieja["semilla"], self.vieja["huella"], 0x13, prefijo, self.nueva["creada"] + 50)
+        self.info = {"current": "2.1.0", "latest": "2.2.0", "available": True, "enabled": True}
+        self.e.cfg.set("update", "require_signature", "auto")
+        with open(os.environ["SENTINEL_RELEASE_KEY"], "wb") as f:
+            f.write(self.vieja["armada"])
+
+    def instalar(self, formato, clave_del_paquete, requiere="auto"):
+        """(resultado, instalador). `clave_del_paquete` son los bytes de release-key.asc que trae el paquete, o None si no lo trae."""
+        self.e.cfg.set("update", "require_signature", requiere)
+        base = "https://github.com/saraivaruas/sentinel-hids/releases/download/v2.2.0/"
+        if formato == "deb":
+            nombre, contenido = "sentinel_2.2.0_all.deb", b"deb-de-prueba"
+        else:
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w:gz") as t:
+                for n in ("install.sh",):
+                    i = tarfile.TarInfo("sentinel-2.2.0/" + n); i.size = 2; i.mode = 0o755; t.addfile(i, io.BytesIO(b"#!"))
+                if clave_del_paquete is not None:
+                    i = tarfile.TarInfo("sentinel-2.2.0/packaging/release-key.asc"); i.size = len(clave_del_paquete); t.addfile(i, io.BytesIO(clave_del_paquete))
+            nombre, contenido = "sentinel-2.2.0.tar.gz", buf.getvalue()
+        self.info["asset_urls"] = {n: base + n for n in (nombre, "SHA256SUMS", "SHA256SUMS.asc")}
+        sums = f"{hashlib.sha256(contenido).hexdigest()}  {nombre}\n".encode()
+        get = lambda url, t=8, limit=0: sums if url.endswith("SHA256SUMS") else b"firma" if url.endswith(".asc") else contenido
+
+        def correr(cmd, timeout=0):                      # «dpkg-deb -x» deja el paquete abierto con (o sin) su clave
+            if cmd[0] == "dpkg-deb" and cmd[1] == "-x":
+                if clave_del_paquete is not None:
+                    os.makedirs(os.path.join(cmd[3], "opt", "sentinel"))
+                    with open(os.path.join(cmd[3], "opt", "sentinel", "release-key.asc"), "wb") as f:
+                        f.write(clave_del_paquete)
+                else:
+                    os.makedirs(cmd[3])
+                return 0, ""
+            return 0, "Package: sentinel\nVersion: 2.2.0\n"
+        instalador = mock.Mock(return_value=mock.Mock(returncode=0, stdout="", stderr=""))
+        with mock.patch.object(core, "is_root", return_value=True), mock.patch.object(update, "check", return_value=self.info), mock.patch.object(update, "_get", side_effect=get), \
+             mock.patch.object(update, "origen", return_value=formato if formato == "deb" else "tarball"), mock.patch.object(update.plataforma, "ES_MAC", False), \
+             mock.patch.object(update.shutil, "which", side_effect=lambda n: f"/usr/bin/{n}"), mock.patch.object(core, "run", side_effect=correr), \
+             mock.patch.object(subprocess, "run", instalador), mock.patch.object(update, "comprobar_codigo", return_value=(True, "")), \
+             mock.patch.object(update, "preparar_vuelta", return_value=(None, "")), mock.patch.object(update, "_monitor_activo", return_value=None), \
+             mock.patch.object(sigcheck, "verify", return_value=(True, "firma verificada")):
+            return update.install(self.e.cfg, log=lambda *a: None), instalador
+
+    def para_cada_formato(self):
+        return ("deb", "tarball")
+
+    def test_etapas_y_textos(self):
+        self.assertLess(update.ETAPAS.index("paquete"), update.ETAPAS.index("clave_nueva")); self.assertLess(update.ETAPAS.index("clave_nueva"), update.ETAPAS.index("comprobacion"))
+        self.assertEqual(update.ETAPA_TEXTO["clave_nueva"], "la revisión de las claves de firma nuevas"); self.assertEqual(update.GRAVEDAD["clave_nueva"], "high")
+        self.assertIn("publicación alterada", update._texto_aviso({"etapa": "clave_nueva", "hacia": "2.2.0", "motivo": "x"}))
+
+    def test_clave_nueva_sin_certificar_detiene_la_instalacion(self):
+        for formato in self.para_cada_formato():
+            (ok, msg), instalador = self.instalar(formato, self.vieja["armada"] + self.nueva["armada"])
+            self.assertFalse(ok, formato); instalador.assert_not_called()
+            self.assertIn("La versión 2.2.0 trae claves de firma que este equipo no puede aceptar", msg); self.assertIn("no viene certificada", msg); self.assertIn("No se instaló nada.", msg)
+            self.assertEqual(update.ultimo()["etapa"], "clave_nueva", formato)
+
+    def test_clave_nueva_certificada_por_la_instalada_sigue_adelante(self):
+        for formato in self.para_cada_formato():
+            (ok, msg), instalador = self.instalar(formato, self.vieja["armada"] + armar(self.nueva["paquetes"] + self.certificacion))
+            self.assertTrue(ok, (formato, msg)); instalador.assert_called_once()
+
+    def test_la_misma_clave_o_una_renovada_pasa(self):
+        for formato in self.para_cada_formato():
+            (ok, msg), _ = self.instalar(formato, self.vieja["armada"]); self.assertTrue(ok, (formato, msg))
+
+    def test_paquete_sin_archivo_de_claves_se_detiene(self):
+        for formato in self.para_cada_formato():
+            (ok, msg), instalador = self.instalar(formato, None)
+            self.assertFalse(ok, formato); instalador.assert_not_called(); self.assertIn("release-key.asc", msg); self.assertEqual(update.ultimo()["etapa"], "clave_nueva")
+
+    def test_archivo_de_claves_danado_se_detiene(self):
+        for formato in self.para_cada_formato():
+            (ok, msg), instalador = self.instalar(formato, b"basura")
+            self.assertFalse(ok, formato); instalador.assert_not_called(); self.assertIn("dañado", msg)
+
+    def test_con_require_signature_no_las_claves_no_se_revisan(self):
+        for formato in self.para_cada_formato():
+            (ok, msg), instalador = self.instalar(formato, None, requiere="no")
+            self.assertTrue(ok, (formato, msg)); instalador.assert_called_once()
 
 
 if __name__ == "__main__":
