@@ -40,8 +40,16 @@ if command -v gpgv >/dev/null; then
 fi
 
 echo "== 2/3 Preparando la rama gh-pages en una carpeta temporal"
-git fetch --quiet "$ORIGEN" gh-pages 2>/dev/null && REMOTA=1 || REMOTA=0
+# ¿Existe gh-pages en el remoto? «ls-remote --exit-code» termina con 2 si la rama no está; cualquier otro error es de red o de acceso, y entonces no se
+# sigue: armar la rama desde cero solo acabaría en una subida rechazada y una rama local que estorba la próxima vez.
+if git ls-remote --exit-code --heads "$ORIGEN" gh-pages >/dev/null 2>&1; then REMOTA=1
+else
+  rc=$?
+  if [ "$rc" = 2 ]; then REMOTA=0
+  else echo "No pude consultar $ORIGEN (¿sin conexión o sin acceso?): no se publicó nada. Revisa la conexión y vuelve a intentarlo." >&2; exit 1; fi
+fi
 if [ "$REMOTA" = 1 ]; then
+  git fetch --quiet "$ORIGEN" gh-pages
   REMOTO="$(git rev-parse FETCH_HEAD)"
   if git rev-parse --verify --quiet refs/heads/gh-pages >/dev/null && ! git merge-base --is-ancestor refs/heads/gh-pages "$REMOTO"; then
     echo "La rama local gh-pages tiene commits que no están en $ORIGEN (¿una publicación anterior sin --subir?). Súbelos (git push $ORIGEN gh-pages) o bórrala (git branch -D gh-pages) y vuelve a intentarlo." >&2; exit 1

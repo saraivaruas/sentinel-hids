@@ -171,6 +171,12 @@ class PublicarAptTests(unittest.TestCase):
         for h in self.huellas:
             self.assertIn(h, leeme)
 
+    def test_sin_poder_consultar_el_remoto_no_arma_una_rama_nueva(self):
+        correr(["git", "-C", self.repo, "remote", "set-url", "origin", os.path.join(self.d, "no-existe.git")], env=self.env)   # como un fallo de red
+        r = self.publicar("--subir", self.huellas[0], ok=False)
+        self.assertNotEqual(r.returncode, 0); self.assertIn("conexión", r.stderr)
+        self.assertEqual(correr(["git", "-C", self.repo, "branch", "--list", "gh-pages"], env=self.env).stdout.strip(), "")   # no quedó una rama local que estorbe
+
     def test_una_huella_sin_clave_privada_no_firma(self):
         r = self.publicar("0" * 40, ok=False)
         self.assertNotEqual(r.returncode, 0); self.assertIn("clave privada", r.stderr)
