@@ -8,6 +8,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Monitor: busca shells inversas en cada revisión de procesos (cada 5 minutos por omisión), no solo en el informe del equipo unas veces al día. Un aviso alto por proceso; se apaga con `shell_reversa = no` en `[hostcheck]`. El informe del equipo en Linux y en macOS usa la misma comprobación.
 
 ### Cambiado
+- Procesos: un programa en marcha cuyo ejecutable fue borrado y que no pertenece a ningún paquete instalado (ni a snap o Flatpak; en macOS, fuera de las carpetas del sistema, las aplicaciones y Homebrew) ahora es un aviso alto, no un simple «conviene reiniciarlo». En macOS se nota que el ejecutable ya no está.
 - **Endurecimiento «SSH solo con llave»:** el archivo que escribe ahora también apaga `ChallengeResponseAuthentication`, el nombre que usan las versiones de OpenSSH anteriores a la 8.7 para el teclado interactivo. Para deshacerlo basta, como antes, con borrar ese archivo.
 
 ### Corregido
