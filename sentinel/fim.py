@@ -13,9 +13,11 @@ import time
 
 from . import core, excepciones, malware, pkgcheck, trabajo
 
-CRITICAL = [r"^/etc/(passwd|shadow|gshadow|group|sudoers)(\.|$)", r"^/etc/sudoers\.d/", r"/\.ssh/authorized_keys2?$", r"^/etc/ld\.so\.preload$", r"^/etc/pam\.d/", r"^/root/\.ssh/"]
+CRITICAL = [r"^/etc/(passwd|master\.passwd|shadow|gshadow|group|sudoers)(\.|$)", r"^/etc/sudoers\.d/", r"/\.ssh/authorized_keys2?$", r"^/etc/ld\.so\.preload$", r"^/etc/pam\.d/", r"^/root/\.ssh/"]
 HIGH = [r"^/etc/ssh/", r"^/usr/local/(s)?bin/", r"^/etc/systemd/system/", r"^/etc/cron", r"^/etc/rc\.local$", r"^/opt/sentinel", r"^/etc/profile", r"^/etc/environment$",
-        r"/\.(bashrc|profile|bash_profile|zshrc)$", r"/\.config/autostart/", r"^/etc/crowdsec/", r"^/etc/ufw/", r"^/etc/hosts$", r"^/etc/sentinel/", r"/\.ssh/"]
+        r"/\.(bashrc|profile|bash_profile|zshrc)$", r"/\.config/autostart/", r"^/etc/crowdsec/", r"^/etc/ufw/", r"^/etc/hosts$", r"^/etc/sentinel/", r"/\.ssh/",
+        # macOS (ya normalizadas sin /private): programas de arranque, tareas programadas y la llave del administrador
+        r"^/Library/Launch(Daemons|Agents)/", r"^/Users/[^/]+/Library/LaunchAgents/", r"^/var/at/tabs/", r"^/etc/periodic/", r"^/var/root/\.ssh/"]
 
 # Firmas de puertas traseras y shells inversas (patrones comunes, no exhaustivos).
 SIGNATURES = {
@@ -31,7 +33,16 @@ SIGNATURES = {
 }
 
 
+def normalizar(path: str) -> str:
+    """En macOS /etc, /var y /tmp son enlaces a /private/...: se quita ese prefijo para que /private/etc/sudoers valga como /etc/sudoers."""
+    for d in ("/private/etc", "/private/var", "/private/tmp"):
+        if path == d or path.startswith(d + "/"):
+            return path[len("/private"):]
+    return path
+
+
 def classify(path: str, www: list[str]) -> str:
+    path = normalizar(path)
     if any(re.search(p, path) for p in CRITICAL):
         return "critical"
     if any(re.search(p, path) for p in HIGH):
@@ -247,6 +258,7 @@ SELF_FILES = ("/usr/bin/sentinel", "/usr/local/bin/sentinel", "/usr/share/applic
 
 
 def es_de_sentinel(path: str) -> bool:
+    path = normalizar(path)
     if re.match(r"^/etc/systemd/system/[\w.-]+\.wants/sentinel-", path):       # enlaces que crea systemctl enable
         return True
     return any(path == d or path.startswith(d + "/") for d in SELF_DIRS) or path.startswith(SELF_FILES)
