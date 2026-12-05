@@ -1,18 +1,34 @@
-"""Lanzar a mano el flujo de paquetes no puede publicar el repositorio APT sin pedirlo."""
+"""Ninguna clave privada vive en GitHub: la CI no firma ni publica el repositorio APT, y el .pkg de Mac usa la clave pública versionada."""
+import glob
 import os
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+def _flujos():
+    for ruta in sorted(glob.glob(os.path.join(ROOT, ".github", "workflows", "*.yml"))):
+        with open(ruta, encoding="utf-8") as f:
+            yield os.path.basename(ruta), f.read()
+
+
 class FlujoPaquetesTests(unittest.TestCase):
-    def test_el_apt_solo_se_publica_con_una_version_o_pidiendolo(self):
-        with open(os.path.join(ROOT, ".github", "workflows", "paquetes.yml"), encoding="utf-8") as f:
-            texto = f.read()
-        trabajo = texto[texto.index("  repo-apt:"):]
-        condicion = next(ln.strip() for ln in trabajo.split("\n") if ln.strip().startswith("if:"))
-        self.assertEqual(condicion, "if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.publicar_apt)")
-        self.assertIn("default: false", texto[texto.index("publicar_apt:"):texto.index("permissions:")])
+    def test_ningun_flujo_usa_secretos_de_firma(self):
+        for nombre, texto in _flujos():
+            for prohibido in ("APT_GPG_PRIVATE_KEY", "APT_GPG_PASSPHRASE", "gpg --import", "gpg --batch --import", "export-secret-keys"):
+                self.assertNotIn(prohibido, texto, f"{nombre} usa {prohibido}")
+
+    def test_la_ci_no_publica_el_repositorio_apt(self):
+        for nombre, texto in _flujos():
+            self.assertNotIn("repo-apt", texto, nombre); self.assertNotIn("gh-pages", texto.replace("tools/publicar-apt.sh", ""), nombre)
+            self.assertNotIn("publicar_apt", texto, nombre); self.assertNotIn("contents: write", texto, nombre)
+
+    def test_el_pkg_de_mac_usa_la_clave_versionada(self):
+        flujos = dict(_flujos())
+        texto = flujos["paquetes.yml"]
+        trabajo = texto[texto.index("  pkg-mac:"):]
+        self.assertNotIn("download-artifact", trabajo); self.assertNotIn("secrets.", trabajo)
+        self.assertTrue(os.path.isfile(os.path.join(ROOT, "packaging", "release-key.asc")))
 
 
 if __name__ == "__main__":

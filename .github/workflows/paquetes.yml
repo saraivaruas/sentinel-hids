@@ -8,11 +8,6 @@ on:
   release:
     types: [published]
   workflow_dispatch:
-    inputs:
-      publicar_apt:
-        description: "Publicar también el repositorio APT (se hace solo al publicar una versión)"
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -131,41 +126,12 @@ jobs:
           manifest-path: packaging/flatpak/io.github.saraivaruas.sentinel.yml
           cache-key: flatpak-${{ github.sha }}-2
 
-  clave-publica:
-    name: Clave pública de las publicaciones
-    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-24.04
-    outputs:
-      hay: ${{ steps.clave.outputs.hay }}
-    steps:
-      - name: Exportarla del secreto
-        id: clave
-        env:
-          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
-        run: |
-          if [ -z "$APT_GPG_PRIVATE_KEY" ]; then echo "Sin secreto APT_GPG_PRIVATE_KEY no se genera el .pkg (ver packaging/PUBLICAR.md)"; exit 0; fi
-          mkdir -p ~/.gnupg && chmod 700 ~/.gnupg
-          echo "$APT_GPG_PRIVATE_KEY" | gpg --batch --import
-          HUELLA="$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr:/ {print $10; exit}')"
-          gpg --armor --export "$HUELLA" > release-key.asc
-          echo "hay=yes" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v7
-        if: steps.clave.outputs.hay == 'yes'
-        with:
-          name: clave-publica
-          path: release-key.asc
-
   pkg-mac:
-    name: Instalador .pkg de macOS (con la clave de firma)
-    needs: [clave-publica]
-    if: needs.clave-publica.outputs.hay == 'yes'
-    runs-on: macos-15                  # aquí solo llega la clave pública
+    name: Instalador .pkg de macOS (con la clave pública de las publicaciones)
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-15                  # la clave pública va versionada en git (packaging/release-key.asc); la CI no guarda ninguna clave privada
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v4
-        with:
-          name: clave-publica
-          path: packaging
       - name: Generar el .pkg (sin firma de Apple)
         run: ./packaging/macos/build-pkg.sh
       - uses: actions/upload-artifact@v7
@@ -174,44 +140,5 @@ jobs:
           path: dist/sentinel-*-macos.pkg
           if-no-files-found: error
 
-  repo-apt:
-    name: Repositorio APT firmado
-    # a mano solo si se pide: publicaría a quienes usan APT el código que haya en ese momento, aunque no se haya publicado
-    if: github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.publicar_apt)
-    needs: [deb]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-      - name: Comprobar que existe la clave de firma
-        id: clave
-        env:
-          K: ${{ secrets.APT_GPG_PRIVATE_KEY }}
-        run: |
-          if [ -n "$K" ]; then echo "hay=yes" >> "$GITHUB_OUTPUT"; else echo "Sin secreto APT_GPG_PRIVATE_KEY no se publica el repositorio (ver packaging/PUBLICAR.md)"; fi
-      - name: Construir y firmar
-        if: steps.clave.outputs.hay == 'yes'
-        env:
-          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
-          APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
-        run: |
-          sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends fakeroot dpkg-dev apt-utils
-          mkdir -p ~/.gnupg && chmod 700 ~/.gnupg
-          echo "$APT_GPG_PRIVATE_KEY" | gpg --batch --import
-          HUELLA="$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr:/ {print $10; exit}')"
-          gpg --armor --export "$HUELLA" > packaging/release-key.asc      # la clave pública no vive en git: sale del secreto y entra al .deb
-          ./packaging/build-deb.sh
-          echo "allow-loopback-pinentry" > ~/.gnupg/gpg-agent.conf; gpgconf --kill gpg-agent
-          printf '%s' "$APT_GPG_PASSPHRASE" > ~/.gnupg/pp; chmod 600 ~/.gnupg/pp
-          printf 'batch\npinentry-mode loopback\npassphrase-file %s/.gnupg/pp\n' "$HOME" > ~/.gnupg/gpg.conf
-          ./tools/crear-repo-apt.sh "$HUELLA" "$RUNNER_TEMP/apt"
-          rm -f ~/.gnupg/pp ~/.gnupg/gpg.conf
-      - name: Publicar en GitHub Pages
-        if: steps.clave.outputs.hay == 'yes'
-        run: |
-          git config user.name "sentinel-release"; git config user.email "noreply@users.noreply.github.com"
-          git fetch origin gh-pages 2>/dev/null && git checkout gh-pages || git checkout --orphan gh-pages
-          git rm -rf . >/dev/null 2>&1 || true
-          cp -a "$RUNNER_TEMP/apt" ./apt; touch .nojekyll; git add apt .nojekyll
-          git commit -m "Repositorio APT ${{ github.event.release.tag_name || github.sha }}" && git push origin gh-pages
+# El repositorio APT NO se firma ni se publica desde aquí: ninguna clave privada vive en GitHub. Lo hace el dueño en su equipo con
+# tools/publicar-apt.sh (ver packaging/PUBLICAR.md), igual que firma SHA256SUMS con packaging/make-release.sh.
