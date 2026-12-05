@@ -26,6 +26,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **Endurecimiento «SSH solo con llave»:** el archivo que escribe ahora también apaga `ChallengeResponseAuthentication`, el nombre que usan las versiones de OpenSSH anteriores a la 8.7 para el teclado interactivo. Para deshacerlo basta, como antes, con borrar ese archivo.
 
 ### Corregido
+- **Los registros web ya no acumulan memoria por cada visitante:** los contadores olvidan lo vencido y tienen un tope (`max_ips` en `[weblog]`, 20 000 por omisión).
 - **La vigilancia de accesos ya no acumula memoria por cada IP:** los contadores de intentos y de puertos olvidan lo vencido y tienen un tope (`max_ips` en `[auth]`, 20 000 por omisión). Con 200 000 IPs llegaban a unos 390 MB.
 - **La captura de paquetes ya no acumula memoria por cada origen:** olvida lo vencido y tiene un tope (`max_sources` en `[packets]`, 20 000 por omisión) que descarta lo más viejo.
 - **Registros web en formato `vhost_combined` de Apache:** las líneas con «sitio:puerto» antes de la IP se descartaban enteras. Ahora se analizan.
