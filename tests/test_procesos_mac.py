@@ -77,7 +77,10 @@ class RutaRealMac(unittest.TestCase):
             return p[len("/private"):] if p.startswith("/private/") else p
         real = procmac.ruta_real(os.getpid())
         self.assertIsNotNone(real)
-        self.assertEqual(quitar(os.path.realpath(real)), quitar(os.path.realpath(sys.executable)))
+        validas = {quitar(os.path.realpath(sys.executable))}
+        # el Python de python.org (Python.framework) arranca bin/python3.x, que ejecuta el programa de verdad dentro de Python.app
+        validas.add(quitar(os.path.realpath(os.path.join(sys.base_prefix, "Resources", "Python.app", "Contents", "MacOS", "Python"))))
+        self.assertIn(quitar(os.path.realpath(real)), validas)
 
 
 if __name__ == "__main__":
