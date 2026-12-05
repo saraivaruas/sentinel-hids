@@ -209,14 +209,21 @@ def _sentinel_bin() -> str:
     return shutil.which("sentinel") or "/usr/bin/sentinel"
 
 
-def confirm() -> list[str]:
-    """Los cambios probados se aceptan: se cancela la reversión automática."""
+def confirm(cfg=None) -> list[str]:
+    """Los cambios probados se aceptan: se cancela la reversión automática y se guardan las reglas (a prueba no se guardaron, y sin esto un reinicio las perdería)."""
     if plataforma.ES_MAC:
         return pf_mac.confirm()
     p = core.read_json(pending_path(), None)
     core.run(["systemctl", "stop", UNIT + ".timer"])
     forget_pending()
-    return ["Cambios confirmados: ya no se revertirán."] if p else ["No había cambios pendientes de confirmar."]
+    if not p:
+        return ["No había cambios pendientes de confirmar."]
+    log = ["Cambios confirmados: ya no se revertirán."]
+    be = pick(settings(cfg)["backend"])
+    guardado = be.save() if be else ""
+    if guardado:
+        log.append(guardado)
+    return log
 
 
 def restore(d: str | None = None, use_pending: bool = False, cfg=None) -> list[str]:

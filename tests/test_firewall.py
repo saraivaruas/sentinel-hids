@@ -414,6 +414,18 @@ udp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:*
                 self.assertIn("confirmados", firewall.confirm()[0])
             self.assertIn(["systemctl", "stop", "sentinel-fw-revert.timer"], calls); self.assertIsNone(firewall.pending())
 
+    def test_confirmar_guarda_las_reglas_para_que_sobrevivan_al_reinicio(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"SENTINEL_STATE": d}):
+            core.atomic_write_json(firewall.pending_path(), {"copy": d, "deadline": core.now() + 50, "seconds": 60})
+            be = mock.Mock(NAME="iptables"); be.save.return_value = "reglas guardadas para que sigan tras reiniciar"
+            with mock.patch.object(core, "run", return_value=(0, "")), mock.patch.object(firewall, "pick", return_value=be):
+                log = firewall.confirm()
+            be.save.assert_called_once_with()
+            self.assertIn("reglas guardadas para que sigan tras reiniciar", log)
+            with mock.patch.object(core, "run", return_value=(0, "")), mock.patch.object(firewall, "pick", return_value=be):
+                firewall.confirm()                                              # sin nada pendiente no se guarda de nuevo
+            be.save.assert_called_once_with()
+
     def test_restaurar_usa_la_copia_pendiente(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"SENTINEL_STATE": d}):
             c = os.path.join(d, "firewall-copia-1"); os.makedirs(c)

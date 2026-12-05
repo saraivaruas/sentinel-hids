@@ -724,7 +724,7 @@ def cmd_firewall(a) -> int:
             print("\nSolo es el plan. Para aplicarlo:  sudo sentinel firewall aplicar")
         return 0
     if a.accion == "confirmar":
-        print("\n".join(firewall.confirm())); firewall.save_snapshot(cfg) if core.is_root() else None; return 0
+        print("\n".join(firewall.confirm(cfg))); firewall.save_snapshot(cfg) if core.is_root() else None; return 0
     if a.accion == "restaurar":
         print("\n".join(firewall.restore(a.clave or None, use_pending=a.pendiente, cfg=cfg)))
         if core.is_root():
