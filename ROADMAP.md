@@ -35,7 +35,7 @@ Revisión completa del código en cuatro frentes: motor de detección, panel y l
 | B.3 | ⬜ | Más lugares de persistencia | Crontabs de usuarios, arranque de shells, systemd de usuario, autoarranque, udev, apt, módulos PAM y `.ssh` de cuentas de servicio; exclusiones web solo dentro de la web. |
 | B.4 | ⬜ | Shells inversas y procesos sospechosos en cada revisión | Llevar al monitor la comprobación que hoy solo hace el informe de equipo; programas borrados fuera de paquetes como altos. |
 | B.5 | ⬜ | Detectar también lo que viene de la red local | Las redes protegidas deciden solo si se bloquea, no si se avisa. |
-| B.6 | ⬜ | SSH con su configuración efectiva | Leer lo que realmente aplica `sshd` (`sshd -T`), incluidos keyboard-interactive y PAM, en la auditoría y en el endurecimiento. |
+| B.6 | 🟡 | SSH con su configuración efectiva | Leer lo que realmente aplica `sshd` (`sshd -T`), incluidos keyboard-interactive y PAM, en la auditoría y en el endurecimiento. Hecho y probado con simulaciones; falta comprobar `sshd -T` en un servidor real y los valores por defecto en un Mac. |
 | B.7 | ⬜ | Avisos que no tapan avisos | Envío en cola, sin frenar a los detectores; agrupar ráfagas de avisos altos; repetir lo crítico con intervalo creciente; tope de avisos en pantalla; rotación de registros por tamaño. |
 | B.8 | ⬜ | Referencia sin carreras | Candado y fusión al escribir; «Esto es normal» acepta solo lo listado; vigilancia en vivo sin falsas carpetas nuevas y con las raíces que aparecen después. |
 | B.9 | ⬜ | Rendimiento con referencias grandes | Índice en memoria por carpeta; una sola revisión completa programada; FSEvents en macOS en lugar del sondeo. |

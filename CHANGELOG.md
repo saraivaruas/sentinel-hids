@@ -4,6 +4,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+### Cambiado
+- **Endurecimiento «SSH solo con llave»:** el archivo que escribe ahora también apaga `ChallengeResponseAuthentication`, el nombre que usan las versiones de OpenSSH anteriores a la 8.7 para el teclado interactivo. Para deshacerlo basta, como antes, con borrar ese archivo.
+
 ### Corregido
 - **SSH: «ya exige llave» solo cuando de verdad no acepta contraseñas:** con `PasswordAuthentication no`, sshd sigue aceptando contraseñas por PAM si `KbdInteractiveAuthentication` y `UsePAM` están en yes, que es lo normal en macOS. La auditoría de Linux y de macOS y el endurecimiento ahora lo tienen en cuenta.
 - **La auditoría de SSH lee la configuración que de verdad aplica el servidor:** leía los archivos en el orden equivocado y sin seguir `Include`, así que un archivo como `50-cloud-init.conf` con `PasswordAuthentication yes` pasaba por «endurecido». Ahora usa `sshd -T` cuando se ejecuta como administrador y, si no, lee los archivos como lo hace sshd (gana el primer valor, sigue los `Include` y no cuenta los bloques `Match`), con los valores por defecto de sshd. Sin `PermitRootLogin` escrito vale el de sshd (`prohibit-password`), así que ya no se marca como «sin definir». Pruebas nuevas en `tests/test_ssh_efectivo.py`.
