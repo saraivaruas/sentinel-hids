@@ -444,8 +444,10 @@ class Revision:
         lineas = []
         for p in sorted(set(rutas)):
             try:
-                if os.path.isfile(p):
-                    lineas.append(hashlib.sha256(open(p, "rb").read()).hexdigest()[:12] + " " + p)
+                fh = core.abrir_regular(p, seguir_enlaces=True)
+                if fh is not None:
+                    with fh:
+                        lineas.append(hashlib.sha256(fh.read()).hexdigest()[:12] + " " + p)
             except OSError:
                 continue
         # con Sentinel encendido estos archivos ya los vigila su monitor de integridad: aquí es solo informativo

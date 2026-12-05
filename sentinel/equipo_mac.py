@@ -207,8 +207,9 @@ class RevisionMac(equipo.Revision):
         lineas = []
         for p in sorted(set(rutas)):
             try:
-                if os.path.isfile(p):
-                    with open(p, "rb") as fh:
+                fh = core.abrir_regular(p, seguir_enlaces=True)
+                if fh is not None:
+                    with fh:
                         lineas.append(hashlib.sha256(fh.read()).hexdigest()[:12] + " " + p)
             except OSError:
                 continue

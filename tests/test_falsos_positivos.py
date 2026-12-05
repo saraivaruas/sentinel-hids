@@ -117,13 +117,12 @@ class PkgcheckTests(unittest.TestCase):
         open(os.path.join(d, "status"), "w").write("x")
         datos = b"print('hola')\n"
         open(os.path.join(info, "sentinel.md5sums"), "w").write(f"{hashlib.md5(datos).hexdigest()}  opt/sentinel/sentinel/modulo.py\n")
-        real = open
-
-        def fake_open(path, *a, **k):
-            return __import__("io").BytesIO(datos) if path == "/opt/sentinel/sentinel/modulo.py" else real(path, *a, **k)
-        with mock.patch("builtins.open", side_effect=fake_open):
+        io = __import__("io")
+        def abrir(contenido):
+            return lambda path, *a, **k: io.BytesIO(contenido) if path == "/opt/sentinel/sentinel/modulo.py" else None
+        with mock.patch.object(core, "abrir_regular", side_effect=abrir(datos)):
             self.assertTrue(pkgcheck.is_pristine("/opt/sentinel/sentinel/modulo.py", info))
-        with mock.patch("builtins.open", side_effect=lambda p, *a, **k: __import__("io").BytesIO(b"MODIFICADO") if p == "/opt/sentinel/sentinel/modulo.py" else real(p, *a, **k)):
+        with mock.patch.object(core, "abrir_regular", side_effect=abrir(b"MODIFICADO")):
             self.assertFalse(pkgcheck.is_pristine("/opt/sentinel/sentinel/modulo.py", info))      # si alguien lo tocó, el aviso se mantiene
 
 

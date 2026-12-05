@@ -49,27 +49,43 @@ def expand(paths: list[str]) -> list[str]:
     return sorted(set(out))
 
 
+def _tipo(st: os.stat_result) -> str:
+    """f archivo regular, d carpeta, l enlace, p tubo (FIFO), s socket, c dispositivo de caracteres, b de bloques, o otro."""
+    m = st.st_mode
+    for ok, t in ((stat.S_ISREG, "f"), (stat.S_ISDIR, "d"), (stat.S_ISLNK, "l"), (stat.S_ISFIFO, "p"), (stat.S_ISSOCK, "s"), (stat.S_ISCHR, "c"), (stat.S_ISBLK, "b")):
+        if ok(m):
+            return t
+    return "o"
+
+
+NOMBRE_TIPO = {"f": "archivo", "d": "carpeta", "l": "enlace", "p": "tubo (FIFO)", "s": "socket", "c": "dispositivo de caracteres", "b": "dispositivo de bloques", "o": "archivo especial"}
+
+
 def _entry(path: str, st: os.stat_result, hash_max: int, old: dict | None, rehash: bool) -> dict:
-    e = {"mode": stat.S_IMODE(st.st_mode), "uid": st.st_uid, "gid": st.st_gid, "size": st.st_size, "mtime": st.st_mtime_ns, "ino": st.st_ino, "type": "d" if stat.S_ISDIR(st.st_mode) else "l" if stat.S_ISLNK(st.st_mode) else "f"}
+    e = {"mode": stat.S_IMODE(st.st_mode), "uid": st.st_uid, "gid": st.st_gid, "size": st.st_size, "mtime": st.st_mtime_ns, "ino": st.st_ino, "type": _tipo(st)}
     if e["type"] == "l":
         try:
             e["link"] = os.readlink(path)
         except OSError:
             pass
     elif e["type"] == "f":
-        if st.st_size > hash_max:
+        if st.st_size > hash_max or hash_max <= 0:
             e["sha"] = "(grande)"
         elif old and not rehash and old.get("sha") and (old.get("size"), old.get("mtime"), old.get("ino")) == (e["size"], e["mtime"], e["ino"]):
             e["sha"] = old["sha"]
         else:
             h = hashlib.sha256()
-            try:
-                with open(path, "rb") as f:
-                    for blk in iter(lambda: f.read(1 << 20), b""):
-                        h.update(blk)
-                e["sha"] = h.hexdigest()
-            except OSError:
+            f = core.abrir_regular(path, st)         # solo archivos regulares: un tubo o un dispositivo no se abre ni se lee
+            if f is None:
                 e["sha"] = "(ilegible)"
+            else:
+                try:
+                    with f:
+                        for blk in iter(lambda: f.read(1 << 20), b""):
+                            h.update(blk)
+                    e["sha"] = h.hexdigest()
+                except OSError:
+                    e["sha"] = "(ilegible)"
     return e
 
 
@@ -174,7 +190,7 @@ def diff(old: dict, new: dict, www: list[str] | None = None) -> list[dict]:
         o, n = old.get(p), new.get(p)
         sev = classify(p, www)
         if o is None:
-            d = "archivo nuevo" if n["type"] == "f" else "carpeta nueva" if n["type"] == "d" else "enlace nuevo"
+            d = {"f": "archivo nuevo", "d": "carpeta nueva", "l": "enlace nuevo"}.get(n["type"]) or f"{NOMBRE_TIPO.get(n['type'], 'archivo especial')} nuevo"
             if n["mode"] & 0o6000 and n["type"] == "f":
                 out.append({"kind": "setuid", "path": p, "sev": "critical", "detail": f"archivo nuevo con permiso SUID/SGID ({oct(n['mode'])})"})
             elif n["type"] != "d":
@@ -207,12 +223,17 @@ def scan_content(path: str, exts: list[str], limit: int = 2_000_000, cfg=None) -
     """Busca firmas de puertas traseras en un archivo de aplicación web."""
     if os.path.splitext(path)[1].lstrip(".").lower() not in exts:
         return []
+    f = core.abrir_regular(path, seguir_enlaces=True)       # un enlace a un archivo regular se revisa; a un tubo o a /dev/zero, no
+    if f is None:
+        return []
     try:
-        if os.path.getsize(path) > limit:
-            return []
-        with open(path, "rb") as f:
-            data = f.read()
+        with f:
+            if os.fstat(f.fileno()).st_size > limit:
+                return []
+            data = f.read(limit + 1)                         # nunca más del tope, aunque el tamaño declarado mienta
     except OSError:
+        return []
+    if len(data) > limit:
         return []
     from . import webshell
     found = webshell.analyze(data)
@@ -268,12 +289,18 @@ def cache_verificada(path: str, dueno: int = 0) -> bool:
         st = os.lstat(path)
         if not stat.S_ISREG(st.st_mode) or st.st_uid != dueno or st.st_mode & 0o022 or st.st_size > 8_000_000:
             return False
-        with open(path, "rb") as fh:
-            datos = fh.read()
+        fh = core.abrir_regular(path, st)
+        if fh is None:
+            return False
+        with fh:
+            datos = fh.read(st.st_size + 1)
         if datos[:4] != importlib.util.MAGIC_NUMBER:
             return False
-        with open(fuente, "rb") as fh:
-            codigo = compile(fh.read(), fuente, "exec", dont_inherit=True, optimize=0)
+        fh = core.abrir_regular(fuente, seguir_enlaces=True)
+        if fh is None:
+            return False
+        with fh:
+            codigo = compile(fh.read(8_000_000), fuente, "exec", dont_inherit=True, optimize=0)
         return marshal.loads(datos[16:]) == codigo
     except (OSError, ValueError, EOFError, TypeError, SyntaxError):
         return False

@@ -8,6 +8,8 @@ import glob
 import hashlib
 import os
 
+from . import core
+
 INFO_DIR = "/var/lib/dpkg/info"
 ROOTS = ("/usr/", "/lib/", "/lib64/", "/bin/", "/sbin/", "/opt/sentinel/")
 _cache: dict = {"stamp": None, "idx": {}}
@@ -75,9 +77,12 @@ def is_pristine(path: str, info_dir: str = INFO_DIR) -> bool:
     want = next((idx[c] for c in candidates(path) if c in idx), None)
     if not want:
         return False
+    f = core.abrir_regular(path, seguir_enlaces=True)      # un tubo o un dispositivo con ese nombre no se lee
+    if f is None:
+        return False
     try:
         h = _md5()                                         # md5 solo porque es lo que publica dpkg; la comparación es con su lista oficial
-        with open(path, "rb") as f:
+        with f:
             for chunk in iter(lambda: f.read(1 << 20), b""):
                 h.update(chunk)
     except OSError:

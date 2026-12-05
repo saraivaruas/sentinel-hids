@@ -15,6 +15,7 @@ import os
 import pwd
 import re
 import shutil
+import stat
 import subprocess
 import threading
 import time
@@ -425,6 +426,46 @@ def recorrer(raiz: str):
             continue
         yield actual, dirs, files
         pila += [p for p in (os.path.join(actual, d) for d in reversed(dirs)) if not os.path.islink(p)]
+
+
+def abrir_regular(path: str, st=None, seguir_enlaces: bool = False):
+    """Abre para leer SOLO un archivo regular; si es otra cosa (tubo, socket, dispositivo, carpeta) o no se puede, devuelve None.
+
+    Un tubo con nombre (FIFO) cuelga para siempre un `open()` normal y un enlace a /dev/zero llena la memoria con un `read()`; cualquiera
+    puede crearlos en una carpeta suya vigilada. Por eso se comprueba el tipo ANTES de abrir y otra vez con `fstat` sobre lo ya abierto
+    (O_NONBLOCK evita que un tubo que se coló entre ambos pasos bloquee, y O_NOFOLLOW que un enlace se cuele después).
+
+    `st`: el `lstat` ya hecho; el archivo abierto debe ser el mismo (inodo y dispositivo). `seguir_enlaces`: acepta un enlace que lleva a un archivo regular."""
+    try:
+        previo = st if st is not None else (os.stat(path) if seguir_enlaces else os.lstat(path))
+        if not stat.S_ISREG(previo.st_mode):
+            return None
+        marcas = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOCTTY", 0)
+        if not seguir_enlaces:
+            marcas |= getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(path, marcas)
+    except OSError:
+        return None
+    try:
+        abierto = os.fstat(fd)
+        if not stat.S_ISREG(abierto.st_mode) or (st is not None and (abierto.st_ino, abierto.st_dev) != (st.st_ino, st.st_dev)):
+            os.close(fd)
+            return None
+        return os.fdopen(fd, "rb")
+    except OSError:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        return None
+
+
+def es_regular(path: str) -> bool:
+    """¿Es un archivo regular (o un enlace que lleva a uno)? Los tubos, sockets y dispositivos no se leen nunca."""
+    try:
+        return stat.S_ISREG(os.stat(path).st_mode)
+    except OSError:
+        return False
 
 
 def texto_json(obj) -> str:
