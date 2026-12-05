@@ -156,11 +156,16 @@ class SinProcTests(unittest.TestCase):
             self.assertEqual(hostcheck.hidden_pids(), [])
 
 
+PYTHON_DE_PAQUETE = {"/usr/bin/python3.10": "0" * 32}
+
+
 class DisfracesTests(unittest.TestCase):
     """Ponerse un nombre conocido no puede bastar para que un proceso pase inadvertido."""
 
     def escanear(self, comm, exe, dice_ser_sentinel=True):
-        with mock.patch.object(hostcheck.plataforma, "tiene_proc", return_value=True), mock.patch.object(hostcheck, "_procesos_proc", return_value=[("4242", comm, exe, lambda: dice_ser_sentinel)]):
+        # el Python de estas pruebas es el de un paquete instalado: no depende de la versión de Python del equipo que las corre
+        with mock.patch.object(hostcheck.plataforma, "tiene_proc", return_value=True), mock.patch.object(hostcheck, "_procesos_proc", return_value=[("4242", comm, exe, lambda: dice_ser_sentinel)]), \
+             mock.patch.object(hostcheck.pkgcheck, "index", return_value=PYTHON_DE_PAQUETE):
             return [(p["sev"], p["kind"]) for p in hostcheck.proc_scan(["/tmp", "/dev/shm"], ["xmrig"], set())]
 
     def test_llamarse_sentinel_no_esconde_un_programa_peligroso(self):
