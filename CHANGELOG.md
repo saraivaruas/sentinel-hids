@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Agregado
+- **La captura detecta la evasión por fragmentos (`nmap -f`):** los fragmentos IPv4 e IPv6 diminutos ya no se pierden. Suman al escaneo de puertos de su origen y, si son muchos (`fragment_count` en `[packets]`, 20 por omisión), avisan como evasión del cortafuegos. Los fragmentos normales de respuestas grandes no cuentan.
 - **La captura de paquetes sigue las cabeceras de extensión de IPv6:** un escaneo escondido detrás de cabeceras salto a salto, de enrutamiento, de opciones de destino o AH ya no pasa sin verse. Un paquete armado con una cadena demasiado larga se descarta.
 - **Persistencia también en Fedora y con zsh:** se vigilan los módulos PAM de `/usr/lib64/security` (crítico, como en Debian) y los perfiles globales `/etc/bashrc`, `/etc/zsh/`, `/etc/zshrc`, `/etc/zshenv`, `/etc/zprofile` y `/etc/zlogin`.
 - **Los lugares de persistencia nuevos entran a la referencia sin avisos falsos:** en un equipo que ya tenía Sentinel, la primera revisión tras actualizar toma los archivos de esos lugares como punto de partida (con un solo aviso informativo) en vez de avisar de cada uno como archivo nuevo. Desde la siguiente revisión, cualquier cambio se avisa.
