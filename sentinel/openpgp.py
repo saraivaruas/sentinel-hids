@@ -1,7 +1,12 @@
 """Comprueba firmas OpenPGP separadas hechas con claves Ed25519, sin `gpg` (macOS no lo trae). Solo verifica: no firma ni maneja claves secretas.
 
 Admite exactamente lo que usa Sentinel para publicar: clave pública v4 EdDSA (algoritmo 22) que firma con su clave principal, firma v4 de un archivo
-binario con SHA-256, SHA-384 o SHA-512, ambas en texto («armored»). Cualquier otra cosa se rechaza. La parte Ed25519 sigue el RFC 8032."""
+binario con SHA-256, SHA-384 o SHA-512, ambas en texto («armored»). Cualquier otra cosa se rechaza. La parte Ed25519 sigue el RFC 8032.
+
+El archivo de claves puede traer varias claves públicas (la vigente y la siguiente, en una transición) y el `.asc` varias firmas. Se acepta si al menos
+una firma verifica con una clave del archivo y NINGUNA firma hecha por una clave del archivo falla (alterada, hecha antes de existir la clave,
+caducada, con la clave revocada o caducada, o con un subpaquete crítico desconocido). Las firmas de claves que no están en el archivo se ignoran.
+Las claves de publicación no deben usar subclave de firma: no se admiten, solo firma la clave principal."""
 from __future__ import annotations
 
 import base64
@@ -74,6 +79,8 @@ def ed25519_valida(publica: bytes, mensaje: bytes, firma: bytes) -> bool:
 OID_ED25519 = bytes.fromhex("2b06010401da470f01")
 HUELLAS_HASH = {8: hashlib.sha256, 9: hashlib.sha384, 10: hashlib.sha512}
 EDDSA = 22
+# Tipos de subpaquete que se entienden (RFC 4880 y 9580). Uno CRÍTICO (bit 0x80) de otro tipo hace inválida la firma, como en gpg.
+SUBPAQUETES_CONOCIDOS = frozenset((2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 16, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39))
 
 
 class Invalido(ValueError):
@@ -137,7 +144,7 @@ def paquetes(datos: bytes):
         i += n
 
 
-def _subpaquetes(datos: bytes) -> dict:
+def _subpaquetes(datos: bytes, criticos: bool = False) -> dict:
     out, i = {}, 0
     while i < len(datos):
         n = datos[i]; i += 1
@@ -148,6 +155,8 @@ def _subpaquetes(datos: bytes) -> dict:
         cuerpo = _tomar(datos, i, n); i += n
         if not cuerpo:
             raise Invalido("subpaquete vacío")
+        if criticos and cuerpo[0] & 0x80 and cuerpo[0] & 0x7F not in SUBPAQUETES_CONOCIDOS:
+            raise Invalido("subpaquete crítico desconocido")
         out.setdefault(cuerpo[0] & 0x7F, cuerpo[1:])
     return out
 
@@ -162,7 +171,7 @@ def _firma(cuerpo: bytes) -> dict:
     if _tomar(cuerpo, 0, 6)[0] != 4:
         raise Invalido("versión de firma no admitida")
     fin = 6 + int.from_bytes(cuerpo[4:6], "big")
-    firmados = _subpaquetes(_tomar(cuerpo, 6, fin - 6))
+    firmados = _subpaquetes(_tomar(cuerpo, 6, fin - 6), criticos=True)
     n = int.from_bytes(_tomar(cuerpo, fin, 2), "big")
     libres = _subpaquetes(_tomar(cuerpo, fin + 2, n))
     i = fin + 2 + n
@@ -210,8 +219,10 @@ def claves(texto: bytes) -> list[dict]:
 
 
 def verificar(datos: bytes, firma: bytes, clave: bytes, ahora: float | None = None) -> tuple[bool, str]:
-    """(válida, motivo). Válida solo si una clave vigente de `clave` firmó exactamente `datos`."""
+    """(válida, motivo). Válida si al menos una firma de `firma` es de una clave vigente de `clave` (que puede traer varias) y verifica `datos`
+    exactamente, y ninguna firma hecha por una clave de `clave` falla. Las firmas de claves que no están en `clave` se ignoran."""
     ahora = time.time() if ahora is None else ahora
+    valida = False
     try:
         disponibles = claves(clave)
         if not disponibles:
@@ -222,21 +233,29 @@ def verificar(datos: bytes, firma: bytes, clave: bytes, ahora: float | None = No
             f = _firma(cuerpo)
             if f["tipo"] != 0 or f["algoritmo"] != EDDSA or f["hash"] not in HUELLAS_HASH:
                 continue
+            duenas = [k for k in disponibles if f["emisor"] and k["huella"].endswith(f["emisor"])]
+            if not duenas:
+                continue                                  # firma de una clave que no está en el archivo: ni cuenta ni estorba
             creada = int.from_bytes(f["sub"].get(2, b""), "big")
             dura = int.from_bytes(f["sub"].get(3, b""), "big")
             if not creada or (dura and creada + dura <= ahora):
-                continue
+                return False, "una de las firmas está caducada o sin fecha"
             cola = b"\x04\xff" + len(f["firmado"]).to_bytes(4, "big")
             resumen = HUELLAS_HASH[f["hash"]](datos + f["firmado"] + cola).digest()
             r, i = _mpi(f["resto"], 0)
             s, _ = _mpi(f["resto"], i)
             if resumen[:2] != f["inicio"] or len(r) > 32 or len(s) > 32:
-                continue
-            for k in disponibles:
+                return False, "la firma NO es válida o no es de la clave de Sentinel"
+            for k in duenas:
                 if k["revocada"] or (k["caduca"] and k["caduca"] <= ahora):
-                    continue
-                if ed25519_valida(k["publica"], resumen, r.rjust(32, b"\0") + s.rjust(32, b"\0")):
-                    return True, "firma verificada"
+                    return False, "la clave que hizo una de las firmas está revocada o caducada"
+                if creada < k["creada"]:
+                    return False, "una firma es anterior a la creación de su clave"
+                if not ed25519_valida(k["publica"], resumen, r.rjust(32, b"\0") + s.rjust(32, b"\0")):
+                    return False, "la firma NO es válida o no es de la clave de Sentinel"
+            valida = True
     except (Invalido, IndexError, ValueError):
         return False, "la firma o la clave están dañadas"
+    if valida:
+        return True, "firma verificada"
     return False, "la firma NO es válida o no es de la clave de Sentinel"

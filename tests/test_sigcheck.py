@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import os
 import shutil
 import subprocess
@@ -156,6 +157,177 @@ class VerificadorPropioContraGpgTests(unittest.TestCase):
             certificado = f.read().replace(":-----BEGIN", "-----BEGIN")
         gpg(otro, "--import", data=certificado[certificado.index("-----BEGIN"):].encode())
         self.assertFalse(openpgp.verificar(SUMS, firma, gpg(otro, "--armor", "--export", fpr).stdout)[0])
+
+
+def _gpg_dos_firmas(home, fprs, data):
+    """Una sola firma «armored» con los paquetes de las dos claves (gpg --detach-sign -u A -u B)."""
+    args = ["--pinentry-mode", "loopback", "--passphrase", "", "--armor", "--detach-sign"]
+    for f in fprs:
+        args += ["--local-user", f]
+    return gpg(home, *args, data=data).stdout
+
+
+@unittest.skipUnless(shutil.which("gpg"), "falta gpg")
+class VariasClavesYFirmasTests(unittest.TestCase):
+    """Transición de clave: el archivo puede traer la vieja y la nueva, y el .asc una o las dos firmas. gpg (Linux) y openpgp.py (Mac) deben coincidir."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.d = tempfile.mkdtemp()
+        cls.h, cls.hx = os.path.join(cls.d, "dueno"), os.path.join(cls.d, "ajeno")
+        os.makedirs(cls.h); os.makedirs(cls.hx)
+        cls.vieja, cls.pub_vieja = nueva_clave(cls.h, "vieja@example.cl")
+        cls.nueva, cls.pub_nueva = nueva_clave(cls.h, "nueva@example.cl")           # las dos claves privadas en el equipo del dueño
+        cls.ajena, cls.pub_ajena = nueva_clave(cls.hx, "ajeno@example.cl")
+        cls.pub_ambas = cls.pub_vieja + cls.pub_nueva
+        cls.sig_vieja, cls.sig_nueva = firmar(cls.h, cls.vieja, SUMS), firmar(cls.h, cls.nueva, SUMS)
+        cls.sig_ambas = _gpg_dos_firmas(cls.h, (cls.vieja, cls.nueva), SUMS)
+        cls.sig_ajena = firmar(cls.hx, cls.ajena, SUMS)
+
+    @classmethod
+    def tearDownClass(cls):
+        for h in (cls.h, cls.hx):
+            subprocess.run(["gpgconf", "--homedir", h, "--kill", "all"], capture_output=True)
+        shutil.rmtree(cls.d, ignore_errors=True)
+
+    def veredictos(self, datos, firma, publica):
+        """(gpg, openpgp) para la misma firma y el mismo archivo de claves."""
+        ruta = os.path.join(self.d, "claves.asc"); open(ruta, "wb").write(publica)
+        return sigcheck.verify(datos, firma, ruta)[0], openpgp.verificar(datos, firma, publica)[0]
+
+    def aceptan(self, datos, firma, publica):
+        self.assertEqual(self.veredictos(datos, firma, publica), (True, True))
+
+    def rechazan(self, datos, firma, publica):
+        self.assertEqual(self.veredictos(datos, firma, publica), (False, False))
+
+    def test_la_firma_vieja_sola_y_la_nueva_sola_valen_con_el_archivo_de_las_dos(self):
+        self.aceptan(SUMS, self.sig_vieja, self.pub_ambas)
+        self.aceptan(SUMS, self.sig_nueva, self.pub_ambas)
+
+    def test_ambas_firmas_valen_con_el_archivo_de_las_dos(self):
+        self.aceptan(SUMS, self.sig_ambas, self.pub_ambas)
+        self.aceptan(SUMS, self.sig_vieja + self.sig_nueva, self.pub_ambas)        # también como dos bloques seguidos
+
+    def test_ambas_firmas_valen_con_un_archivo_que_solo_trae_una(self):
+        """Un equipo que aún no conoce la clave nueva (o ya no la vieja) acepta igual la publicación firmada con las dos."""
+        for firma in (self.sig_ambas, self.sig_vieja + self.sig_nueva):
+            self.aceptan(SUMS, firma, self.pub_vieja)
+            self.aceptan(SUMS, firma, self.pub_nueva)
+
+    def test_la_firma_de_una_clave_que_no_esta_en_el_archivo_no_vale(self):
+        self.rechazan(SUMS, self.sig_nueva, self.pub_vieja)
+        self.rechazan(SUMS, self.sig_vieja, self.pub_nueva)
+        self.rechazan(SUMS, self.sig_ajena, self.pub_ambas)
+        self.rechazan(SUMS, self.sig_ajena, self.pub_vieja)
+
+    def test_una_firma_ajena_no_ayuda_ni_estorba(self):
+        self.aceptan(SUMS, self.sig_vieja + self.sig_ajena, self.pub_vieja)
+        self.rechazan(SUMS, self.sig_ajena + self.sig_ajena, self.pub_vieja)
+
+    def test_firma_o_datos_alterados_no_valen(self):
+        for firma in (self.sig_vieja, self.sig_nueva, self.sig_ambas):
+            self.rechazan(SUMS + b"x", firma, self.pub_ambas)
+        binario = bytearray(openpgp.desarmar(self.sig_vieja))
+        binario[-5] ^= 0x01                                                         # un bit de la firma
+        self.rechazan(SUMS, armar(bytes(binario)), self.pub_ambas)
+
+    def test_una_firma_mala_de_una_clave_conocida_invalida_aunque_otra_sea_buena(self):
+        mala = firmar(self.h, self.nueva, SUMS + b"otro contenido")                 # firma bien, pero otro archivo: para SUMS es una firma falsa
+        self.rechazan(SUMS, self.sig_vieja + mala, self.pub_ambas)
+        self.rechazan(SUMS, mala + self.sig_vieja, self.pub_ambas)
+        self.aceptan(SUMS, self.sig_vieja + mala, self.pub_vieja)                   # si la clave de la mala no está en el archivo, ni se mira
+
+    def test_archivo_de_claves_sin_claves_no_acepta_nada(self):
+        self.rechazan(SUMS, self.sig_vieja, b"")
+        self.rechazan(SUMS, self.sig_vieja, armar(b"\x00" * 10))
+
+    def test_gpg_acepta_si_una_clave_es_desconocida_aunque_termine_con_error(self):
+        """gpg termina con código distinto de 0 cuando una de las firmas es de una clave que no conoce; aun así la publicación vale."""
+        ruta = os.path.join(self.d, "solo-vieja.asc"); open(ruta, "wb").write(self.pub_vieja)
+        self.assertTrue(sigcheck.verify(SUMS, self.sig_ambas, ruta)[0])
+
+    def test_una_subclave_no_cuenta_como_clave_de_publicacion(self):
+        """Las claves de publicación no deben usar subclave de firma: de un archivo, solo se toman las claves principales."""
+        gpg(self.h, "--pinentry-mode", "loopback", "--passphrase", "", "--quick-add-key", self.vieja, "ed25519", "sign", "1d")
+        publica = gpg(self.h, "--armor", "--export", self.vieja).stdout
+        ruta = os.path.join(self.d, "con-subclave.asc"); open(ruta, "wb").write(publica)
+        self.assertEqual(sigcheck.fingerprints(ruta), {self.vieja})
+
+
+def _punto_codificado(p) -> bytes:
+    zi = pow(p[2], openpgp.P - 2, openpgp.P)
+    x, y = p[0] * zi % openpgp.P, p[1] * zi % openpgp.P
+    return (y | (x & 1) << 255).to_bytes(32, "little")
+
+
+def _ed_firmar(semilla: bytes, mensaje: bytes) -> tuple[bytes, bytes]:
+    """(clave pública, firma) Ed25519 según el RFC 8032, para fabricar claves y firmas de prueba sin gpg."""
+    h = hashlib.sha512(semilla).digest()
+    a = (int.from_bytes(h[:32], "little") & ((1 << 254) - 8)) | (1 << 254)
+    publica = _punto_codificado(openpgp._multiplicar(a, openpgp.BASE))
+    r = int.from_bytes(hashlib.sha512(h[32:] + mensaje).digest(), "little") % openpgp.L
+    R = _punto_codificado(openpgp._multiplicar(r, openpgp.BASE))
+    k = int.from_bytes(hashlib.sha512(R + publica + mensaje).digest(), "little") % openpgp.L
+    return publica, R + ((r + k * a) % openpgp.L).to_bytes(32, "little")
+
+
+def _mpi(crudo: bytes) -> bytes:
+    n = int.from_bytes(crudo, "big")
+    return n.bit_length().to_bytes(2, "big") + n.to_bytes((n.bit_length() + 7) // 8, "big")
+
+
+def _paquete(etiqueta: int, cuerpo: bytes) -> bytes:
+    n = len(cuerpo)
+    largo = bytes([n]) if n < 192 else bytes([192 + ((n - 192) >> 8), (n - 192) & 255])
+    return bytes([0xC0 | etiqueta]) + largo + cuerpo
+
+
+class ClaveSinteticaTests(unittest.TestCase):
+    """Claves y firmas OpenPGP armadas a mano (sin gpg): permiten fabricar casos que gpg no firmaría, como un subpaquete crítico desconocido."""
+
+    def clave(self, semilla: bytes, creada: int = 1_700_000_000):
+        publica, _ = _ed_firmar(semilla, b"")
+        cuerpo = b"\x04" + creada.to_bytes(4, "big") + bytes([22, len(openpgp.OID_ED25519)]) + openpgp.OID_ED25519 + _mpi(b"\x40" + publica)
+        huella = hashlib.sha1(b"\x99" + len(cuerpo).to_bytes(2, "big") + cuerpo).digest()
+        return {"semilla": semilla, "huella": huella, "armada": armar(_paquete(6, cuerpo))}
+
+    def firma(self, k, datos, creada=1_700_000_100, extra=b"", dura=0):
+        def sub(t, c):
+            return bytes([len(c) + 1, t]) + c
+        hashed = sub(2, creada.to_bytes(4, "big")) + sub(33, b"\x04" + k["huella"]) + extra + (sub(3, dura.to_bytes(4, "big")) if dura else b"")
+        firmado = b"\x04\x00\x16\x08" + len(hashed).to_bytes(2, "big") + hashed
+        resumen = hashlib.sha256(datos + firmado + b"\x04\xff" + len(firmado).to_bytes(4, "big")).digest()
+        _, crudo = _ed_firmar(k["semilla"], resumen)
+        return armar(_paquete(2, firmado + b"\x00\x00" + resumen[:2] + _mpi(crudo[:32]) + _mpi(crudo[32:])))
+
+    def setUp(self):
+        self.a, self.b = self.clave(b"a" * 32), self.clave(b"b" * 32, creada=1_700_000_050)
+
+    def test_el_armado_a_mano_es_valido(self):
+        self.assertTrue(openpgp.verificar(SUMS, self.firma(self.a, SUMS), self.a["armada"])[0])
+        self.assertFalse(openpgp.verificar(SUMS + b"x", self.firma(self.a, SUMS), self.a["armada"])[0])
+
+    def test_varias_claves_y_firmas(self):
+        ambas = self.a["armada"] + self.b["armada"]
+        fa, fb = self.firma(self.a, SUMS), self.firma(self.b, SUMS)
+        for firma, archivo in ((fa, ambas), (fb, ambas), (fa + fb, ambas), (fa + fb, self.a["armada"]), (fa + fb, self.b["armada"])):
+            self.assertTrue(openpgp.verificar(SUMS, firma, archivo)[0])
+        self.assertFalse(openpgp.verificar(SUMS, fb, self.a["armada"])[0])
+
+    def test_un_subpaquete_critico_desconocido_invalida_la_firma(self):
+        self.assertFalse(openpgp.verificar(SUMS, self.firma(self.a, SUMS, extra=bytes([2, 0x80 | 99, 0])), self.a["armada"])[0])
+        self.assertTrue(openpgp.verificar(SUMS, self.firma(self.a, SUMS, extra=bytes([2, 99, 0])), self.a["armada"])[0])           # no crítico: se ignora
+        self.assertTrue(openpgp.verificar(SUMS, self.firma(self.a, SUMS, extra=bytes([2, 0x80 | 7, 0])), self.a["armada"])[0])     # crítico pero conocido (revocable)
+
+    def test_firma_anterior_a_la_creacion_de_la_clave(self):
+        self.assertFalse(openpgp.verificar(SUMS, self.firma(self.a, SUMS, creada=1_600_000_000), self.a["armada"])[0])
+        self.assertTrue(openpgp.verificar(SUMS, self.firma(self.a, SUMS, creada=1_700_000_000), self.a["armada"])[0])
+
+    def test_firma_caducada(self):
+        f = self.firma(self.a, SUMS, dura=1000)
+        self.assertTrue(openpgp.verificar(SUMS, f, self.a["armada"], ahora=1_700_000_500)[0])
+        self.assertFalse(openpgp.verificar(SUMS, f, self.a["armada"], ahora=1_700_002_000)[0])
 
 
 class PoliticaDeFirmaEnLaActualizacionTests(unittest.TestCase):

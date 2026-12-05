@@ -26,15 +26,24 @@ def _gpg(home: str, *args: str, data: bytes | None = None) -> subprocess.Complet
 
 
 def fingerprints(key_file: str) -> set[str]:
-    """Huellas de las claves que trae el archivo (solo lectura, sin instalarlas)."""
+    """Huellas de las claves PRINCIPALES que trae el archivo (solo lectura, sin instalarlas). Las subclaves no cuentan."""
     with tempfile.TemporaryDirectory() as home:
         os.chmod(home, 0o700)
         r = _gpg(home, "--with-colons", "--import-options", "show-only", "--import", key_file)
-    return {ln.split(":")[9] for ln in r.stdout.decode("utf-8", "replace").splitlines() if ln.startswith("fpr:")}
+    out, esperando = set(), False
+    for ln in r.stdout.decode("utf-8", "replace").splitlines():
+        if ln.startswith(("pub:", "sec:")):
+            esperando = True                                      # el «fpr:» que sigue es el de la clave principal
+        elif ln.startswith(("sub:", "ssb:")):
+            esperando = False
+        elif ln.startswith("fpr:") and esperando:
+            out.add(ln.split(":")[9]); esperando = False
+    return out
 
 
 def verify(sums: bytes, sig: bytes, key_file: str | None = None) -> tuple[bool, str]:
-    """(válida, motivo). Válida solo si la firma es correcta y la hizo una de las claves de `key_file`."""
+    """(válida, motivo). Válida si al menos una firma de `sig` es correcta y la hizo una de las claves de `key_file` (puede traer varias) y ninguna
+    firma de esas claves falla. Las firmas de claves ajenas al archivo se ignoran."""
     key_file = key_file or key_path()
     if not os.path.exists(key_file):
         return False, "este equipo no tiene la clave pública de las publicaciones"
@@ -46,15 +55,40 @@ def verify(sums: bytes, sig: bytes, key_file: str | None = None) -> tuple[bool, 
         return False, "la clave pública instalada no es válida"
     with tempfile.TemporaryDirectory() as home:
         os.chmod(home, 0o700)
-        imp = _gpg(home, "--import", key_file)
+        imp = _gpg(home, "--import", key_file)                      # todas las claves del archivo (la vigente y, en una transición, la anterior)
         if imp.returncode != 0:
             return False, "no se pudo cargar la clave pública"
         sf = os.path.join(home, "SHA256SUMS"); sg = sf + ".asc"
         open(sf, "wb").write(sums); open(sg, "wb").write(sig)
         r = _gpg(home, "--status-fd", "1", "--verify", sg, sf)
-    out = r.stdout.decode("utf-8", "replace")
-    m = re.search(r"\[GNUPG:\] VALIDSIG \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ ([0-9A-F]{40})", out)
-    if r.returncode == 0 and m and m.group(1) in ok_fprs and "[GNUPG:] GOODSIG" in out:
+    return _veredicto(r.stdout.decode("utf-8", "replace"), ok_fprs)
+
+
+def _veredicto(estado: str, ok_fprs: set[str]) -> tuple[bool, str]:
+    """Interpreta lo que `gpg --status-fd` cuenta de cada firma del `.asc`.
+
+    Vale si al menos una firma es válida (VALIDSIG) y de una huella del archivo de claves, y ninguna firma de esas claves falla. Las firmas de
+    claves que no están en el archivo (NO_PUBKEY) no cuentan ni estorban: así una publicación puede llevar la firma de la clave vieja y la de la
+    nueva, y un equipo que solo conoce una de ellas la acepta igual. Por eso NO se exige que gpg termine con código 0 (con una clave desconocida
+    termina con error aunque la otra firma sea buena). Una firma de una clave que no está en el archivo, sola, no vale.
+
+    Las claves de publicación no deben llevar subclave de firma: aquí solo se acepta la huella de la clave principal (el último campo de VALIDSIG)."""
+    ids = {h[-16:] for h in ok_fprs}                                   # gpg nombra algunas firmas solo por el identificador corto
+    valida = False
+    for ln in estado.splitlines():
+        t = ln.split()
+        if len(t) < 3 or t[0] != "[GNUPG:]":
+            continue
+        marca = t[1]
+        if marca == "VALIDSIG" and len(t) >= 12 and t[11] in ok_fprs:
+            valida = True
+        elif marca in ("BADSIG", "EXPKEYSIG", "REVKEYSIG", "EXPSIG") and t[2][-16:] in ids:
+            return False, "la firma de una clave de Sentinel NO es válida (alterada, caducada o revocada)"
+        elif marca == "ERRSIG" and t[2][-16:] in ids:
+            return False, "no se pudo comprobar la firma de una clave de Sentinel"
+        elif marca == "ERRSIG" and len(t) >= 9 and t[8][-16:] in ids:
+            return False, "no se pudo comprobar la firma de una clave de Sentinel"
+    if valida:
         return True, "firma verificada"
     return False, "la firma NO es válida o no es de la clave de Sentinel"
 
