@@ -201,5 +201,74 @@ class ConffilesTests(unittest.TestCase):
         self.assertEqual(pkgcheck.conffiles(self.info), {"/etc/cron.d/paq": md5})
 
 
+ENLACE_ORIGINAL = fim.enlace_a_unidad_de_paquete
+
+
+class EnlacesDeSystemdTests(unittest.TestCase):
+    """Los enlaces que crea apt en /etc/systemd/system solo bajan si apuntan a una unidad idéntica a la de su paquete (pkgcheck simulado)."""
+
+    def setUp(self):
+        self.e = Env()
+        self.addCleanup(self.e.close)
+        self.v = fim.Fim(self.e.cfg, self.e.alerter, self.e.allow)
+        self.raiz = self.e.dir
+
+    def real(self, ruta):
+        return self.raiz + ruta
+
+    def enlace(self, nombre, destino):
+        """Crea /etc/systemd/system/<nombre> (dentro de la carpeta temporal) apuntando a `destino`."""
+        ruta = self.real("/etc/systemd/system/" + nombre)
+        os.makedirs(os.path.dirname(ruta), exist_ok=True)
+        os.symlink(destino, ruta)
+        return "/etc/systemd/system/" + nombre
+
+    def revisar(self, ruta, kind="added", actividad=True, de_paquete=("/lib/systemd/system/ssh.service",)):
+        """`de_paquete`: unidades que pkgcheck confirma idénticas. Las rutas se remapean a la carpeta temporal (islink/readlink)."""
+        antes = {ruta: dict(entrada(), type="l", link="/lib/systemd/system/otro.service")} if kind == "link" else {}
+        despues = {ruta: dict(entrada(), type="l", link=os.readlink(self.real(ruta)))}
+        core.atomic_write_json(self.v.path, {"created": core.iso(), "epoch": core.now(), "files": antes, "codigo_en": self.v._codigo_en()})
+        real_islink, real_readlink = os.path.islink, os.readlink
+        with mock.patch.object(fim, "snapshot", return_value=despues), mock.patch.object(self.v, "roots", return_value=[os.path.dirname(ruta)]), \
+                mock.patch.object(fim, "package_activity", return_value=actividad), mock.patch.object(pkgcheck, "is_pristine", side_effect=lambda p: p in de_paquete), \
+                mock.patch.object(fim.os.path, "islink", side_effect=lambda p: real_islink(self.real(p))), \
+                mock.patch.object(fim.os, "readlink", side_effect=lambda p: real_readlink(self.real(p))):
+            return self.v.scan()
+
+    def test_enlace_wants_a_unidad_identica_del_paquete_sale_info(self):
+        r = self.enlace("multi-user.target.wants/ssh.service", "/lib/systemd/system/ssh.service")
+        self.assertEqual([(x["path"], x["sev"]) for x in self.revisar(r)], [(r, "info")])
+
+    def test_enlace_de_alias_y_destino_relativo_o_en_usr_lib(self):
+        a = self.enlace("sshd.service", "/usr/lib/systemd/system/ssh.service")
+        self.assertEqual([x["sev"] for x in self.revisar(a, de_paquete=("/usr/lib/systemd/system/ssh.service",))], ["info"])
+        b = self.enlace("multi-user.target.wants/ssh.service", "../../../../lib/systemd/system/ssh.service")      # relativo: se resuelve desde la carpeta del enlace
+        self.assertEqual([x["sev"] for x in self.revisar(b)], ["info"])
+
+    def test_enlace_redirigido_a_unidad_del_paquete_tambien_baja(self):
+        r = self.enlace("multi-user.target.wants/ssh.service", "/lib/systemd/system/ssh.service")
+        self.assertEqual([x["sev"] for x in self.revisar(r, kind="link")], ["info"])
+
+    def test_enlace_a_unidad_que_no_es_de_ningun_paquete_o_modificada_conserva_gravedad(self):
+        r = self.enlace("multi-user.target.wants/malo.service", "/lib/systemd/system/malo.service")
+        self.assertEqual([x["sev"] for x in self.revisar(r)], ["high"])                  # pkgcheck no la reconoce (no es de un paquete o está alterada)
+
+    def test_enlace_a_unidad_hecha_a_mano_en_etc_o_fuera_de_las_carpetas_conserva_gravedad(self):
+        a = self.enlace("multi-user.target.wants/mio.service", "/etc/systemd/system/mio.service")
+        self.assertEqual([x["sev"] for x in self.revisar(a, de_paquete=("/etc/systemd/system/mio.service",))], ["high"])
+        b = self.enlace("multi-user.target.wants/tmp.service", "/tmp/tmp.service")
+        self.assertEqual([x["sev"] for x in self.revisar(b, de_paquete=("/tmp/tmp.service",))], ["high"])
+        c = self.enlace("multi-user.target.wants/esc.service", "/lib/systemd/system/../../../tmp/esc.service")       # intenta salir de la carpeta con ..
+        self.assertEqual([x["sev"] for x in self.revisar(c, de_paquete=("/tmp/esc.service", "/lib/systemd/system/../../../tmp/esc.service"))], ["high"])
+
+    def test_sin_actividad_de_paquetes_no_cambia_nada(self):
+        r = self.enlace("multi-user.target.wants/ssh.service", "/lib/systemd/system/ssh.service")
+        self.assertEqual([x["sev"] for x in self.revisar(r, actividad=False)], ["high"])
+
+    def test_la_funcion_rechaza_lo_que_no_es_un_enlace_de_etc_systemd(self):
+        self.assertFalse(ENLACE_ORIGINAL("/etc/systemd/system/no-existe.service"))
+        self.assertFalse(ENLACE_ORIGINAL("/usr/bin/ls"))
+
+
 if __name__ == "__main__":
     unittest.main()

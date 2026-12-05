@@ -290,7 +290,26 @@ def coincide_con_conffile(path: str) -> bool:
     return pkgcheck.coincide_con_conffile(p)
 
 
-def reclassify(path: str, kind: str, sev: str, detail: str, pkg: bool, sigs: list, pristine: bool = False, de_sentinel: bool = False, conffile: bool = False) -> tuple[str, str]:
+UNIDADES_DE_PAQUETE = ("/lib/systemd/system/", "/usr/lib/systemd/system/")
+
+
+def enlace_a_unidad_de_paquete(path: str) -> bool:
+    """¿Es un enlace de /etc/systemd/system (el que crea `deb-systemd-helper` o `systemctl enable`) cuyo destino es una unidad de
+    /lib o /usr/lib/systemd/system que pkgcheck confirma idéntica a la de su paquete? Una unidad creada a mano, de ningún paquete,
+    modificada o fuera de esas carpetas no vale. El destino se resuelve respecto de la carpeta del enlace."""
+    p = normalizar(path)
+    if not p.startswith("/etc/systemd/system/") or not os.path.islink(p):
+        return False
+    try:
+        destino = os.readlink(p)
+    except OSError:
+        return False
+    destino = os.path.normpath(os.path.join(os.path.dirname(p), destino))
+    return destino.startswith(UNIDADES_DE_PAQUETE) and pkgcheck.is_pristine(destino)
+
+
+def reclassify(path: str, kind: str, sev: str, detail: str, pkg: bool, sigs: list, pristine: bool = False, de_sentinel: bool = False, conffile: bool = False,
+               enlace_de_unidad: bool = False) -> tuple[str, str]:
     """Baja la gravedad de cambios que son esperables (la propia actualización de Sentinel, el firewall, apt) para que el informe solo muestre lo real.
 
     La actividad de paquetes (`pkg`) sola no baja nada: hace falta COMPROBAR que el archivo es el del paquete instalado (`pristine`, por
@@ -303,6 +322,8 @@ def reclassify(path: str, kind: str, sev: str, detail: str, pkg: bool, sigs: lis
         return "info", detail + " (actualización de Sentinel: coincide con su paquete)"
     if kind in ("removed", "link", "type") and es_de_sentinel(path) and path.startswith("/etc/systemd/system/"):
         return "low", detail + " — copia antigua de un servicio de Sentinel; el paquete la reemplazó por la de /lib/systemd/system"
+    if pkg and enlace_de_unidad and not sigs and kind in ("added", "link"):
+        return "info", detail + " — servicio activado por apt: el enlace apunta a la unidad idéntica a la de su paquete (actualización de paquetes)"
     if re.match(r"^/etc/ufw/user6?\.rules$", path) and kind == "modified" and not sigs:
         return "low", detail + " — las reglas del firewall cambiaron; el módulo Firewall avisa con detalle qué regla se agregó o quitó"
     return sev, detail
@@ -448,7 +469,8 @@ class Fim:
             pristine = f["kind"] in ("modified", "added") and not sigs and pkgcheck.is_pristine(f["path"])
             de_sentinel = pkg and not sigs and f["kind"] in ("modified", "added", "perm", "owner") and coincide_con_sentinel(f["path"])
             conffile = pkg and not sigs and not pristine and f["kind"] in ("modified", "added") and coincide_con_conffile(f["path"])
-            sev, detail = reclassify(f["path"], f["kind"], sev, detail, pkg, sigs, pristine, de_sentinel, conffile)
+            enlace_de_unidad = pkg and not sigs and f["kind"] in ("added", "link") and enlace_a_unidad_de_paquete(f["path"])
+            sev, detail = reclassify(f["path"], f["kind"], sev, detail, pkg, sigs, pristine, de_sentinel, conffile, enlace_de_unidad)
             if f["path"] in mios and not sigs:
                 sev, detail = "info", detail + " (cambio hecho por Sentinel)"
             rutina = aceptar_rutina and not sigs and es_rutina(f["path"], f["kind"], f["sev"], pristine, pkg)
