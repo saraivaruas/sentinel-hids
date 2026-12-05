@@ -18,6 +18,13 @@ PROFUNDA_CADA = 86400        # una revisión profunda al día
 PROFUNDA_MARGEN = 600        # tras arrancar, una revisión profunda atrasada espera 10 min: deja pasar el arranque del equipo (discos, red, servicios) y aun así corre antes de que el portátil se apague
 PROFUNDA_REINTENTO = 3600    # si una revisión profunda falla, se reintenta en una hora
 
+def ruta_del_evento(linea: str) -> str:
+    """Ruta de una línea de inotifywait. Con «--format %w%f», un evento sobre la propia carpeta (un chmod en /etc/sudoers.d) llega como
+    «/etc/sudoers.d/», con barra final: sin quitarla no coincide con la referencia y se tomaría por una carpeta nueva."""
+    ruta = linea.rstrip("\n")
+    return (ruta.rstrip("/") or "/") if ruta else ruta
+
+
 class Monitor:
     def __init__(self, cfg=None):
         self.cfg = cfg or core.load_config()
@@ -96,8 +103,8 @@ class Monitor:
         self.procs.append(p)
         try:
             for ln in p.stdout:  # type: ignore[union-attr]
-                path = ln.rstrip("\n")
-                if keep(path):
+                path = ruta_del_evento(ln)
+                if path and keep(path):
                     self.q.put(path)
         finally:
             p.wait()                     # inotifywait terminó: «_guard» avisa y lo vuelve a arrancar
