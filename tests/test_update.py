@@ -204,6 +204,67 @@ class RegistroTests(InstallBase, unittest.TestCase):
         self.assertEqual(len(lin), 1); self.assertIn("2.2.0", lin[0]); self.assertIn("huella", lin[0])
 
 
+class AvisoTests(unittest.TestCase):
+    """Las actualizaciones automáticas que fallan avisan una sola vez por (versión, etapa); las manuales solo si hubo vuelta atrás."""
+
+    def setUp(self):
+        self.e = Env(); self.addCleanup(self.e.close)
+
+    def fallo(self, etapa, auto=True, vuelta=None, hacia="2.2.0", ok=False, motivo="algo salió mal"):
+        update._registrar(self.e.cfg, {"desde": "2.1.0", "hacia": hacia, "etapa": etapa, "vuelta_atras": vuelta}, ok, motivo, auto)
+
+    def avisos(self):
+        return [ev for ev in core.read_events(0) if ev["source"] == "update" and ev["kind"] == "fallo"]
+
+    def test_gravedad_por_etapa(self):
+        esperado = {"descarga": "low", "clave": "medium", "firma": "high", "huella": "high", "paquete": "high", "comprobacion": "high", "instalacion": "high", "arranque": "high"}
+        for etapa, sev in esperado.items():
+            self.fallo(etapa, hacia="2.2." + etapa)
+            self.assertEqual(self.avisos()[-1]["sev"], sev, etapa)
+        self.assertEqual(len(self.avisos()), len(esperado))
+
+    def test_texto_de_firma_huella_y_paquete_dice_que_no_se_instalo_nada(self):
+        for etapa in ("firma", "huella", "paquete"):
+            self.fallo(etapa, hacia="3." + etapa); m = self.avisos()[-1]["msg"]
+            self.assertIn("No se instaló nada", m, etapa); self.assertIn("alterada", m, etapa)
+
+    def test_una_sola_vez_por_version_y_etapa(self):
+        self.fallo("huella"); self.fallo("huella"); self.assertEqual(len(self.avisos()), 1)
+        self.fallo("descarga"); self.assertEqual(len(self.avisos()), 2)               # otra etapa de la misma versión: aviso nuevo
+        self.fallo("descarga", hacia="2.3.0"); self.assertEqual(len(self.avisos()), 3)  # otra versión: aviso nuevo
+
+    def test_un_exito_deja_limpio_el_registro(self):
+        self.fallo("descarga"); self.fallo("listo", ok=True, motivo="listo"); self.fallo("descarga")
+        self.assertEqual(len(self.avisos()), 2)
+
+    def test_manual_se_registra_pero_no_avisa(self):
+        self.fallo("huella", auto=False)
+        self.assertEqual(self.avisos(), []); self.assertEqual(update.ultimo()["etapa"], "huella")
+
+    def test_vuelta_atras_hecha_es_high_y_avisa_siempre(self):
+        self.fallo("arranque", auto=False, vuelta="hecha", motivo="La 2.2.0 no arrancó; se volvió a la 2.1.0.")
+        a = self.avisos(); self.assertEqual((len(a), a[0]["sev"]), (1, "high")); self.assertIn("volvió", a[0]["msg"])
+        self.fallo("arranque", auto=True, vuelta="hecha"); self.assertEqual(len(self.avisos()), 2)
+
+    def test_vuelta_atras_fallida_es_critica(self):
+        self.fallo("vuelta_atras", auto=True, vuelta="fallida", motivo="no hay copia")
+        a = self.avisos(); self.assertEqual(a[0]["sev"], "critical"); self.assertIn("detenido", a[0]["msg"])
+        self.fallo("vuelta_atras", auto=False, vuelta="fallida"); self.assertEqual(self.avisos()[-1]["sev"], "critical")
+
+    def test_errores_de_red_al_consultar_no_avisan(self):
+        with mock.patch.object(core, "is_root", return_value=True), mock.patch.object(update, "check", return_value={"error": "sin_conexion", "current": "2.1.0", "available": False}):
+            ok, _ = update.install(self.e.cfg, automatica=True)
+        self.assertFalse(ok); self.assertEqual(self.avisos(), []); self.assertIsNone(update.ultimo())
+
+    def test_automatica_que_falla_avisa_de_punta_a_punta(self):
+        info = {"current": "2.1.0", "latest": "2.2.0", "available": True, "enabled": True, "asset_urls": update.parse_release(release(), REPO)["assets"], "error": None}
+        clave = os.path.join(self.e.dir, "clave.asc"); open(clave, "w").write("x")
+        with mock.patch.dict(os.environ, {"SENTINEL_RELEASE_KEY": clave, "SNAP": ""}), mock.patch.object(update.plataforma, "ES_MAC", False), mock.patch.object(core, "is_root", return_value=True), \
+             mock.patch.object(update, "check", return_value=info), mock.patch.object(update, "_get", return_value=b"x"), mock.patch.object(update.shutil, "which", return_value=None):
+            ok, _ = update.automatica(self.e.cfg, log=lambda *a: None)
+        self.assertFalse(ok); self.assertEqual(update.ultimo()["automatica"], True); self.assertEqual(len(self.avisos()), 1)
+
+
 class InstallMacTests(unittest.TestCase):
     """En macOS no hay .deb: se baja el paquete comprimido, se verifica y se ejecuta su instalador de Mac."""
 

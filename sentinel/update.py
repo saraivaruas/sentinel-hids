@@ -225,10 +225,50 @@ def _registrar(cfg, est: dict, ok: bool, msg: str, automatica: bool) -> None:
     """Deja `update_ultimo.json`. Un fallo al escribirlo nunca estropea la actualización."""
     reg = {"ts": int(core.now()), "desde": est.get("desde"), "hacia": est.get("hacia"), "ok": bool(ok), "etapa": "listo" if ok else est.get("etapa") or "descarga",
            "motivo": (msg or "")[:600], "automatica": bool(automatica), "vuelta_atras": est.get("vuelta_atras")}
+    previo = ultimo()
     try:
         core.atomic_write_json(ultimo_path(), reg, 0o644)
     except OSError:
         pass
+    try:
+        _avisar(cfg, reg, previo)
+    except Exception:    # el aviso es un extra: nunca debe cambiar el resultado de la actualización
+        pass
+
+
+GRAVEDAD = {"descarga": "low", "clave": "medium", "firma": "high", "huella": "high", "paquete": "high", "comprobacion": "high", "instalacion": "high", "arranque": "high"}
+
+
+def _texto_aviso(reg: dict) -> str:
+    etapa, hacia, motivo = reg["etapa"], reg.get("hacia") or "nueva", (reg.get("motivo") or "").strip()
+    if reg.get("vuelta_atras") == "fallida" or etapa == "vuelta_atras":
+        return (f"La actualización a la versión {hacia} falló y no se pudo volver a la anterior ({motivo}). El monitor de Sentinel puede haber quedado detenido: "
+                "revisa «sudo systemctl status sentinel-monitor» (o «sudo sentinel status») ahora.")
+    if reg.get("vuelta_atras") == "hecha":
+        return f"La actualización a la versión {hacia} no funcionó y Sentinel volvió solo a la versión anterior ({reg.get('desde')}). {motivo}"
+    if etapa in ("firma", "huella", "paquete"):
+        return (f"La actualización automática a la versión {hacia} falló al comprobar lo descargado: {motivo} No se instaló nada. "
+                "Puede ser una publicación alterada: revisa la publicación en GitHub antes de volver a intentarlo.")
+    if etapa == "descarga":
+        return f"La actualización automática a la versión {hacia} no pudo descargarse: {motivo} No se instaló nada; se reintentará sola más tarde."
+    if etapa == "clave":
+        return f"La actualización automática a la versión {hacia} no se hizo: este equipo no tiene la clave de firma. {motivo}"
+    return f"La actualización automática a la versión {hacia} falló en {ETAPA_TEXTO.get(etapa, etapa)}: {motivo}"
+
+
+def _avisar(cfg, reg: dict, previo: dict | None) -> None:
+    """Avisa de un fallo, una sola vez por par (versión, etapa). Las actualizaciones manuales solo avisan si hubo vuelta atrás (el usuario ve el resto)."""
+    if reg["ok"]:
+        return                                   # el éxito deja limpio el registro: un fallo futuro de esa misma versión vuelve a avisar
+    vuelta = reg.get("vuelta_atras") in ("hecha", "fallida") or reg["etapa"] == "vuelta_atras"
+    if not vuelta:
+        if not reg["automatica"]:
+            return
+        if previo and not previo.get("ok") and (previo.get("hacia"), previo.get("etapa")) == (reg.get("hacia"), reg["etapa"]):
+            return
+    sev = "critical" if reg.get("vuelta_atras") == "fallida" or reg["etapa"] == "vuelta_atras" else GRAVEDAD.get(reg["etapa"], "high")
+    clave = f"update:{reg.get('hacia')}:{reg['etapa']}:{time.time_ns()}"       # la deduplicación es la del registro; la del avisador no debe taparla
+    core.Alerter(cfg).emit(sev, "update", "fallo", _texto_aviso(reg), key=clave, desde=reg.get("desde"), hacia=reg.get("hacia"), etapa=reg["etapa"])
 
 
 def install(cfg=None, log=print, automatica: bool = False) -> tuple[bool, str]:
