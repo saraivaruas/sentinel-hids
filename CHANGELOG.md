@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Agregado
+- **Aviso cuando la actualización automática falla:** antes el fallo quedaba solo en el registro del sistema. Ahora avisa con el motivo: alto si la firma, la huella o el paquete no cuadran (no se instala nada y puede ser una publicación alterada) o si falla la instalación, medio si falta la clave de firma y bajo si solo falló la descarga. Avisa una sola vez por versión y paso. Si Sentinel tuvo que volver a la versión anterior, avisa siempre, y es crítico si no pudo volver.
 - **Registro del último intento de actualizar:** cada vez que Sentinel intenta instalar una versión nueva anota la fecha, de qué versión a cuál, si salió bien y, si falló, en qué paso (descarga, firma, prueba del código nuevo, instalación, arranque) y por qué. Se ve en `sentinel status` y en el panel, junto al aviso de versión nueva.
 
 ### Corregido
