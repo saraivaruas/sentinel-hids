@@ -141,7 +141,7 @@ check = yes
 ; instalar solas las versiones nuevas firmadas (cada 6 horas). auto = no para decidirlo tú
 auto = yes
 repo = saraivaruas/sentinel-hids
-; auto = exigir la firma (SHA256SUMS.asc) si este equipo trae la clave pública de Sentinel; yes = siempre; no = solo la huella SHA-256
+; auto (o yes) = exigir la firma (SHA256SUMS.asc); sin la clave pública de Sentinel en este equipo no se instala nada; no = solo la huella SHA-256 (no recomendado)
 require_signature = auto
 
 [intel]

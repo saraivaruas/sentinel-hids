@@ -60,5 +60,5 @@ def verify(sums: bytes, sig: bytes, key_file: str | None = None) -> tuple[bool, 
 
 
 def policy(cfg) -> str:
-    """auto = exigir la firma si el equipo tiene la clave pública; yes = siempre; no = nunca (solo huella SHA-256)."""
+    """auto y yes = exigir siempre la firma (sin clave pública instalada no se instala nada); no = nunca (solo huella SHA-256, decisión explícita)."""
     return cfg.get("update", "require_signature", fallback="auto")

@@ -103,6 +103,12 @@ def expected_hash(sums_text: str, name: str) -> str | None:
     return None
 
 
+SIN_CLAVE = ("Este equipo no tiene la clave de firma de Sentinel (release-key.asc), así que no puede comprobar quién publicó la actualización. "
+             "No se instaló nada. Para tenerla, reinstala desde la última versión publicada (https://github.com/saraivaruas/sentinel-hids/releases): "
+             "con el .deb o el .pkg, o con el instalador que trae el archivo .tar.gz. "
+             "Si de verdad quieres actualizar sin firma, pon «require_signature = no» en la sección [update] de sentinel.conf (no se recomienda).")
+
+
 def install(cfg=None, log=print) -> tuple[bool, str]:
     """Descarga, verifica e instala la versión nueva. Devuelve (éxito, mensaje)."""
     cfg = cfg or core.load_config()
@@ -130,7 +136,11 @@ def install(cfg=None, log=print) -> tuple[bool, str]:
         sums_raw = _get(urls[sums_name])
         sums = sums_raw.decode("utf-8", "replace")
         from . import sigcheck
-        need = sigcheck.policy(cfg) == "yes" or (sigcheck.policy(cfg) == "auto" and os.path.exists(sigcheck.key_path()))
+        # «auto» y «yes» exigen firma. Sin la clave pública no hay con qué comprobarla, y la huella SHA-256 de la misma publicación no sirve de
+        # autenticación (quien escriba en GitHub controla ambas): se rechaza. Solo «no», decisión explícita del usuario, se conforma con la huella.
+        need = sigcheck.policy(cfg) != "no"
+        if need and not os.path.exists(sigcheck.key_path()):
+            return False, SIN_CLAVE
         if need:
             sig_url = urls.get(sums_name + ".asc")
             if not sig_url or not sig_url.startswith(prefix):
@@ -140,7 +150,7 @@ def install(cfg=None, log=print) -> tuple[bool, str]:
                 return False, f"La firma de la publicación no es válida: {why}. No se instaló nada."
             log("Firma verificada ✔")
         else:
-            log("Aviso: esta instalación no exige firma; solo se verifica la huella SHA-256.")
+            log("Aviso: [update] require_signature = no: no se exige firma; solo se verifica la huella SHA-256, que controla quien publica en GitHub.")
         want, got = expected_hash(sums, name), _sha256(path)
         if not want or want != got:
             return False, "La huella SHA-256 NO coincide: el archivo descargado no es el publicado. No se instaló nada."
@@ -186,7 +196,7 @@ def automatica(cfg=None, log=print) -> tuple[bool, str]:
         return True, "En macOS todavía no hay actualización automática: usa el botón «Actualizar» del panel o «sudo sentinel update --instalar»."
     from . import pin, sigcheck
     if not os.path.exists(sigcheck.key_path()):
-        return False, "Este equipo no tiene la clave de firma de Sentinel: no se instala nada sin que lo pidas tú."
+        return False, SIN_CLAVE
     info = check(cfg, force=True)
     if not info.get("available"):
         return not info.get("error"), f"Sin versión nueva que instalar (tienes la {info['current']})."

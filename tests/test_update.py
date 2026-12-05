@@ -79,9 +79,33 @@ class InstallTests(unittest.TestCase):
     def setUp(self):
         self.e = Env()
         self.info = {"current": "2.1.0", "latest": "2.2.0", "available": True, "enabled": True, "asset_urls": update.parse_release(release(), REPO)["assets"]}
+        self.e.cfg.set("update", "require_signature", "no")       # estas pruebas comprueban la huella; la firma tiene las suyas más abajo
 
     def tearDown(self):
         self.e.close()
+
+    def test_sin_clave_instalada_auto_y_yes_no_instalan_nada(self):
+        for politica in ("auto", "yes"):
+            self.e.cfg.set("update", "require_signature", politica)
+            (ok, msg), apt = self.run_install()
+            self.assertFalse(ok, politica); self.assertFalse(apt.called, politica)
+            self.assertIn("clave de firma", msg); self.assertIn("reinstala", msg); self.assertIn("require_signature = no", msg)
+
+    def test_con_clave_pero_sin_firma_en_la_publicacion_no_instala(self):
+        clave = os.path.join(self.e.dir, "clave.asc"); open(clave, "w").write("x")
+        self.e.cfg.set("update", "require_signature", "auto")
+        with mock.patch.dict(os.environ, {"SENTINEL_RELEASE_KEY": clave}):
+            (ok, msg), apt = self.run_install()
+        self.assertFalse(ok); self.assertIn("firma", msg); self.assertFalse(apt.called)
+
+    def test_con_no_explicito_se_conforma_con_la_huella_y_avisa(self):
+        avisos = []
+        with mock.patch.object(core, "is_root", return_value=True), mock.patch.object(update, "check", return_value=self.info), \
+             mock.patch.object(update, "_get", side_effect=lambda url, t=8, limit=0: SUMS.encode() if url.endswith("SHA256SUMS") else DEB), \
+             mock.patch.object(update.shutil, "which", side_effect=lambda n: f"/usr/bin/{n}"), mock.patch.object(core, "run", return_value=(0, "Package: sentinel\nVersion: 2.2.0\n")), \
+             mock.patch.object(subprocess, "run", mock.Mock(return_value=mock.Mock(returncode=0, stdout="", stderr=""))):
+            ok, msg = update.install(self.e.cfg, log=avisos.append)
+        self.assertTrue(ok, msg); self.assertTrue(any("require_signature = no" in a for a in avisos))
 
     def run_install(self, deb=DEB, sums=SUMS, root=True, field="Package: sentinel\nVersion: 2.2.0\n", apt_rc=0):
         get = lambda url, t=8, limit=0: sums.encode() if url.endswith("SHA256SUMS") else deb
@@ -238,7 +262,8 @@ class AutomaticaTests(unittest.TestCase):
     def test_apagada_sin_clave_o_sin_novedad_no_instala(self):
         self._correr("[update]\nauto = no\n"); self._correr("[update]\ncheck = no\n"); self._correr(disponible=False)
         os.path.exists(self.clave) and os.remove(self.clave)
-        self.assertFalse(self._correr(clave=False)[0])
+        ok, msg = self._correr(clave=False)
+        self.assertFalse(ok); self.assertIn("reinstala", msg)
         self.assertEqual(self.hechos, [])
 
 

@@ -183,8 +183,14 @@ class PoliticaDeFirmaEnLaActualizacionTests(unittest.TestCase):
              mock.patch.object(subprocess, "run", apt), mock.patch.object(sigcheck, "verify", return_value=(bool(firma_ok), "x")) as v:
             return update.install(self.e.cfg, log=lambda *a: None), apt, v
 
-    def test_sin_clave_en_el_equipo_basta_la_huella(self):
-        (ok, _), apt, v = self.instalar(); self.assertTrue(ok); self.assertFalse(v.called)
+    def test_sin_clave_en_el_equipo_auto_y_yes_rechazan(self):
+        """La huella SHA-256 de la misma publicación no autentica nada: sin clave no se instala (I2)."""
+        for politica in ("auto", "yes"):
+            (ok, msg), apt, v = self.instalar(requiere=politica)
+            self.assertFalse(ok, politica); self.assertIn("reinstala", msg); self.assertFalse(apt.called); self.assertFalse(v.called)
+
+    def test_sin_clave_y_con_no_explicito_basta_la_huella(self):
+        (ok, _), apt, v = self.instalar(requiere="no"); self.assertTrue(ok); self.assertFalse(v.called)
 
     def test_con_clave_en_el_equipo_la_firma_es_obligatoria(self):
         (ok, msg), apt, _ = self.instalar(firma_ok=True, con_clave=True); self.assertTrue(ok, msg)

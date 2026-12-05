@@ -189,7 +189,7 @@ Check with `sentinel status` and `sudo sentinel test`. The dashboard opens with 
 - **Update:** `cd ~/sentinel-hids && git pull && sudo ./install-mac.sh`
 - **Uninstall:** `sudo /opt/sentinel/uninstall-mac.sh` (`--todo` also deletes configuration and logs)
 - **What differs from Linux:** it uses `launchd`, and `pf` for blocking and for the port firewall (try it first with `sudo sentinel firewall aplicar --probar 120`: it can cut screen or file sharing if you don't allow them), plus Mac-specific hardening measures. The PIN warns if someone stops Sentinel, but macOS does not allow preventing it.
-- **`.pkg` installer:** it is built on a Mac with `./packaging/macos/build-pkg.sh` and ships its own Python. Building it needs the release public key in `packaging/release-key.asc` (`SENTINEL_SIN_CLAVE=1` builds a test one, which updates without requiring a signature). It is not yet signed with an Apple certificate or published, so macOS will warn when opening it.
+- **`.pkg` installer:** it is built on a Mac with `./packaging/macos/build-pkg.sh` and ships its own Python. Building it needs the release public key in `packaging/release-key.asc` (`SENTINEL_SIN_CLAVE=1` builds a test one, which will not be able to install updates). It is not yet signed with an Apple certificate or published, so macOS will warn when opening it.
 
 The status of each feature is in the [roadmap](ROADMAP.md) (in Spanish).
 
