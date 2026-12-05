@@ -1,4 +1,7 @@
 import json
+import shutil
+import subprocess
+import time
 import unittest
 from unittest import mock
 
@@ -107,6 +110,74 @@ class AuthTests(unittest.TestCase):
         self.assertIsNone(authwatch.mensaje_mac("[1, 2]\n"))
         self.assertIsNone(authwatch.mensaje_mac(self.linea_mac(fallo, ruta="/tmp/sshd-session")))               # impostor
         self.assertIsNone(authwatch.mensaje_mac(self.linea_mac(fallo, origen="/usr/lib/pam/libpam.2.dylib")))    # biblioteca
+
+    def entrada(self, i, cursor=None, t=None, ip="203.0.113.9"):
+        r = {"MESSAGE": f"Failed password for root from {ip} port {4000 + i} ssh2", "_TRANSPORT": "syslog", "SYSLOG_IDENTIFIER": "sshd", "_COMM": "sshd", "_UID": "0",
+             "__CURSOR": cursor or f"s=a;i={i}", "__REALTIME_TIMESTAMP": str(int((t if t is not None else 1_700_000_000 + i) * 1e6))}
+        return json.dumps(r) + "\n"
+
+    def seguir(self, lineas, rc=0):
+        with mock.patch.object(authwatch.plataforma, "ES_MAC", False), mock.patch.object(authwatch.subprocess, "Popen") as popen:
+            popen.return_value.stdout = iter(lineas)
+            popen.return_value.wait.return_value = rc
+            self.a.follow()
+        return popen
+
+    def test_journal_sin_cursor_sigue_desde_ahora_y_guarda_el_ultimo(self):
+        popen = self.seguir([self.entrada(i) for i in range(3)])
+        cmd = popen.call_args[0][0]
+        self.assertIn("-n", cmd); self.assertNotIn("--after-cursor", " ".join(cmd))
+        self.assertEqual(authwatch.leer_cursor(), "s=a;i=2")
+
+    def test_journal_con_cursor_retoma_con_tope_y_usa_la_hora_de_cada_entrada(self):
+        authwatch.guardar_cursor("s=a;i=7", time.time() - 60)
+        # cinco fallos separados por horas: con la hora real no suman, con la hora actual sí
+        popen = self.seguir([self.entrada(i, t=1_700_000_000 + i * 3600) for i in range(5)])
+        cmd = popen.call_args[0][0]
+        self.assertIn("--after-cursor=s=a;i=7", cmd)
+        self.assertFalse(any(c.startswith("--since=") for c in cmd)); self.assertNotIn("-n", cmd)
+        self.assertNotIn("fuerza_bruta", self.kinds())
+
+    def test_journal_rechaza_el_cursor_y_se_vuelve_a_ahora_una_sola_vez(self):
+        authwatch.guardar_cursor("s=a;i=7", time.time() - 60)
+        llamadas = []
+        def popen(cmd, **k):
+            llamadas.append(cmd)
+            return mock.Mock(stdout=iter([]), wait=mock.Mock(return_value=1 if len(llamadas) == 1 else 0))
+        with mock.patch.object(authwatch.plataforma, "ES_MAC", False), mock.patch.object(authwatch.subprocess, "Popen", side_effect=popen):
+            self.a.follow()
+        self.assertEqual(len(llamadas), 2)
+        self.assertIn("--after-cursor=s=a;i=7", llamadas[0]); self.assertIn("-n", llamadas[1])
+        self.assertIsNone(authwatch.leer_cursor())
+
+    def test_el_comando_nunca_junta_since_y_after_cursor(self):
+        ahora = 1_700_000_000
+        casos = {"reciente": {"cursor": "s=a;i=1", "t": ahora - 60}, "viejo": {"cursor": "s=a;i=1", "t": ahora - 10 * 3600}, "sin hora": {"cursor": "s=a;i=1", "t": None}, "nada": None}
+        for nombre, estado in casos.items():
+            cmd = authwatch.comando_journal(estado, ahora=ahora)
+            usa = lambda x: any(c.startswith(x) for c in cmd)
+            self.assertFalse(usa("--since") and usa("--after-cursor"), nombre)
+            self.assertEqual((usa("--after-cursor"), usa("--since"), "-n" in cmd), {"reciente": (True, False, False), "viejo": (False, True, False), "sin hora": (False, True, False), "nada": (False, False, True)}[nombre])
+
+    @unittest.skipUnless(shutil.which("journalctl"), "necesita journalctl")
+    def test_journalctl_real_acepta_las_ordenes_armadas(self):
+        try:
+            r = subprocess.run(["journalctl", "-n", "1", "-o", "json"], capture_output=True, text=True, timeout=20)
+            ent = json.loads(r.stdout.splitlines()[0]) if r.returncode == 0 and r.stdout.strip() else None
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            ent = None
+        if not ent or "__CURSOR" not in ent:
+            self.skipTest("no se puede leer el journal")
+        t = authwatch.hora_entrada(ent) or time.time()
+        for estado in ({"cursor": ent["__CURSOR"], "t": t}, {"cursor": ent["__CURSOR"], "t": None}, {"cursor": ent["__CURSOR"], "t": time.time() - 10 * 3600}):
+            cmd = authwatch.comando_journal(estado, seguir=False)
+            r = subprocess.run(cmd + ["-n", "5"], capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, f"{cmd}: {r.stderr}")
+
+    def test_cursor_ilegible_o_con_forma_de_opcion_se_ignora(self):
+        for malo in ({"cursor": "--vacuum-size=1"}, {"cursor": 5}, [1]):
+            authwatch.core.atomic_write_json(authwatch.ruta_cursor(), malo)
+            self.assertIsNone(authwatch.leer_cursor())
 
     def test_follow_en_macos_lee_el_registro_unificado(self):
         lineas = [self.linea_mac(f"Failed password for root from 203.0.113.9 port {4000 + i} ssh2") for i in range(5)]

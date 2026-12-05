@@ -4,7 +4,9 @@ from __future__ import annotations
 import collections
 import json
 import re
+import os
 import subprocess
+import time
 
 from . import core, packets, plataforma
 
@@ -54,6 +56,69 @@ def mensaje_mac(linea: str) -> tuple[str, str] | None:
     if r.get("senderImagePath") != ruta or not isinstance(msg, str):
         return None
     return ident, msg
+
+
+MAX_REPASO = 6 * 3600       # tras un apagado largo no se repasa más que las últimas horas del journal
+CADA_GUARDAR = 5.0          # segundos entre escrituras del cursor
+
+
+def ruta_cursor() -> str:
+    return os.path.join(core.state_dir(), "journal.cursor")
+
+
+def leer_estado() -> dict | None:
+    """Lo guardado de la última entrada procesada: {"cursor": ..., "t": hora real o None}; None si no hay nada utilizable."""
+    try:
+        with open(ruta_cursor(), encoding="utf-8") as f:
+            d = json.load(f)
+        c, t = d.get("cursor"), d.get("t")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not (isinstance(c, str) and 0 < len(c) <= 512 and c.isprintable() and not c.startswith("-")):
+        return None
+    return {"cursor": c, "t": float(t) if isinstance(t, (int, float)) and not isinstance(t, bool) else None}
+
+
+def leer_cursor() -> str | None:
+    e = leer_estado()
+    return e["cursor"] if e else None
+
+
+def guardar_cursor(c: str, t: float | None = None) -> None:
+    try:
+        core.atomic_write_json(ruta_cursor(), {"cursor": c, "t": t})
+    except OSError:
+        pass
+
+
+def comando_journal(estado: dict | None, seguir: bool = True, ahora: float | None = None) -> list[str]:
+    """La orden de journalctl. journalctl no admite --since junto a --after-cursor, así que va una sola de las dos:
+    el cursor si su entrada es reciente; si es más vieja (o no se sabe), solo --since con el tope; sin nada guardado, desde ahora."""
+    ahora = time.time() if ahora is None else ahora
+    cmd = ["journalctl"] + (["-f"] if seguir else [])
+    if estado and estado.get("t") is not None and 0 <= ahora - estado["t"] < MAX_REPASO:
+        cmd.append(f"--after-cursor={estado['cursor']}")
+    elif estado:
+        cmd.append("--since=" + time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ahora - MAX_REPASO)))
+    else:
+        cmd += ["-n", "0"]
+    return cmd + ["-o", "json", "--output-fields=MESSAGE,SYSLOG_IDENTIFIER,_TRANSPORT,_COMM,_UID,_EXE"]      # __CURSOR y la hora siempre vienen
+
+
+def borrar_cursor() -> None:
+    try:
+        os.unlink(ruta_cursor())
+    except OSError:
+        pass
+
+
+def hora_entrada(r: dict) -> float | None:
+    """La hora real de la entrada (microsegundos desde 1970), para que un repaso no junte en un instante intentos que estaban separados."""
+    try:
+        t = int(r["__REALTIME_TIMESTAMP"]) / 1e6
+    except (KeyError, ValueError, TypeError):
+        return None
+    return t if t > 0 else None
 
 
 def origen(r: dict) -> str:
@@ -159,8 +224,18 @@ class AuthWatch:
         if plataforma.ES_MAC:
             self._follow_mac(stop)
             return
-        cmd = ["journalctl", "-f", "-n", "0", "-o", "json", "--output-fields=MESSAGE,SYSLOG_IDENTIFIER,_TRANSPORT,_COMM,_UID,_EXE"]
+        estado = leer_estado()
+        for _ in range(2):
+            if self._journal(stop, estado):
+                return
+            borrar_cursor()             # journalctl rechazó el cursor (no vale o el journal rotó): se sigue desde ahora, una sola vez
+            estado = None
+
+    def _journal(self, stop, estado: dict | None) -> bool:
+        """Una ejecución de `journalctl -f`. Devuelve False solo si rechazó el cursor sin dar ninguna línea (hay que reintentar sin él)."""
+        cmd = comando_journal(estado)
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="replace")
+        leidas, ultimo, ultima_t, guardado = 0, None, None, 0.0
         try:
             for ln in p.stdout:  # type: ignore[union-attr]
                 if stop():
@@ -169,11 +244,29 @@ class AuthWatch:
                     r = json.loads(ln)
                 except ValueError:
                     continue
+                if not isinstance(r, dict):
+                    continue
+                leidas += 1
                 msg, quien = r.get("MESSAGE"), origen(r)
                 if quien and isinstance(msg, str):
-                    self.handle(quien, msg, kernel=quien == "kernel")
+                    self.handle(quien, msg, hora_entrada(r), kernel=quien == "kernel")
+                c = r.get("__CURSOR")
+                if isinstance(c, str) and c:
+                    ultimo, ultima_t = c, hora_entrada(r)
+                    if time.monotonic() - guardado >= CADA_GUARDAR:
+                        guardado = time.monotonic()
+                        guardar_cursor(ultimo, ultima_t)
         finally:
+            if ultimo:
+                guardar_cursor(ultimo, ultima_t)
             p.terminate()
+        if estado and not leidas and not stop():
+            try:
+                rc = p.wait(timeout=5)
+            except Exception:
+                return True
+            return not (isinstance(rc, int) and rc != 0)
+        return True
 
     def _follow_mac(self, stop) -> None:
         """Lo mismo en macOS, desde el registro unificado. SSH anota los accesos con nivel «info»."""
