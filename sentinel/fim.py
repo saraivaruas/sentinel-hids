@@ -1,6 +1,7 @@
 """Vigilante de integridad: compara el estado de archivos críticos contra una referencia (SHA-256, permisos, dueño) y busca puertas traseras web."""
 from __future__ import annotations
 
+import bisect
 import contextlib
 import fcntl
 import fnmatch
@@ -137,6 +138,7 @@ NOMBRE_TIPO = {"f": "archivo", "d": "carpeta", "l": "enlace", "p": "tubo (FIFO)"
 
 
 PARCIAL_BLOQUE = 1 << 20
+CACHE_REFERENCIA = 300          # segundos que la vigilancia en vivo conserva en memoria la referencia ya leída (y su índice) sin usarla
 ESPERA_CANDADO = 60            # segundos que se espera el candado de la referencia antes de rendirse
 
 
@@ -478,6 +480,21 @@ def es_rutina(path: str, kind: str, sev: str, pristine: bool, paquete: bool) -> 
     return False
 
 
+def entradas_bajo(archivos: dict, claves: list[str], rutas: list[str]) -> dict:
+    """Entradas de la referencia que son una de esas rutas o están dentro de ellas. `claves` son las de `archivos` ya ordenadas: con
+    bisect cada ruta cuesta un par de búsquedas en vez de recorrer toda la referencia (con 193 000 entradas, 500 rutas tardaban 20 s)."""
+    out: dict = {}
+    for r in rutas:
+        if r in archivos:
+            out[r] = archivos[r]
+        base = r.rstrip("/")
+        ini = bisect.bisect_left(claves, base + "/")
+        fin = bisect.bisect_left(claves, base + "0")          # «0» es el carácter que sigue a «/»: todo lo que empieza por «ruta/» queda entre los dos
+        for p in claves[ini:fin]:
+            out[p] = archivos[p]
+    return out
+
+
 def carpeta_de_rafaga(path: str) -> str:
     """Carpeta bajo la que se juntan los avisos repetidos: como mucho cuatro niveles (p. ej. /var/www/html/mi-sitio)."""
     partes = path.split("/")
@@ -493,6 +510,7 @@ class Fim:
         self.excludes = core.csv(cfg.get("fim", "excludes", fallback=""))
         self.hash_max = cfg.getint("fim", "hash_max_mb", fallback=64) * 1024 * 1024
         self.max_files = cfg.getint("fim", "max_files", fallback=300000)
+        self._cache: list | None = None          # [huella del archivo, referencia, claves ordenadas, último uso]: solo para la vigilancia en vivo
 
     def codigo(self, p: str, es_dir: bool) -> bool:
         """¿Esta ruta excluida se mira igualmente porque puede esconder código en un sitio web?"""
@@ -511,6 +529,28 @@ class Fim:
 
     def load(self) -> dict | None:
         return core.read_json(self.path)
+
+    def _base_en_vivo(self) -> tuple[dict | None, list]:
+        """Referencia y sus claves ordenadas para la vigilancia en vivo, que revisa tandas de rutas cada pocos segundos. Se leen y se
+        ordenan una sola vez y se rehacen solas cuando el archivo cambia (lo escriba este proceso u otro) o pasan CACHE_REFERENCIA
+        segundos sin usarse (con cientos de miles de entradas ocupan memoria). Quien las recibe no debe modificarlas."""
+        try:
+            st = os.stat(self.path)
+        except OSError:
+            self._cache = None
+            return None, []
+        huella = (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)
+        c, ahora = self._cache, time.monotonic()
+        if c and c[0] == huella and ahora - c[3] < CACHE_REFERENCIA:
+            c[3] = ahora
+            return c[1], c[2]
+        base = core.read_json(self.path)
+        if not isinstance(base, dict) or not isinstance(base.get("files"), dict):
+            self._cache = None
+            return base, []
+        claves = sorted(base["files"])
+        self._cache = [huella, base, claves, ahora]
+        return base, claves
 
     def init(self) -> int:
         snap = snapshot(self.roots(), self.excludes, self.hash_max, max_files=self.max_files, rehash=True, codigo=self.codigo)
@@ -565,14 +605,18 @@ class Fim:
 
     def scan(self, paths: list[str] | None = None, deep: bool = False) -> list[dict]:
         """Compara con la referencia y registra los hallazgos. Con `paths` solo mira esas rutas (para el modo en vivo)."""
-        base = self.load()
+        if paths:
+            base, claves = self._base_en_vivo()
+        else:
+            self._cache = None               # la revisión completa lee la referencia al día y no deja copia en memoria
+            base, claves = self.load(), []
         if base is None:
             self.alerter.emit("medium", "fim", "sin_referencia", "No hay referencia de integridad: ejecuta «sentinel baseline init»", key="fim:sinref")
             return []
         old = base["files"]
         if paths:
             roots = [p for p in paths if os.path.lexists(p)]
-            sub_old = {p: v for p, v in old.items() if any(p == r or p.startswith(r.rstrip("/") + "/") for r in paths)}
+            sub_old = entradas_bajo(old, claves, paths)
             new = snapshot(roots, self.excludes, self.hash_max, old=sub_old, rehash=True, max_files=self.max_files, codigo=self.codigo)
             old_view = sub_old
         else:
