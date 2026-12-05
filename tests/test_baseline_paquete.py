@@ -136,7 +136,9 @@ class ReglasTests(Base):
         escribir(self.raiz, "etc/sentinel/sentinel.conf", "c1", 0o640)
         self.referencia("opt/sentinel", "etc/sentinel")
         carpetas(self.pkg, "opt/sentinel/sentinel", "etc/sentinel")
-        escribir(self.pkg, "opt/sentinel/sentinel/a.py", "v2")
+        # otro tamaño a propósito: con el mismo tamaño, si la referencia y el cambio caen en el mismo tic del reloj de archivos
+        # (fecha, ctime e inodo iguales), la revisión no recalcula la huella y el cambio no se ve (pasaba en la CI)
+        escribir(self.pkg, "opt/sentinel/sentinel/a.py", "v2, la nueva")
         shutil.copy2(os.path.join(self.pkg, "opt/sentinel/sentinel/a.py"), self.a)
 
     def aviso_de_a(self):
