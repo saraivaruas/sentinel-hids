@@ -70,13 +70,24 @@ def files() -> list[str]:
     return []
 
 
+BAN = re.compile(r'^-A INPUT -s \S+ -m comment --comment "?sentinel"? -j DROP$')       # el bloqueo de IP que pone Sentinel (core.Banner)
+
+
+def _posicion(tool: str) -> str:
+    """Dónde insertar una regla del plan: justo después del último bloqueo de IP de Sentinel, para que ningún permiso quede por delante de un bloqueo
+    (lo que no está al principio de INPUT lo ve primero el paquete). Los bloqueos nuevos van siempre en la posición 1, así que el orden se mantiene en ambos sentidos."""
+    rc, out = core.run([tool, "-S", "INPUT"])
+    reglas = [l.strip() for l in out.splitlines() if l.startswith("-A INPUT ")] if rc == 0 else []
+    return str(max([n for n, l in enumerate(reglas, 1) if BAN.match(l)], default=0) + 1)
+
+
 def allow(port: int, proto: str = "tcp", src: str | None = None, limit: bool = False) -> tuple[int, str]:
     worst = (0, "")
     for fam, tool in TOOLS:
         if shutil.which(tool):
             if src and (":" in src) != (fam == "6"):
                 continue                      # el origen es de la otra familia (IPv4/IPv6)
-            rc, o = core.run([tool, "-I", "INPUT", "1", *(["-s", src] if src else []), "-p", proto, "--dport", str(port), "-m", "comment", "--comment", COMMENT, "-j", "ACCEPT"])
+            rc, o = core.run([tool, "-I", "INPUT", _posicion(tool), *(["-s", src] if src else []), "-p", proto, "--dport", str(port), "-m", "comment", "--comment", COMMENT, "-j", "ACCEPT"])
             if rc != 0:
                 worst = (rc, o)
     return worst
@@ -101,7 +112,7 @@ def harden() -> list[str]:
         previas = [["-i", "lo"], ["-m", "conntrack", "--ctstate", "ESTABLISHED,RELATED"]]
         if fam == "6":
             previas += [["-p", "ipv6-icmp"], ["-p", "udp", "--dport", "546"]]
-        for n, regla in enumerate(previas, 1):
+        for n, regla in enumerate(previas, int(_posicion(tool))):          # detrás de los bloqueos de IP, como el resto del plan
             rc, o = core.run([tool, "-I", "INPUT", str(n), *regla, "-m", "comment", "--comment", COMMENT, "-j", "ACCEPT"])
             if rc != 0:
                 log.append(f"{tool}: NO se pone DROP porque falló una regla previa ({o.strip()[-160:]})")
