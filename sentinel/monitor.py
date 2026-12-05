@@ -17,7 +17,8 @@ from . import authwatch, core, endurecer, fsevents, heartbeat, kqueue_mac, weblo
 PROFUNDA_CADA = 86400        # una revisión profunda al día
 PROFUNDA_MARGEN = 600        # tras arrancar, una revisión profunda atrasada espera 10 min: deja pasar el arranque del equipo (discos, red, servicios) y aun así corre antes de que el portátil se apague
 PROFUNDA_REINTENTO = 3600    # si una revisión profunda falla, se reintenta en una hora
-LISTO_PLAZO = 120.0          # relevo de vigilantes: lo más que se espera a que el nuevo avise «listo» (inotifywait -r en un árbol enorme tarda en poner sus watches).
+GRACIA_PARADA = 3.0          # al detener el servicio, systemd cierra a la vez inotifywait y journalctl: antes de tomar su cierre por una caída se espera la orden de detenerse
+LISTO_PLAZO = 120.0         # relevo de vigilantes: lo más que se espera a que el nuevo avise «listo» (inotifywait -r en un árbol enorme tarda en poner sus watches).
                              # Pasado el plazo se da por listo (otra versión de inotifywait que no escribe «Watches established.»): un hueco corto es mejor que un viejo que nunca se suelta
 
 def ruta_del_evento(linea: str) -> str:
@@ -459,6 +460,10 @@ class Monitor:
             if self.stop.is_set():
                 return
             if resultado not in (False, "cambio"):
+                # systemd manda la señal de detenerse a todo el grupo a la vez: el programa auxiliar puede cerrarse antes de que la reciba
+                # el monitor. Si la orden llega en este rato, no fue una caída sino el apagado o la actualización.
+                if self.stop.wait(GRACIA_PARADA):
+                    return
                 ahora = time.time()
                 caidas = [x for x in caidas if ahora - x < 600] + [ahora]
                 grave = len(caidas) >= 3

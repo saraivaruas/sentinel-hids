@@ -32,14 +32,15 @@ class VigilantesTests(unittest.TestCase):
         return m.stop.esperas, [(x["sev"], x["msg"]) for x in self.e.events()]
 
     def test_si_termina_solo_se_avisa_y_si_insiste_es_grave(self):
-        esperas, avisos = self.guardar(lambda: None, 5)
+        esperas, avisos = self.guardar(lambda: None, 10)
         self.assertEqual([s for s, _ in avisos], ["medium", "high"]); self.assertIn("se detuvo", avisos[0][1])
-        self.assertEqual(esperas, [5, 5, 60, 60, 60])
+        g = monitor.GRACIA_PARADA                     # antes de cada aviso, un margen por si es el apagado (ver test_guardia_parada.py)
+        self.assertEqual(esperas, [g, 5, g, 5, g, 60, g, 60, g, 60])
 
     def test_si_falla_se_avisa(self):
         def mal():
             raise OSError("journalctl")
-        self.assertIn("falló (OSError)", self.guardar(mal, 1)[1][0][1])
+        self.assertIn("falló (OSError)", self.guardar(mal, 2)[1][0][1])
 
     def test_lo_no_disponible_o_el_reinicio_pedido_no_repiten_avisos(self):
         self.assertEqual(self.guardar(lambda: False, 3), ([60, 60, 60], []))
