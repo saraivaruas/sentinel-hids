@@ -72,6 +72,18 @@ class AuthTests(unittest.TestCase):
             self.a.handle("kernel", f"[UFW BLOCK] SRC=192.168.1.98 DST=224.0.0.251 PROTO=UDP DPT={p}", 2000 + p, kernel=True)
         self.assertNotIn("escaneo_de_puertos", self.kinds())
 
+    def test_difusion_a_la_subred_no_es_un_escaneo(self):
+        """x.x.x.255 no se reconoce por la IP sin la máscara de la red, pero la MAC de destino es la de difusión."""
+        for p in range(1, 30):
+            self.a.handle("kernel", f"[UFW BLOCK] IN=eth0 OUT= MAC=ff:ff:ff:ff:ff:ff:aa:bb:cc:dd:ee:01:08:00 SRC=192.168.1.97 DST=192.168.1.255 PROTO=UDP SPT=5000 DPT={p}", 2000 + p, kernel=True)
+            self.a.handle("kernel", f"[UFW BLOCK] IN=eth0 OUT= MAC=01:00:5e:7f:ff:fa:aa:bb:cc:dd:ee:02:08:00 SRC=192.168.1.96 DST=239.255.255.250 PROTO=UDP SPT=5000 DPT={p}", 2000 + p, kernel=True)
+        self.assertNotIn("escaneo_de_puertos", self.kinds())
+
+    def test_escaneo_dirigido_con_mac_propia_si_avisa(self):
+        for p in range(1, 30):
+            self.a.handle("kernel", f"[UFW BLOCK] IN=eth0 OUT= MAC=82:f3:c0:48:36:62:aa:bb:cc:dd:ee:01:08:00 SRC=192.168.1.97 DST=192.168.1.2 PROTO=TCP SPT=5000 DPT={p}", 2000 + p, kernel=True)
+        self.assertIn("escaneo_de_puertos", self.kinds())
+
     def test_ingreso_correcto_desde_la_red_local_no_avisa(self):
         self.a.handle("sshd", "Accepted publickey for ana from 192.168.1.50 port 5555 ssh2", 5)
         self.a.handle("sshd", "Accepted password for root from 10.0.0.7 port 5555 ssh2", 6)

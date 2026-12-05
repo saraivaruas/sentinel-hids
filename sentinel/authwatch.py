@@ -20,6 +20,19 @@ RE_PREAUTH = re.compile(r"(?:Connection closed by|Disconnected from|Connection r
 RE_SUDO_FAIL = re.compile(r"(\S+)\s*: (\d+) incorrect password attempts?")
 RE_SUDO_ROOT = re.compile(r"(\S+)\s*: .*USER=root ; COMMAND=(.*)")
 RE_UFW = re.compile(r"\[UFW BLOCK\].*?SRC=(\S+).*?PROTO=(\S+)(?:.*?DPT=(\d+))?")
+RE_DST = re.compile(r"\bDST=(\S+)")
+RE_MAC_DESTINO = re.compile(r"\bMAC=([0-9a-fA-F]{2})(?::[0-9a-fA-F]{2}){5}")      # el kernel anota MAC=destino:origen:tipo
+
+
+def no_dirigido(msg: str) -> bool:
+    """¿El paquete que bloqueó el cortafuegos iba a toda la red y no a este equipo? Por la IP de destino (255.255.255.255, multidifusión)
+    o por la MAC de destino: con el bit de grupo encendido es difusión o multidifusión, incluida la difusión a la subred (x.x.x.255),
+    que por la IP sola no se distingue sin conocer la máscara."""
+    dst = RE_DST.search(msg)
+    if dst and packets.no_dirigido(dst.group(1)):
+        return True
+    mac = RE_MAC_DESTINO.search(msg)
+    return bool(mac) and int(mac.group(1), 16) & 1 == 1
 RE_SU_FAIL = re.compile(r"FAILED SU \(to (\S+)\) (\S+) on")
 RE_SU_FAIL_MAC = re.compile(r"BAD SU (\S+) to (\S+) on")
 
@@ -86,8 +99,7 @@ class AuthWatch:
         t = t if t is not None else core.now()
         if kernel:                      # solo el kernel anota bloqueos del cortafuegos: ese texto en otra entrada no significa nada
             m = RE_UFW.search(msg)
-            dst = re.search(r"\bDST=(\S+)", msg)
-            if m and m.group(3) and not (dst and packets.no_dirigido(dst.group(1))):      # los anuncios por difusión de la red local no son un escaneo contra este equipo
+            if m and m.group(3) and not no_dirigido(msg):      # los anuncios por difusión de la red local no son un escaneo contra este equipo
                 self._portscan(m.group(1), int(m.group(3)), t)
             return
         ssh = ident in PROGRAMAS_SSH
