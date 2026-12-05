@@ -809,7 +809,7 @@
     p.missing.forEach((m) => row("+", "Se abrirá el puerto " + m, "Lo pediste en los ajustes (o es el SSH de este equipo)", "info"));
     (p.missing_from || []).forEach(([po, src]) => row("+", "Se abrirá el puerto " + po + " solo desde " + src, "Limitado a ese origen", "info"));
     p.review.forEach((r) => row("?", "Revisar a mano: " + r.label, (/^anywhere/i.test(r.from) ? "Sigue abierta a cualquiera" : "Permite a un equipo concreto (" + r.from + ")") + ": no se toca sola", "info"));
-    if (f.ssh.sessions.length) row("✓", "Sesiones SSH abiertas ahora", f.ssh.sessions.join(", ") + " (se mantienen)", "ok");
+    if (f.ssh.sessions.length) row("✓", "Sesiones SSH abiertas ahora", f.ssh.sessions.join(", ") + " (la conexión abierta sigue; una nueva solo entra desde donde el plan lo permita)", "ok");
     if (!n && !p.review.length) row("✓", "El firewall ya está como lo pediste", "", "ok");
     if (!f.safe) row("!", "El tráfico saliente no está permitido", "No se aplica nada para no cortar tus conexiones SSH de despliegue", "fallo");
     $("#fw-apply").disabled = !n && !f.needs_harden || !f.safe;
@@ -841,7 +841,7 @@
   $("#fw-confirm").addEventListener("click", async (e) => { await runAction("fw_confirmar", null, e.currentTarget); fwDeadline = 0; loadFirewall(); });
   $("#fw-revert").addEventListener("click", async (e) => { await runAction("fw_revertir", null, e.currentTarget); fwDeadline = 0; loadFirewall(); });
   $("#fw-apply").addEventListener("click", async (e) => {
-    if (!(await confirmDlg("Aplicar el plan del firewall", "Se cerrarán los puertos indicados y quedará abierto solo lo que elegiste. Se aplica A PRUEBA: tendrás 90 segundos para confirmar; si no confirmas, vuelve solo a como estaba. Tu SSH se mantiene.", "Aplicar"))) return;
+    if (!(await confirmDlg("Aplicar el plan del firewall", "Se cerrarán los puertos indicados y quedará abierto solo lo que elegiste. Se aplica A PRUEBA: tendrás 90 segundos para confirmar; si no confirmas, vuelve solo a como estaba. Tu conexión SSH actual sigue, pero una nueva solo entrará desde los orígenes que permita el plan.", "Aplicar"))) return;
     const f = await api("/api/firewall"); await runAction("fw_aplicar", { endurecer: !!(f && f.needs_harden) }, e.currentTarget); loadFirewall();
   });
   $("#fw-form").addEventListener("submit", async (e) => {

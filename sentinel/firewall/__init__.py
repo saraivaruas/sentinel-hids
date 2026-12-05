@@ -129,11 +129,81 @@ def plan(rules: list[dict], conf: dict, ssh: dict, outgoing_ok: bool = True) -> 
     return {"remove": remove, "keep": keep, "review": review, "missing": missing, "missing_from": missing_from, "keep_ports": sorted(keep_ports), "ssh": ssh, "safe": outgoing_ok, "restrict": restrict}
 
 
+def ssh_afectado(ssh_puertos, restrict: dict, cerrados: set) -> set:
+    """Los puertos donde sirve SSH que el plan limita a ciertos orígenes o cierra del todo."""
+    return set(ssh_puertos) & (set(restrict) | set(cerrados))
+
+
+def origen_sesion_ssh(env: dict | None = None, who: str | None = None) -> tuple[str, int | None] | None:
+    """(IP de origen, puerto de este equipo) de la sesión SSH desde la que se ejecuta esto, o None si no es una sesión SSH.
+    Primero el entorno (SSH_CONNECTION o SSH_CLIENT); bajo sudo puede no llegar, y entonces se busca en «who» la línea de este terminal."""
+    env = os.environ if env is None else env
+    f = (env.get("SSH_CONNECTION") or "").split()
+    if len(f) >= 4:
+        return f[0], int(f[3]) if f[3].isdigit() else None
+    f = (env.get("SSH_CLIENT") or "").split()
+    if len(f) >= 3:
+        return f[0], int(f[2]) if f[2].isdigit() else None
+    if who is None:
+        try:
+            tty = os.ttyname(0).replace("/dev/", "")
+        except OSError:
+            return None
+        who = core.run(["who"], 10)[1]
+    else:
+        tty = ""
+    for line in who.splitlines():
+        m = re.match(r"^\S+\s+(\S+)\s.*\((\S+?)\)\s*$", line.strip())
+        if m and (not tty or m.group(1) == tty):
+            try:
+                ipaddress.ip_address(m.group(2))
+            except ValueError:
+                continue                          # «(:0)» o el nombre de un servidor X: no es una IP
+            return m.group(2), None
+    return None
+
+
+def sesion_queda_fuera(origen: tuple[str, int | None] | None, restrict: dict, cerrados: set, afectados: set) -> str:
+    """Motivo (texto) si el plan dejaría sin acceso a la sesión SSH actual la próxima vez que se conecte; "" si no hay problema o no se sabe."""
+    if not origen or not afectados:
+        return ""
+    ip, puerto = origen
+    try:
+        dir_ = ipaddress.ip_address(ip.split("%")[0])
+    except ValueError:
+        return ""
+    if dir_.is_loopback:
+        return ""
+    for q in sorted({puerto} & afectados if puerto else afectados):
+        redes = restrict.get(q)
+        if redes is None:
+            return f"el plan cierra el puerto SSH {q} y esta sesión viene de {ip}"
+        if not any(dir_ in ipaddress.ip_network(r, strict=False) for r in redes if (":" in r) == (dir_.version == 6)):
+            return f"el plan limita el puerto SSH {q} a {', '.join(redes)} y esta sesión viene de {ip}"
+    return ""
+
+
+def exigir_ssh(conf: dict, ssh: dict, abiertos: set, cerrados: set, probar: int, sin_prueba: bool, origen: tuple[str, int | None] | None = ...) -> list[str]:
+    """Las dos barreras de S4. Devuelve el mensaje de rechazo, o [] si se puede seguir.
+    1) Si el plan limita o cierra el puerto SSH sin modo prueba (reversión automática), no se aplica salvo «sé lo que hago».
+    2) Si esta sesión SSH vendría de un origen que el plan deja fuera, no se aplica (la conexión abierta sobrevivirá, pero no podrías volver a entrar)."""
+    afectados = ssh_afectado(ssh["ports"], conf.get("restrict", {}), cerrados - abiertos)
+    if not afectados:
+        return []
+    ori = origen_sesion_ssh() if origen is ... else origen
+    motivo = sesion_queda_fuera(ori, conf.get("restrict", {}), cerrados - abiertos, afectados)
+    if motivo:
+        return [f"No se aplicó nada: {motivo}. La conexión abierta seguiría, pero no podrías abrir otra. Añade tu IP a «restrict» de [firewall], o aplica desde la consola del equipo."]
+    if not probar and not sin_prueba:
+        return [f"No se aplicó nada: el plan limita o cierra el puerto SSH ({', '.join(map(str, sorted(afectados)))}) y solo se mantiene la conexión ya abierta. Aplícalo a prueba, con reversión automática:  sudo sentinel firewall aplicar --probar 90  (o, si sabes lo que haces, añade --se-lo-que-hago)."]
+    return []
+
+
 def describe(p: dict, backend: str = "") -> list[str]:
     L = [f"Cortafuegos: {backend or '—'}", "Puertos que quedarán abiertos desde afuera: " + (", ".join(map(str, p["keep_ports"])) or "ninguno")
          + (f"  (SSH que sirve este equipo: {p['ssh']['ports']})" if p["ssh"]["ports"] else "  (este equipo no sirve SSH: tus conexiones ssh hacia otros servidores no se tocan)")]
     if p["ssh"]["sessions"]:
-        L.append("Sesiones SSH abiertas ahora desde: " + ", ".join(p["ssh"]["sessions"]) + " (se mantienen)")
+        L.append("Sesiones SSH abiertas ahora desde: " + ", ".join(p["ssh"]["sessions"]) + " (la conexión abierta sigue, pero una nueva solo entrará desde los orígenes que permita el plan)")
     L += [f"  • se cerrará  {r['label']}  {r['comment']}".rstrip() for r in p["remove"]] or ["  • no hay reglas que cerrar"]
     L += [f"  • se abrirá   {m}/tcp" for m in p["missing"]]
     L += [f"  • se abrirá   {po}/tcp solo desde {src}" for po, src in p.get("missing_from", [])]
@@ -326,7 +396,7 @@ def watch(cfg, alerter) -> dict | None:
     return d
 
 
-def apply(cfg=None, harden: bool = False, state_dir: str | None = None, conf_dirs: list[str] | None = None, probar: int = 0) -> list[str]:
+def apply(cfg=None, harden: bool = False, state_dir: str | None = None, conf_dirs: list[str] | None = None, probar: int = 0, sin_prueba: bool = False, origen=...) -> list[str]:
     """Aplica el plan: copia de las reglas, abre lo que falta, cierra lo que sobra y comprueba que el SSH siga permitido."""
     if not core.is_root():
         return ["Necesita administrador: ejecuta  sudo sentinel firewall aplicar"]
@@ -338,7 +408,11 @@ def apply(cfg=None, harden: bool = False, state_dir: str | None = None, conf_dir
     if probar:
         probar = max(probar, PRUEBA_MINIMA)
     if plataforma.ES_MAC:
-        return pf_mac.apply(conf, probar)
+        ssh = pf_mac.ssh_ports()
+        quiero = pf_mac.deseado(conf, ssh)
+        abiertos = set(quiero["tcp"]) | set(quiero["udp"])
+        rechazo = exigir_ssh(conf, ssh, abiertos, set(ssh["ports"]), probar, sin_prueba, origen)          # en pf todo lo no abierto queda cerrado
+        return rechazo or pf_mac.apply(conf, probar)
     be = pick(conf["backend"])
     if be is None:
         return ["No hay ufw ni iptables instalado."]
@@ -347,6 +421,9 @@ def apply(cfg=None, harden: bool = False, state_dir: str | None = None, conf_dir
         return [f"No pude leer las reglas: {err}"]
     ssh = ssh_ports()
     p = plan(rules, conf, ssh, be.outgoing_allowed())
+    rechazo = exigir_ssh(conf, ssh, set(p["keep_ports"]) - set(conf["restrict"]), {q for r in p["remove"] for q in ports_of(r)}, probar, sin_prueba, origen)
+    if rechazo:
+        return rechazo
     if not p["safe"]:
         return ["No se aplicó nada (el tráfico saliente no está permitido: podría cortar tus despliegues por SSH)."]
     if probar and not (shutil.which("systemd-run") and os.path.isdir("/run/systemd/system")):

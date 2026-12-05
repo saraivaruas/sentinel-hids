@@ -387,7 +387,7 @@ udp UNCONN 0 0 127.0.0.53%lo:53 0.0.0.0:*
         cfg = core.load_config(); cfg.set("firewall", "restrict", "22=100.64.0.0/10")
         with tempfile.TemporaryDirectory() as d, mock.patch.object(core, "is_root", return_value=True), mock.patch.object(core, "run", side_effect=run), \
              mock.patch.object(firewall, "pick", return_value=ufw), mock.patch.object(ufw, "outgoing_allowed", return_value=True), mock.patch.object(firewall, "ssh_ports", return_value={"ports": [22], "sessions": []}):
-            log = firewall.apply(cfg, state_dir=d, conf_dirs=[])
+            log = firewall.apply(cfg, state_dir=d, conf_dirs=[], sin_prueba=True)
         self.assertFalse(any(c[:3] == ["ufw", "--force", "delete"] for c in calls)); self.assertTrue(any("se deja" in ln for ln in log))
 
     def test_restaurar_guarda_las_reglas_y_repone_los_bloqueos(self):

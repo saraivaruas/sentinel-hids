@@ -730,7 +730,7 @@ def cmd_firewall(a) -> int:
         if core.is_root():
             firewall.save_snapshot(cfg)
         return 0
-    print("\n".join(firewall.apply(cfg, harden=a.endurecer, probar=a.probar)))
+    print("\n".join(firewall.apply(cfg, harden=a.endurecer, probar=a.probar, sin_prueba=a.se_lo_que_hago)))
     if core.is_root():
         firewall.save_snapshot(cfg)
     return 0
@@ -1100,7 +1100,8 @@ def main(argv=None) -> int:
     sub.add_parser("test", help="prueba que las alertas lleguen").set_defaults(fn=cmd_test)
     s = sub.add_parser("firewall", help="módulo de cortafuegos (ufw/iptables): estado, plan, aplicar, config"); s.add_argument("accion", nargs="?", default="estado", choices=["estado", "plan", "aplicar", "config", "confirmar", "restaurar"]); s.add_argument("clave", nargs="?", default=""); s.add_argument("valor", nargs="?", default="")
     s.add_argument("--pares", nargs="+", metavar="clave=valor", help="config: varios ajustes a la vez"); s.add_argument("--json", action="store_true"); s.add_argument("--guardar", action="store_true", help="guarda la foto para el panel"); s.add_argument("--endurecer", action="store_true", help="iptables: política de entrada DROP")
-    s.add_argument("--probar", type=int, default=0, metavar="SEG", help="aplica a prueba: si no confirmas en SEG segundos, vuelve atrás solo"); s.add_argument("--pendiente", action="store_true", help="restaurar: la copia de los cambios a prueba"); s.set_defaults(fn=cmd_firewall)
+    s.add_argument("--probar", type=int, default=0, metavar="SEG", help="aplica a prueba: si no confirmas en SEG segundos, vuelve atrás solo"); s.add_argument("--pendiente", action="store_true", help="restaurar: la copia de los cambios a prueba")
+    s.add_argument("--se-lo-que-hago", dest="se_lo_que_hago", action="store_true", help="aplicar: permite limitar o cerrar el puerto SSH sin modo prueba (sin reversión automática)"); s.set_defaults(fn=cmd_firewall)
     s = sub.add_parser("config", help="cambia ajustes de avisos (usado por el panel): sentinel config general.notify_min=high ..."); s.add_argument("pares", nargs="+", metavar="seccion.clave=valor"); s.set_defaults(fn=cmd_config)
     s = sub.add_parser("senuelos", help="activa o apaga los señuelos (puertos falsos)"); s.add_argument("accion", choices=["activar", "desactivar", "estado"]); s.set_defaults(fn=cmd_senuelos)
     s = sub.add_parser("pin", help="PIN de protección: estado, establecer, quitar, verificar"); s.add_argument("accion", choices=["estado", "establecer", "quitar", "verificar", "autorizar", "revocar"]); s.set_defaults(fn=cmd_pin)
