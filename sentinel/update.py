@@ -5,6 +5,7 @@ con la de SHA256SUMS; el paquete debe llamarse «sentinel» y traer exactamente 
 a la actual. Instalar necesita administrador. Para no consultar nada: [update] check = no."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -190,12 +191,9 @@ def automatica(cfg=None, log=print) -> tuple[bool, str]:
     if not info.get("available"):
         return not info.get("error"), f"Sin versión nueva que instalar (tienes la {info['current']})."
     cfg.set("update", "require_signature", "yes")
-    if pin.required():
-        pin.authorize_stop()                  # la publicación firmada es la autorización para reiniciar el servicio al instalarla
-    ok, msg = install(cfg, log)
-    if not ok:
-        pin.revoke_stop()
-    return ok, msg
+    # la publicación firmada es la autorización para reiniciar el servicio al instalarla; el permiso se retira al terminar, salga como salga
+    with pin.permiso_temporal() if pin.required() else contextlib.nullcontext():
+        return install(cfg, log)
 
 
 ERRORES = {"sin_publicaciones": "todavía no hay versiones publicadas", "sin_conexion": "no hay conexión con GitHub"}

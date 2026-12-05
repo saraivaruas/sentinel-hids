@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import os
 import pwd
@@ -231,11 +232,11 @@ def cmd_update(a) -> int:
         if ok and msg.startswith("Sentinel actualizado"):
             core.Alerter(core.load_config()).emit("low", "update", "instalada", msg + " (actualización automática)", key=f"update:auto:{msg}")
         return 0 if ok else 1
-    if a.instalar and pin.required() and core.is_root():
-        pin.authorize_stop()                      # ya demostró el PIN: el reinicio del servicio durante la actualización es legítimo
     cfg = core.load_config()
     if a.instalar:
-        ok, msg = update.install(cfg)
+        # ya demostró el PIN: el reinicio del servicio durante la actualización es legítimo, pero el permiso se retira al terminar (también si falla)
+        with pin.permiso_temporal() if pin.required() and core.is_root() else contextlib.nullcontext():
+            ok, msg = update.install(cfg)
         print(("✔ " if ok else "✖ ") + msg)
         return 0 if ok else 1
     i = update.check(cfg, force=True)
@@ -525,8 +526,16 @@ def _hay_servicios() -> bool:
 def _reiniciar_monitor_autorizado() -> None:
     """El monitor lee la configuración al arrancar: lo reinicia (ya se demostró el PIN, así que no es un «intento de detener»)."""
     if core.is_root() and _hay_servicios() and core.conf_path() == "/etc/sentinel/sentinel.conf":
-        pin.authorize_stop()
-        servicio.reiniciar_monitor()
+        # solo el alcance «parar» (no sirve para despedida ni baseline accept) y solo 60 s: se retira en cuanto el monitor viejo terminó.
+        # Si en macOS no se pudo confirmar que terminó, no se retira ya (daría una falsa alerta): caduca sola a los 60 s.
+        pin.authorize_stop(60, (pin.ALCANCE_PARAR,))
+        try:
+            confirmado = servicio.reiniciar_monitor()
+        except BaseException:
+            pin.revoke_stop()
+            raise
+        if confirmado is not False:
+            pin.revoke_stop()
 
 
 def cmd_smtp(a) -> int:
@@ -800,7 +809,7 @@ def gate(a) -> int | None:
     """None = puede seguir. Si hay PIN y no se demuestra, devuelve el código de salida."""
     if not core.is_root() or not pin.required() or not _protected(a):
         return None
-    if (a.fn.__name__ == "cmd_despedida" or (a.fn.__name__ == "cmd_baseline" and a.action == "accept")) and pin.stop_authorized():
+    if (a.fn.__name__ == "cmd_despedida" or (a.fn.__name__ == "cmd_baseline" and a.action == "accept")) and pin.stop_authorized(pin.ALCANCE_ACEPTAR):
         return None                          # la actualización del paquete ya verificó el PIN hace un momento: no se pregunta dos veces
     given = pin.next_stdin_line() if a.pin_stdin else pin.ask()
     _last_given[0] = given or ""
@@ -828,7 +837,7 @@ def cmd_pin(a) -> int:
             pin.authorize_stop()                # demostró el PIN: ya puede detener los servicios para desinstalar
         return 0 if ok else 1
     if a.accion == "autorizar":                # la actualización del paquete pide permiso para reiniciar el servicio
-        if not was or pin.stop_authorized():
+        if not was or pin.stop_authorized(pin.ALCANCE_ACEPTAR):
             return 0
         given = pin.ask("\nSentinel está protegido con PIN. Escríbelo para actualizar y pulsa Enter (o solo Enter para omitir): ")
         if not given:
@@ -839,6 +848,8 @@ def cmd_pin(a) -> int:
         else:
             print(msg, file=sys.stderr)
         return 0 if ok else 1
+    if a.accion == "revocar":                  # lo usan los instaladores al terminar: retira el permiso concedido con «verificar» o «autorizar»
+        pin.revoke_stop(); return 0
     if a.accion == "quitar":
         ok, msg = pin.clear(_last_given[0], core.Alerter(cfg))
         print(msg); return 0 if ok else 1
@@ -861,15 +872,14 @@ _last_given: list[str] = [""]
 def cmd_detener(a) -> int:
     if not core.is_root():
         print("Necesita administrador: ejecuta  sudo sentinel detener", file=sys.stderr); return 1
-    pin.authorize_stop()
     units = ["sentinel-monitor.service", "sentinel-honeypot.service", "sentinel-scan.timer", "sentinel-report.timer", "sentinel-equipo.timer", "sentinel-update.timer"]
-    if plataforma.ES_MAC:
-        errores = servicio.detener()
-        rc, out = (1 if errores else 0), "\n".join(errores)
-    else:
-        rc, out = core.run(["systemctl", "stop", *units], 60)
-    core.Alerter(core.load_config()).emit("low", "pin", "detenido", "Sentinel fue detenido de forma autorizada (con el PIN)", key=f"stop:{int(core.now())}")
-    pin.revoke_stop()
+    with pin.permiso_temporal(alcance=(pin.ALCANCE_PARAR,)):         # solo para parar, y se retira al terminar aunque falle
+        if plataforma.ES_MAC:
+            errores = servicio.detener()
+            rc, out = (1 if errores else 0), "\n".join(errores)
+        else:
+            rc, out = core.run(["systemctl", "stop", *units], 60)
+        core.Alerter(core.load_config()).emit("low", "pin", "detenido", "Sentinel fue detenido de forma autorizada (con el PIN)", key=f"stop:{int(core.now())}")
     print("Sentinel detenido. Para volver a encenderlo:  sudo sentinel iniciar" if rc == 0 else out.strip()); return 0 if rc == 0 else 1
 
 
@@ -971,17 +981,18 @@ def cmd_historial(a) -> int:
             print("No se borró nada."); return 1
     real = _hay_servicios() and core.log_dir() == "/var/log/sentinel"
     marcha = real and servicio.estado("sentinel-monitor") == "active"
-    if marcha:                       # se detiene para que no vuelva a escribir lo que tiene en memoria
-        pin.authorize_stop()
-        core.run(["launchctl", "bootout", f"system/{servicio.PREFIJO}monitor"] if plataforma.ES_MAC else ["systemctl", "stop", "sentinel-monitor.service"], 60)
-    n, errores = historial.borrar()
-    core.Alerter(core.load_config(), quiet=True).emit("info", "monitor", "historial_borrado", "El historial se borró a petición del administrador", key=f"historial:{int(core.now())}")
-    if marcha:
-        if plataforma.ES_MAC:
-            servicio.iniciar()
-        else:
-            core.run(["systemctl", "start", "sentinel-monitor.service"], 60)
-        pin.revoke_stop()
+    # si el monitor corre, se detiene para que no vuelva a escribir lo que tiene en memoria. En macOS `bootout` puede volver antes de que el
+    # proceso atienda su SIGTERM: el permiso (solo «parar») se mantiene hasta volver a arrancarlo y se retira siempre al terminar.
+    with pin.permiso_temporal(alcance=(pin.ALCANCE_PARAR,)) if marcha else contextlib.nullcontext():
+        if marcha:
+            core.run(["launchctl", "bootout", f"system/{servicio.PREFIJO}monitor"] if plataforma.ES_MAC else ["systemctl", "stop", "sentinel-monitor.service"], 60)
+        n, errores = historial.borrar()
+        core.Alerter(core.load_config(), quiet=True).emit("info", "monitor", "historial_borrado", "El historial se borró a petición del administrador", key=f"historial:{int(core.now())}")
+        if marcha:
+            if plataforma.ES_MAC:
+                servicio.iniciar()
+            else:
+                core.run(["systemctl", "start", "sentinel-monitor.service"], 60)
     print(f"Historial borrado ({n} archivo(s))." + (" No se pudo con: " + "; ".join(errores) if errores else ""))
     return 1 if errores else 0
 
@@ -1092,7 +1103,7 @@ def main(argv=None) -> int:
     s.add_argument("--probar", type=int, default=0, metavar="SEG", help="aplica a prueba: si no confirmas en SEG segundos, vuelve atrás solo"); s.add_argument("--pendiente", action="store_true", help="restaurar: la copia de los cambios a prueba"); s.set_defaults(fn=cmd_firewall)
     s = sub.add_parser("config", help="cambia ajustes de avisos (usado por el panel): sentinel config general.notify_min=high ..."); s.add_argument("pares", nargs="+", metavar="seccion.clave=valor"); s.set_defaults(fn=cmd_config)
     s = sub.add_parser("senuelos", help="activa o apaga los señuelos (puertos falsos)"); s.add_argument("accion", choices=["activar", "desactivar", "estado"]); s.set_defaults(fn=cmd_senuelos)
-    s = sub.add_parser("pin", help="PIN de protección: estado, establecer, quitar, verificar"); s.add_argument("accion", choices=["estado", "establecer", "quitar", "verificar", "autorizar"]); s.set_defaults(fn=cmd_pin)
+    s = sub.add_parser("pin", help="PIN de protección: estado, establecer, quitar, verificar"); s.add_argument("accion", choices=["estado", "establecer", "quitar", "verificar", "autorizar", "revocar"]); s.set_defaults(fn=cmd_pin)
     sub.add_parser("detener", help="detiene Sentinel (pide el PIN si hay uno)").set_defaults(fn=cmd_detener)
     sub.add_parser("iniciar", help="vuelve a encender Sentinel").set_defaults(fn=cmd_iniciar)
     s = sub.add_parser("aprender", help="modo aprendizaje: acepta como normales los puertos, USB y módulos nuevos durante N días (0 = terminar)"); s.add_argument("dias", type=int, nargs="?", default=3); s.set_defaults(fn=cmd_aprender)

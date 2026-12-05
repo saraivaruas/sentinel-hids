@@ -29,6 +29,8 @@ if [ "$1" = "configure" ]; then
     [ -f /var/lib/sentinel/fim_baseline.json ] || /usr/bin/sentinel baseline init || true
     systemctl enable --now sentinel-monitor.service sentinel-scan.timer sentinel-report.timer sentinel-equipo.timer sentinel-update.timer || true
     # con PIN configurado se pregunta UNA sola vez (si no hay forma de preguntarlo o se pulsa Enter, el monitor se reinicia igual tras ~20 s con una alerta)
+    # el permiso que concede «pin autorizar» se retira siempre al salir del postinst (después del reinicio del monitor), también si algo falla
+    trap '/usr/bin/sentinel pin revocar >/dev/null 2>&1 || true' EXIT
     AUT=0; timeout 120 /usr/bin/sentinel pin autorizar || AUT=1
     # la actualización de Sentinel mismo no es un cambio sospechoso: se acepta como nueva referencia
     [ "$AUT" = 0 ] && [ -f /var/lib/sentinel/fim_baseline.json ] && timeout 60 /usr/bin/sentinel baseline accept /opt/sentinel /etc/sentinel \

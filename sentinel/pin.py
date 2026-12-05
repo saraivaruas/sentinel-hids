@@ -5,6 +5,7 @@ Límite honesto: quien ya es root puede saltarse cualquier protección de softwa
 (panel, comandos, systemctl stop, apt remove) y cada intento sin PIN deja una alerta crítica."""
 from __future__ import annotations
 
+import contextlib
 import getpass
 import hashlib
 import hmac
@@ -120,13 +121,25 @@ def clear(pin: str, alerter=None) -> tuple[bool, str]:
 
 
 # ---- permiso temporal para detener el servicio (lo concede quien demostró el PIN)
-def authorize_stop(seconds: int = TOKEN_SECONDS) -> None:
-    core.atomic_write_json(_state("stop_ok.json"), {"until": core.now() + seconds}, 0o600)
+# El permiso tiene alcance: «parar» (el monitor puede detenerse sin dar la alerta de intento de detener) y «aceptar» (el instalador o el
+# desinstalador pueden ejecutar `despedida` y `baseline accept` sin volver a pedir el PIN). Quien solo necesita reiniciar el monitor
+# concede únicamente «parar», y siempre lo retira al terminar (ver `permiso_temporal`).
+ALCANCE_PARAR = "parar"
+ALCANCE_ACEPTAR = "aceptar"
+ALCANCE_TODO = (ALCANCE_PARAR, ALCANCE_ACEPTAR)
 
 
-def stop_authorized() -> bool:
+def authorize_stop(seconds: int = TOKEN_SECONDS, alcance=ALCANCE_TODO) -> None:
+    core.atomic_write_json(_state("stop_ok.json"), {"until": core.now() + seconds, "alcance": list(alcance)}, 0o600)
+
+
+def stop_authorized(alcance: str = ALCANCE_PARAR) -> bool:
     t = core.read_json(_state("stop_ok.json"), {}) or {}
-    return t.get("until", 0) > core.now()
+    if t.get("until", 0) <= core.now():
+        return False
+    # un permiso sin alcance lo escribió la versión anterior (la 2.12.5 al actualizarse sola a esta): vale entero, como allí, para que el
+    # postinst nuevo no vuelva a pedir el PIN. No resta seguridad: este archivo solo lo escribe root, que también podría escribirlo con alcance.
+    return alcance in t.get("alcance", ALCANCE_TODO)
 
 
 def revoke_stop() -> None:
@@ -134,6 +147,16 @@ def revoke_stop() -> None:
         os.remove(_state("stop_ok.json"))
     except OSError:
         pass
+
+
+@contextlib.contextmanager
+def permiso_temporal(seconds: int = TOKEN_SECONDS, alcance=ALCANCE_TODO):
+    """Concede el permiso mientras dura lo autorizado y lo retira siempre al terminar, también si falla."""
+    authorize_stop(seconds, alcance)
+    try:
+        yield
+    finally:
+        revoke_stop()
 
 
 PKG_PROCS = ("apt", "apt-get", "aptitude", "dpkg", "needrestart")

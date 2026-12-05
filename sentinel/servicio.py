@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import plistlib
+import re
 import time
 
 from . import core, plataforma
@@ -148,10 +149,32 @@ def detener(run=None, nombres=None, espera: float = 45.0, dormir=time.sleep) -> 
     return [f"{n}: no se pudo detener {motivo}".rstrip() for n, motivo in pendientes.items()]
 
 
-def reiniciar_monitor(run=None) -> None:
-    """Para que el monitor lea la configuración nueva (solo si ya estaba en marcha)."""
+def _pid_monitor(run) -> str | None:
+    """macOS: el pid con que launchd tiene el monitor ahora (None si no corre)."""
+    rc, out = run(["launchctl", "print", f"system/{PREFIJO}monitor"], 5)
+    m = re.search(r"^\s*pid = (\d+)", out, re.M) if rc == 0 else None
+    return m.group(1) if m else None
+
+
+def reiniciar_monitor(run=None, espera: float = 15.0, dormir=time.sleep) -> bool:
+    """Para que el monitor lea la configuración nueva (solo si ya estaba en marcha).
+
+    True = el monitor viejo ya recibió la orden y terminó (o no había nada que reiniciar). En Linux `systemctl try-restart` espera a que
+    termine la parada; `launchctl kickstart -k` puede volver antes de que el proceso viejo atienda su SIGTERM, así que en macOS se espera
+    a que el pid cambie. Quien concedió un permiso para reiniciar no debe retirarlo antes (daría una falsa alerta de detención)."""
     run = run or core.run
-    if plataforma.ES_MAC:
-        run(["launchctl", "kickstart", "-k", f"system/{PREFIJO}monitor"], 30) if estado("sentinel-monitor", run) == "active" else None
-    else:
+    if not plataforma.ES_MAC:
         run(["systemctl", "try-restart", "sentinel-monitor.service"], 20)
+        return True
+    if estado("sentinel-monitor", run) != "active":
+        return True
+    antes = _pid_monitor(run)
+    run(["launchctl", "kickstart", "-k", f"system/{PREFIJO}monitor"], 30)
+    if antes is None:
+        return True
+    limite = time.monotonic() + espera
+    while time.monotonic() < limite:
+        if _pid_monitor(run) != antes:
+            return True
+        dormir(0.3)
+    return False

@@ -8,13 +8,16 @@ DEST=/opt/sentinel
 if [ -x "$DEST/bin/sentinel" ]; then
   PY="$(cat "$DEST/python" 2>/dev/null || echo /usr/bin/python3)"
   instalado() { "$PY" -I -c "import sys; sys.path.insert(0, '$DEST'); $1"; }
-  if ! instalado "from sentinel import pin; sys.exit(0 if not pin.required() or pin.stop_authorized() else 1)"; then
+  if ! instalado "from sentinel import pin; sys.exit(0 if not pin.required() or pin.stop_authorized(*([pin.ALCANCE_ACEPTAR] if hasattr(pin, 'ALCANCE_ACEPTAR') else [])) else 1)"; then
     "$DEST/bin/sentinel" pin verificar || { echo "Sentinel está protegido con PIN: no se desinstala sin el PIN correcto." >&2; exit 1; }
   fi
   instalado "from sentinel import servicio; sys.exit(1 if servicio.detener() else 0)" || { echo "No pude detener Sentinel." >&2; exit 1; }
 fi
 # con Sentinel ya detenido: se quitan los bloqueos y se dejan a salvo las copias para deshacer los cambios
-if [ -x "$DEST/bin/sentinel" ]; then "$DEST/bin/sentinel" despedida || echo "Aviso: no se pudieron guardar las copias para deshacer los cambios; revisa /var/lib/sentinel antes de borrarlo." >&2; fi
+if [ -x "$DEST/bin/sentinel" ]; then
+  "$DEST/bin/sentinel" despedida || echo "Aviso: no se pudieron guardar las copias para deshacer los cambios; revisa /var/lib/sentinel antes de borrarlo." >&2
+  "$DEST/bin/sentinel" pin revocar >/dev/null 2>&1 || true      # ya no hace falta el permiso concedido con «pin verificar»
+fi
 for u in $(ps -axo uid=,command= | awk '/\/opt\/sentinel\/bin\/sentinel-barra/ {print $1}' | sort -u); do
   launchctl bootout "gui/$u/io.github.saraivaruas.sentinel.barra" >/dev/null 2>&1 || true
 done

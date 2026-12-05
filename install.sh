@@ -195,6 +195,8 @@ if [ -f /var/lib/sentinel/fim_baseline.json ]; then
     if [ -e "$f" ]; then PROPIOS+=("$f"); fi
   done
   # con PIN configurado se pregunta una sola vez, y sirve para aceptar los archivos y para reiniciar el vigilante
+  # el permiso que concede «pin autorizar» se retira siempre al terminar el instalador (incluido el reinicio del monitor del paso 7), también si falla
+  [ "${DRY:-0}" = 1 ] || trap '/usr/local/bin/sentinel pin revocar >/dev/null 2>&1 || true' EXIT
   do_ timeout 120 /usr/local/bin/sentinel pin autorizar || true
   do_ /usr/local/bin/sentinel baseline accept "${PROPIOS[@]}" || echo "  Aviso: sin el PIN no se aceptaron los archivos nuevos; Sentinel avisará de ellos. Cuando puedas: sudo sentinel baseline accept $DEST"
 else

@@ -29,7 +29,8 @@ buscar_python() {
 # El instalador .pkg trae su propio Python (uno por tipo de procesador): así no hacen falta las herramientas de Apple.
 # Una actualización desde el código conserva el Python y el icono que dejó el .pkg.
 INCLUIDO="$AQUI/runtime/$(uname -m).tar.gz"; TMPPY=""
-GUARDADO="$(mktemp -d)"; trap 'rm -rf "$GUARDADO"' EXIT
+GUARDADO="$(mktemp -d)"; # al salir también se retira el permiso que concedió «pin verificar» (no debe quedar abierto tras la instalación, salga como salga)
+trap 'rm -rf "$GUARDADO"; [ "$DRY" = 1 ] || [ ! -x "$DEST/bin/sentinel" ] || "$DEST/bin/sentinel" pin revocar >/dev/null 2>&1 || true' EXIT
 [ -x "$DEST/bin/sentinel-barra" ] && cp "$DEST/bin/sentinel-barra" "$GUARDADO/sentinel-barra"
 if [ -f "$INCLUIDO" ] || [ -x "$DEST/runtime/bin/python3" ]; then
   if [ "$DRY" = 1 ]; then PY="$DEST/runtime/bin/python3"; echo "  [simulación] usar el Python incluido en el paquete"
@@ -50,7 +51,7 @@ modulo() { do_ "$PY" -I -c "import sys; sys.path.insert(0, '$DEST'); from sentin
 # Una instalación anterior con PIN solo se reemplaza con el PIN. Una actualización ya lo comprobó y no lo vuelve a pedir.
 anterior() { "$PY" -I -c "import sys; sys.path.insert(0, '$DEST'); $1"; }
 if [ "$DRY" = 0 ] && [ -x "$DEST/bin/sentinel" ]; then
-  if ! anterior "from sentinel import pin; sys.exit(0 if not pin.required() or pin.stop_authorized() else 1)"; then
+  if ! anterior "from sentinel import pin; sys.exit(0 if not pin.required() or pin.stop_authorized(*([pin.ALCANCE_ACEPTAR] if hasattr(pin, 'ALCANCE_ACEPTAR') else [])) else 1)"; then
     "$DEST/bin/sentinel" pin verificar || { echo "Sentinel está protegido con PIN: no se reinstala sin el PIN correcto." >&2; exit 1; }
   fi
   anterior "from sentinel import servicio; sys.exit(1 if servicio.detener() else 0)" || { echo "No pude detener la versión anterior." >&2; exit 1; }
