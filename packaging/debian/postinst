@@ -41,12 +41,12 @@ if [ "$1" = "configure" ]; then
     # el permiso que concede «pin autorizar» se retira siempre al salir del postinst (después del reinicio del monitor), también si algo falla
     trap '/usr/bin/sentinel pin revocar >/dev/null 2>&1 || true' EXIT
     AUT=0; timeout 120 /usr/bin/sentinel pin autorizar || AUT=1
-    # la actualización de Sentinel mismo no es un cambio sospechoso: se acepta como nueva referencia
-    [ "$AUT" = 0 ] && [ -f /var/lib/sentinel/fim_baseline.json ] && timeout 60 /usr/bin/sentinel baseline accept /opt/sentinel /etc/sentinel \
-      /etc/systemd/system/sentinel-monitor.service /etc/systemd/system/sentinel-honeypot.service /etc/systemd/system/sentinel-scan.service /etc/systemd/system/sentinel-scan.timer \
-      /etc/systemd/system/sentinel-report.service /etc/systemd/system/sentinel-report.timer /etc/systemd/system/sentinel-equipo.service /etc/systemd/system/sentinel-equipo.timer /etc/systemd/system/timers.target.wants/sentinel-equipo.timer /etc/systemd/system/timers.target.wants/sentinel-update.timer /etc/systemd/system/multi-user.target.wants/sentinel-monitor.service \
-      /etc/systemd/system/multi-user.target.wants/sentinel-honeypot.service /etc/systemd/system/timers.target.wants/sentinel-scan.timer /etc/systemd/system/timers.target.wants/sentinel-report.timer \
-      >/dev/null 2>&1 || true
+    # la actualización de Sentinel mismo no es un cambio sospechoso, pero SOLO lo que trae el paquete y coincide con su huella (manifiesto): nunca la
+    # configuración ni un archivo ajeno que alguien dejara en /opt/sentinel. Lo que no coincide sigue vigilado y avisando.
+    if [ "$AUT" = 0 ] && [ -f /var/lib/sentinel/fim_baseline.json ]; then
+      RC=0; timeout 120 /usr/bin/sentinel baseline paquete >/dev/null 2>&1 || RC=$?
+      [ "$RC" != 1 ] || echo "Sentinel: algunos archivos no coinciden con el paquete; se siguen vigilando y Sentinel avisará de ellos (míralos en el panel o con: sentinel events)."
+    fi
     # Sentinel NO abre puertos: retira las reglas de cortafuegos que dejaron versiones anteriores. Desde la 2.2.0 los señuelos solo se
     # encienden a propósito: al actualizar desde una de esas se dejan como estén ($2 = versión que había)
     if [ -n "${2:-}" ] && dpkg --compare-versions "$2" ge 2.2.0; then

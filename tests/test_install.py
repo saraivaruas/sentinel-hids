@@ -158,6 +158,19 @@ class DebTests(unittest.TestCase):
         build = open(os.path.join(ROOT, "packaging", "build-deb.sh")).read()
         self.assertNotIn("conffiles", build.replace("sin «conffile»", ""))
 
+    def test_al_actualizar_solo_se_acepta_lo_que_trae_el_paquete(self):
+        """El postinst usa «baseline paquete» (huellas del manifiesto): aceptar /opt/sentinel o /etc/sentinel enteros dejaba pasar un archivo
+        plantado o un cambio de configuración en la siguiente actualización."""
+        post = open(os.path.join(ROOT, "packaging", "debian", "postinst")).read()
+        self.assertIn("timeout 120 /usr/bin/sentinel baseline paquete", post)
+        self.assertNotIn("baseline accept", post)
+        self.assertNotRegex(post, r"baseline\s+accept[^\n]*/(opt|etc)/sentinel\b")
+        linea = next(ln for ln in post.splitlines() if "baseline paquete" in ln)
+        self.assertIn(">/dev/null 2>&1", linea)                                  # el detalle no sale por pantalla
+        self.assertIn('[ "$AUT" = 0 ] && [ -f /var/lib/sentinel/fim_baseline.json ]', post)
+        self.assertIn("pin revocar", post)
+        self.assertIn("se siguen vigilando", post)
+
     def test_el_paquete_no_enciende_los_senuelos(self):
         post = open(os.path.join(ROOT, "packaging", "debian", "postinst")).read()
         self.assertIn("disable --now sentinel-honeypot", post); self.assertNotIn("enable --now sentinel-honeypot", post)
