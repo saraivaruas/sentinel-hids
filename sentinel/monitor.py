@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 
-from . import authwatch, core, endurecer, fsevents, heartbeat, weblogs, firewall, fim, pin, honeypot, hostcheck, intel as intel_mod, packets, plataforma, update
+from . import authwatch, core, endurecer, fsevents, heartbeat, kqueue_mac, weblogs, firewall, fim, pin, honeypot, hostcheck, intel as intel_mod, packets, plataforma, update
 
 
 PROFUNDA_CADA = 86400        # una revisión profunda al día
@@ -40,6 +40,15 @@ class VigilanteInotify:
             self.proc.terminate()
         except OSError:
             pass
+
+
+class ParteVigilante:
+    """Un vigilante que corre en su hilo: `listo` cuando ya vigila, `fin` cuando el hilo terminó y `fallo` con la excepción si la hubo."""
+
+    def __init__(self):
+        self.listo = threading.Event()
+        self.fin = threading.Event()
+        self.fallo: list[BaseException] = []
 
 
 class Monitor:
@@ -74,6 +83,7 @@ class Monitor:
         self._nuevas: list[tuple[int, str]] = []             # (generación, raíz) de las raíces que aparecieron: se vuelven a encolar cuando el vigilante nuevo queda listo
         self._gen_viva: dict[str, int] = {}                  # ciclo -> generación con que arrancó su vigilante activo
         self._plazo_listo = LISTO_PLAZO
+        self._kq_avisado = False                             # el aviso de que kqueue no sirve sale una sola vez
 
     # ---------- latido: permite saber si Sentinel sigue vivo
     def heartbeat(self) -> None:
@@ -225,22 +235,47 @@ class Monitor:
         finally:
             self._arranque_fs.set()
 
-    def _ciclo_fsevents(self, ok) -> str | None:
-        """Una vida del stream de FSEvents (las raíces se leen en cada arranque). Devuelve «cambio» si hay que relanzarlo a propósito
-        (raíces nuevas o una raíz movida) y False si FSEvents no pudo funcionar: ya se vigila con el sondeo.
+    def _parte(self, fn) -> "ParteVigilante":
+        """Corre `fn(listo)` (un vigilante que bloquea) en un hilo propio y vuelve en seguida."""
+        parte = ParteVigilante()
 
-        Relevo: `vigilar` corre en un hilo propio, así el ciclo puede devolver «cambio» con el stream viejo todavía activo; lo detiene el ciclo
-        siguiente cuando su stream avisa que arrancó (sin hueco sin vigilancia)."""
+        def correr() -> None:
+            try:
+                fn(parte.listo.set)
+            except BaseException as e:
+                parte.fallo.append(e)
+            finally:
+                parte.fin.set()
+        threading.Thread(target=correr, daemon=True).start()
+        return parte
+
+    def _avisar_kqueue(self, motivo: str) -> None:
+        """kqueue no sirve (o se cayó): FSEvents sigue con las carpetas, y los archivos sueltos quedan cubiertos por la revisión completa
+        (cada 15 min). Un solo aviso, con clave fija: no se repite en cada relevo."""
+        if self._kq_avisado:
+            return
+        self._kq_avisado = True
+        self.alerter.emit("low", "monitor", "kqueue", f"{motivo}; los archivos sueltos (como ~/.zshrc) se revisan solo con la revisión completa de integridad cada 15 min", key="mon:kqueue:fallo")
+
+    def _ciclo_fsevents(self, ok) -> str | None:
+        """Una vida de la vigilancia de macOS: un stream de FSEvents para las carpetas raíz y kqueue para los archivos sueltos (las raíces se leen
+        en cada arranque). Devuelve «cambio» si hay que relanzarla a propósito (raíces nuevas o una raíz movida) y False si FSEvents no pudo
+        funcionar: ya se vigila con el sondeo (que también cubre los archivos sueltos, así que kqueue no se usa en ese caso).
+
+        Relevo: cada vigilante corre en un hilo propio, así el ciclo puede devolver «cambio» con la vida vieja todavía activa; la detiene el
+        ciclo siguiente cuando la suya avisa que arrancó (sin hueco sin vigilancia). Si kqueue falla se avisa una vez y FSEvents sigue."""
         if self._fs_caido:
             return False
         gen = self._generacion
         plan = fsevents.Plan(self.fim.roots())
-        if not plan.vigiladas:
+        if not (plan.vigiladas or plan.kqueue):
             self._arranque_fs.set()
             self.stop.wait(30)                               # no hay nada que vigilar hoy: se espera a que vuelva
             return "cambio"
-        relanzar, parar, listo, fin = threading.Event(), threading.Event(), threading.Event(), threading.Event()
-        fallo: list[BaseException] = []
+        relanzar, parar = threading.Event(), threading.Event()
+
+        def seguir() -> bool:
+            return not (self.stop.is_set() or parar.is_set())
 
         def entregar(eventos) -> None:
             cambiadas, revisar, raiz = plan.clasificar(eventos)
@@ -252,46 +287,63 @@ class Monitor:
             if raiz:
                 relanzar.set()
 
-        def correr() -> None:
-            try:
-                fsevents.vigilar(plan.vigiladas, entregar, lambda: not (self.stop.is_set() or parar.is_set()), listo=listo.set)
-            except BaseException as e:   # `vigilar` solo falla al preparar el stream; un error de ctypes (ArgumentError) también cuenta
-                fallo.append(e)
-            finally:
-                fin.set()
-        hilo = threading.Thread(target=correr, daemon=True)
-        hilo.start()
-        limite = time.monotonic() + self._plazo_listo
+        def entregar_archivos(rutas) -> None:                # kqueue entrega rutas declaradas: no hay nada que traducir
+            for p in rutas:
+                if ok(p):
+                    self.q.put(p)
+        fs = self._parte(lambda listo: fsevents.vigilar(plan.vigiladas, entregar, seguir, listo=listo)) if plan.vigiladas else None
+        kq = None
+        if plan.kqueue:
+            if kqueue_mac.disponible():
+                kq = self._parte(lambda listo: kqueue_mac.vigilar_archivos(plan.kqueue, entregar_archivos, seguir, listo=listo))
+            else:
+                self._avisar_kqueue("kqueue no está disponible en este equipo")
         relevado = False
         try:
-            while not (listo.is_set() or fin.is_set() or self.stop.is_set() or time.monotonic() >= limite):
-                listo.wait(0.2)
-            if fallo and not listo.is_set():
-                if self._relevo.get("fsevents"):             # había un stream viejo vigilando: se queda, y el _guard reintenta
-                    raise fallo[0]
-                e = fallo[0]
+            limite = time.monotonic() + self._plazo_listo
+            while not self.stop.is_set() and time.monotonic() < limite and not all(x.listo.is_set() or x.fin.is_set() for x in (fs, kq) if x):
+                self.stop.wait(0.05)                         # el arranque es cosa de milisegundos
+            if fs and fs.fallo and not fs.listo.is_set():
+                if self._relevo.get("fsevents"):             # había una vida vieja vigilando: se queda, y el _guard reintenta
+                    raise fs.fallo[0]
+                e = fs.fallo[0]
                 self._caer_al_sondeo(ok, f"FSEvents no pudo arrancar ({e if isinstance(e, OSError) else f'{type(e).__name__}: {e}'})")
                 return False
-            if listo.is_set():
+            if kq and not kq.listo.is_set() and kq.fin.is_set():
+                e = kq.fallo[0] if kq.fallo else None
+                self._avisar_kqueue("kqueue no pudo arrancar" + (f" ({e if isinstance(e, OSError) else f'{type(e).__name__}: {e}'})" if e else ""))
+                kq = None
+            principal = fs or kq
+            if principal is not None and principal.listo.is_set():
+                self.vigilancia = "FSEvents y kqueue" if fs and kq else ("FSEvents" if fs else "kqueue")
                 self._arranque_fs.set()
                 self._listo_nuevo("fsevents", gen)
-                while not fin.wait(1):
+                while not principal.fin.wait(1):
                     if self.stop.is_set():
                         return None
                     if relanzar.is_set() or self._generacion != gen:
                         self._dejar_relevo("fsevents", parar.set)
                         relevado = True
                         return "cambio"
-            if fallo:                                        # falló con el stream ya andando: lo cuenta el _guard
-                raise fallo[0]
+                    if kq and kq.fin.is_set():               # kqueue se cayó con la vida en marcha: FSEvents sigue
+                        self._avisar_kqueue("kqueue dejó de vigilar" + (f" ({type(kq.fallo[0]).__name__})" if kq.fallo else ""))
+                        kq = None
+            elif principal is None:                          # solo había archivos sueltos y kqueue no sirve: se espera y se reintenta
+                self._arranque_fs.set()
+                self.stop.wait(30)
+                return "cambio"
+            if principal is not None and principal.fallo:    # falló con el vigilante ya andando: lo cuenta el _guard
+                raise principal.fallo[0]
             self._revisar_raices()                           # si terminó porque las raíces cambiaron, no es una caída
             return "cambio" if relanzar.is_set() or self._generacion != gen else None
         finally:
             if not relevado:
-                parar.set()                                  # murió, no llegó a estar listo o el monitor se detiene (un viejo pendiente sigue vigilando)
+                parar.set()                                  # murió, no llegó a estar listo o el monitor se detiene (una vida vieja pendiente sigue vigilando)
             if self.stop.is_set():
                 self._soltar_relevos()
-                hilo.join(3)                                 # que el stream se cierre limpio antes de salir
+                for x in (fs, kq):
+                    if x:
+                        x.fin.wait(3)                        # que se cierre limpio antes de salir
 
     def live_fim(self) -> bool:
         ex = self.fim.excludes

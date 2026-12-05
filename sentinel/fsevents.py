@@ -4,7 +4,8 @@ Es el equivalente de inotify: el sistema avisa de cada cambio en el momento, en 
 
 - Un solo «stream» vigila todas las carpetas. FSEvents es siempre recursivo y entrega rutas REALES (/etc llega como /private/etc, la
   carpeta temporal como /private/var/folders/...); la referencia de integridad usa las rutas DECLARADAS, así que `Plan` las traduce.
-- Una raíz que es un archivo suelto se vigila por su carpeta padre y solo se conservan los eventos de ese archivo exacto.
+- FSEvents vigila solo las carpetas raíz. Un archivo suelto NO hace vigilar su carpeta padre (sería recursivo: el HOME entero por un ~/.zshrc): se
+  vigila con kqueue (sentinel/kqueue_mac.py), salvo los que ya quedan dentro de una carpeta raíz, que este stream ya cubre.
 - Eventos perdidos (MustScanSubDirs, UserDropped, KernelDropped) piden revisar la raíz afectada entera; RootChanged pide relanzar.
 - El callback corre en un hilo de GCD: solo decodifica y entrega, y no deja escapar ninguna excepción.
 
@@ -128,19 +129,26 @@ class Plan:
             r = _sin_barra(r)
             if os.path.isdir(r) and not os.path.islink(r):
                 self.dirs.append(r)
-                vigilada = r
+                pares[(_sin_barra(os.path.realpath(r)), r)] = None
             else:
                 self.files.add(r)
-                vigilada = os.path.dirname(r) or "/"          # un archivo suelto se vigila por su carpeta
-            if os.path.isdir(vigilada):
-                pares[(_sin_barra(os.path.realpath(vigilada)), vigilada)] = None
         # (ruta real, ruta declarada), de la más larga a la más corta: gana el prefijo más específico
-        self.mapa = sorted(pares, key=lambda par: (-len(par[0]), par))
-        reales = sorted({real for real, _ in self.mapa}, key=lambda r: (len(r), r))
-        self.vigiladas: list[str] = []          # sin las que ya quedan dentro de otra: FSEvents es recursivo y repetirlas duplicaría eventos
+        reales = sorted({real for real, _ in pares}, key=lambda r: (len(r), r))
+        self.vigiladas: list[str] = []          # SOLO carpetas raíz, sin las que ya quedan dentro de otra: FSEvents es recursivo y repetirlas duplicaría eventos
         for real in reales:
             if not any(real == v or real.startswith(v.rstrip("/") + "/") for v in self.vigiladas):
                 self.vigiladas.append(real)
+        # Un archivo suelto NO hace vigilar su carpeta padre (FSEvents es recursivo: /Users/x entero por un ~/.zshrc): va a kqueue, salvo
+        # los que ya quedan dentro de una carpeta raíz, que FSEvents cubre (y cuya carpeta padre se traduce igual que el resto de esa raíz).
+        self.kqueue: list[str] = []
+        for f in sorted(self.files):
+            padre = os.path.dirname(f) or "/"
+            real = _sin_barra(os.path.realpath(padre))
+            if os.path.isdir(padre) and any(real == v or real.startswith(v.rstrip("/") + "/") for v in self.vigiladas):
+                pares[(real, padre)] = None
+            else:
+                self.kqueue.append(f)
+        self.mapa = sorted(pares, key=lambda par: (-len(par[0]), par))
 
     def traducir(self, ruta: str) -> list[str]:
         """Ruta real del evento → rutas declaradas (casi siempre una; varias si dos raíces declaradas son la misma carpeta real)."""

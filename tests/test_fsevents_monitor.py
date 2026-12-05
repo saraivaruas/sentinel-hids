@@ -7,7 +7,7 @@ import unittest
 from unittest import mock
 
 from helpers import Env
-from sentinel import fsevents, monitor
+from sentinel import fsevents, kqueue_mac, monitor
 
 
 def esperar(cond, seg=5.0):
@@ -285,6 +285,138 @@ class FsEventsMonitorTests(unittest.TestCase):
             self.assertTrue(esperar(lambda: not self.m.q.empty()))
             self.assertEqual(self.m.q.get_nowait(), "/nueva")             # y otra vez al quedar listo
             self.m.stop.set()
+
+
+class FsEventsYKqueueTests(unittest.TestCase):
+    """Las carpetas raíz con FSEvents y los archivos sueltos con kqueue, en la misma vida del ciclo y con el mismo relevo."""
+
+    def setUp(self):
+        self.e = Env(); self.addCleanup(self.e.close)
+        self.m = monitor.Monitor(self.e.cfg)
+        self.addCleanup(self.m.stop.set)
+        self.ok = lambda p: not p.endswith(".swp")
+        self.suelto = os.path.join(self.e.dir, "zshrc"); open(self.suelto, "w").close()
+        self.raices = [self.e.tree, self.suelto]
+        self.base = os.path.realpath(self.e.tree)
+        p = mock.patch.object(self.m.fim, "roots", side_effect=lambda: list(self.raices)); p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(monitor.kqueue_mac, "disponible", return_value=True); p.start(); self.addCleanup(p.stop)
+        self.fs, self.kq = [], []                                     # lo que recibió cada llamada a los vigilantes falsos
+
+    def avisos_kq(self):
+        return [x for x in self.e.events() if x["kind"] == "kqueue"]
+
+    def vigilar_fs(self, esperar_parada=False):
+        def f(rutas, entregar, seguir, listo=None, **kw):
+            st = {"rutas": rutas, "entregar": entregar, "seguir": seguir, "activo": True}
+            self.fs.append(st)
+            listo()
+            if esperar_parada:
+                corre_hasta_que_lo_paren(seguir)
+            st["activo"] = False
+        return f
+
+    def vigilar_kq(self, esperar_parada=False, fallo=None, tras=None):
+        def f(archivos, entregar, seguir, listo=None, **kw):
+            st = {"archivos": archivos, "entregar": entregar, "seguir": seguir, "activo": True}
+            self.kq.append(st)
+            if fallo:
+                raise fallo
+            listo()
+            if tras:
+                tras(st)
+            if esperar_parada:
+                corre_hasta_que_lo_paren(seguir)
+            st["activo"] = False
+        return f
+
+    def ciclo(self, fs=None, kq=None):
+        with mock.patch.object(monitor.fsevents, "vigilar", side_effect=fs or self.vigilar_fs()), \
+                mock.patch.object(monitor.kqueue_mac, "vigilar_archivos", side_effect=kq or self.vigilar_kq()):
+            return self.m._ciclo_fsevents(self.ok)
+
+    def test_las_carpetas_van_a_fsevents_y_los_archivos_sueltos_a_kqueue(self):
+        def kq(archivos, entregar, seguir, listo=None, **kw):
+            listo()
+            entregar([self.suelto, self.suelto + ".swp"])               # kqueue entrega rutas declaradas
+        self.assertIsNone(self.ciclo(kq=kq))
+        self.assertEqual(self.fs[0]["rutas"], [self.base])               # FSEvents solo la carpeta raíz, no la carpeta padre del archivo
+        self.assertEqual(self.m.vigilancia, "FSEvents y kqueue")
+        self.assertEqual(self.m.q.get_nowait(), self.suelto)             # el filtro de siempre se aplica a lo de kqueue
+        self.assertTrue(self.m.q.empty())
+
+    def test_si_kqueue_no_arranca_se_avisa_una_vez_y_fsevents_sigue(self):
+        kq = self.vigilar_kq(fallo=OSError("EMFILE"))
+        self.assertIsNone(self.ciclo(kq=kq))
+        self.assertEqual(self.m.vigilancia, "FSEvents")
+        a = self.avisos_kq()
+        self.assertEqual(len(a), 1); self.assertEqual(a[0]["sev"], "low")
+        self.assertIn("revisión completa", a[0]["msg"])
+        self.assertFalse(self.m._fs_caido)                                # no se cae al sondeo
+        self.assertIsNone(self.ciclo(kq=kq))                              # otra vida: el aviso no se repite
+        self.assertEqual(len(self.avisos_kq()), 1)
+
+    def test_si_kqueue_no_esta_disponible_se_avisa_y_fsevents_sigue(self):
+        with mock.patch.object(monitor.kqueue_mac, "disponible", return_value=False):
+            self.assertIsNone(self.ciclo())
+        self.assertEqual(self.kq, [])
+        self.assertEqual(len(self.avisos_kq()), 1)
+
+    def test_si_kqueue_se_cae_con_la_vida_en_marcha_se_avisa_y_fsevents_sigue(self):
+        def cae(st):
+            raise RuntimeError("se rompió")
+        fs = self.vigilar_fs(esperar_parada=True)
+        resultados = []
+
+        def hilo():
+            resultados.append(self.ciclo(fs=fs, kq=self.vigilar_kq(tras=cae)))
+        t = threading.Thread(target=hilo, daemon=True); t.start()
+        self.assertTrue(esperar(lambda: len(self.avisos_kq()) == 1))
+        self.assertTrue(self.fs[0]["activo"])                             # FSEvents sigue vigilando
+        self.m.stop.set(); t.join(5)
+        self.assertEqual(resultados, [None])
+
+    def test_si_fsevents_no_arranca_cae_al_sondeo_y_kqueue_se_detiene(self):
+        def fs(*a, **kw):
+            raise OSError("FSEventStreamStart no pudo arrancar el stream")
+        with mock.patch.object(self.m, "_sondeo") as sondeo:
+            self.assertIs(self.ciclo(fs=fs, kq=self.vigilar_kq(esperar_parada=True)), False)
+            threading.Event().wait(0.2)
+        sondeo.assert_called_once()
+        self.assertTrue(esperar(lambda: not self.kq[0]["activo"]))        # el sondeo ya cubre los archivos: kqueue no sigue
+        self.assertEqual(self.avisos_kq(), [])
+
+    def test_solo_archivos_sueltos_usan_solo_kqueue(self):
+        self.raices = [self.suelto]
+        self.assertIsNone(self.ciclo())
+        self.assertEqual(self.fs, [])
+        self.assertEqual(self.kq[0]["archivos"], [self.suelto])
+        self.assertEqual(self.m.vigilancia, "kqueue")
+
+    def test_solo_archivos_sueltos_y_kqueue_roto_espera_y_reintenta(self):
+        self.raices = [self.suelto]
+        with mock.patch.object(self.m.stop, "wait") as espera:
+            self.assertEqual(self.ciclo(kq=self.vigilar_kq(fallo=OSError("x"))), "cambio")
+        espera.assert_any_call(30)
+        self.assertEqual(len(self.avisos_kq()), 1)
+        self.assertTrue(self.m._arranque_fs.is_set())
+
+    def test_el_relevo_detiene_los_dos_vigilantes_de_la_vida_vieja_solo_al_estar_lista_la_nueva(self):
+        resultados = []
+
+        def hilo():
+            try:
+                resultados.append(self.ciclo(fs=self.vigilar_fs(True), kq=self.vigilar_kq(True)))
+            except Exception as e:
+                resultados.append(e)
+        t = threading.Thread(target=hilo, daemon=True); t.start()
+        self.addCleanup(self.m.stop.set)
+        self.assertTrue(esperar(lambda: self.m._gen_viva.get("fsevents") == 0))
+        self.m._generacion += 1
+        t.join(5)
+        self.assertEqual(resultados, ["cambio"])
+        self.assertTrue(self.fs[0]["activo"] and self.kq[0]["activo"])    # los dos siguen mientras el relevo está pendiente
+        self.m._soltar_relevos()
+        self.assertTrue(esperar(lambda: not self.fs[0]["activo"] and not self.kq[0]["activo"]))
 
 
 if __name__ == "__main__":

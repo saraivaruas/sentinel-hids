@@ -208,17 +208,39 @@ class PlanTests(unittest.TestCase):
         c, _, _ = p.clasificar([(self.real + "/otra/x", 0x100), (self.real + "/sshx", 0x100), (self.real + "/ssh2/y", 0x100), ("/otro/lugar", 0x100)])
         self.assertEqual(c, [])
 
-    def test_un_archivo_suelto_vigila_la_carpeta_padre_y_solo_conserva_ese_archivo(self):
+    def test_un_archivo_suelto_no_hace_vigilar_su_carpeta_padre_va_a_kqueue(self):
         p = fe.Plan([self.enlace + "/hosts"])
-        self.assertEqual(p.vigiladas, [self.real])
-        c, _, _ = p.clasificar([(self.real + "/hosts", 0x1000), (self.real + "/otro", 0x100), (self.real + "/hosts.bak", 0x100), (self.real + "/ssh/hosts", 0x100)])
-        self.assertEqual(c, [self.enlace + "/hosts"])
+        self.assertEqual(p.vigiladas, [])                                               # FSEvents es recursivo: no se vigila la carpeta entera por un archivo
+        self.assertEqual(p.kqueue, [self.enlace + "/hosts"])                            # con la ruta declarada
+        c, _, _ = p.clasificar([(self.real + "/hosts", 0x1000), (self.real + "/otro", 0x100)])
+        self.assertEqual(c, [])                                                         # y lo que llegara de FSEvents no es de este plan
 
-    def test_archivo_y_carpeta_juntos_vigilan_una_sola_carpeta(self):
+    def test_archivo_y_carpeta_hermanos_vigilan_solo_la_carpeta_y_el_archivo_va_a_kqueue(self):
         p = fe.Plan([self.enlace + "/hosts", self.enlace + "/ssh"])
-        self.assertEqual(p.vigiladas, [self.real])                                      # la de «ssh» queda dentro: no se repite
+        self.assertEqual(p.vigiladas, [self.real + "/ssh"])                             # solo la carpeta raíz, no su padre
+        self.assertEqual(p.kqueue, [self.enlace + "/hosts"])
         c, _, _ = p.clasificar([(self.real + "/ssh/a", 0x100), (self.real + "/hosts", 0x100), (self.real + "/otra/b", 0x100)])
-        self.assertEqual(sorted(c), sorted([self.enlace + "/ssh/a", self.enlace + "/hosts"]))
+        self.assertEqual(c, [self.enlace + "/ssh/a"])
+
+    def test_un_archivo_dentro_de_una_carpeta_raiz_lo_cubre_fsevents_y_no_va_a_kqueue(self):
+        open(os.path.join(self.real, "ssh", "config"), "w").close()
+        p = fe.Plan([self.real, self.real + "/ssh/config"])
+        self.assertEqual(p.vigiladas, [self.real])
+        self.assertEqual(p.kqueue, [])
+        c, _, _ = p.clasificar([(self.real + "/ssh/config", 0x1000), (self.real + "/ssh/otro", 0x1000)])
+        self.assertEqual(sorted(c), sorted([self.real + "/ssh/config", self.real + "/ssh/otro"]))
+
+    def test_un_archivo_dentro_de_una_carpeta_raiz_declarada_con_otro_nombre_se_traduce(self):
+        open(os.path.join(self.real, "ssh", "config"), "w").close()
+        p = fe.Plan([self.real + "/ssh", self.enlace + "/ssh/config"])                  # el archivo se declaró por el enlace y la carpeta por la ruta real
+        self.assertEqual(p.kqueue, [])
+        c, _, _ = p.clasificar([(self.real + "/ssh/config", 0x1000)])
+        self.assertIn(self.enlace + "/ssh/config", c)
+
+    def test_solo_archivos_sueltos_no_dejan_nada_para_fsevents(self):
+        p = fe.Plan([self.real + "/hosts", self.real + "/ssh/../hosts"])
+        self.assertEqual(p.vigiladas, [])
+        self.assertTrue(p.kqueue)
 
     def test_etc_llega_como_private_etc(self):
         """Caso de macOS: /etc es un enlace a /private/etc y la referencia usa la ruta declarada."""
@@ -227,8 +249,9 @@ class PlanTests(unittest.TestCase):
             p = fe.Plan(["/etc/ssh", "/etc/hosts", "/var/folders/x", "/Library/LaunchDaemons"])
         c, _, _ = p.clasificar([("/private/etc/ssh/sshd_config", 0x100), ("/private/etc/hosts", 0x1000), ("/private/etc/passwd", 0x1000),
                                 ("/private/var/folders/x/a/b.txt", 0x100), ("/Library/LaunchDaemons/com.x.plist", 0x100)])
-        self.assertEqual(c, ["/etc/ssh/sshd_config", "/etc/hosts", "/var/folders/x/a/b.txt", "/Library/LaunchDaemons/com.x.plist"])
-        self.assertEqual(p.vigiladas, ["/private/etc", "/Library/LaunchDaemons", "/private/var/folders/x"])
+        self.assertEqual(c, ["/etc/ssh/sshd_config", "/var/folders/x/a/b.txt", "/Library/LaunchDaemons/com.x.plist"])
+        self.assertEqual(p.vigiladas, ["/private/etc/ssh", "/Library/LaunchDaemons", "/private/var/folders/x"])        # /private/etc entero ya no: /etc/hosts va a kqueue
+        self.assertEqual(p.kqueue, ["/etc/hosts"])
 
     def test_una_raiz_declarada_con_private_sigue_igual(self):
         with mock.patch("os.path.isdir", return_value=True), mock.patch("os.path.islink", return_value=False):
@@ -293,6 +316,7 @@ class FSEventsRealTests(unittest.TestCase):
         os.makedirs(carpeta)
         open(suelto, "w").close()
         plan = fe.Plan([carpeta, suelto])
+        self.assertEqual(plan.kqueue, [suelto])                  # el archivo suelto ya no lo vigila FSEvents
         vistos, candado, fin, listo, res = [], threading.Lock(), threading.Event(), threading.Event(), {}
 
         def entregar(eventos):
@@ -326,13 +350,12 @@ class FSEventsRealTests(unittest.TestCase):
         self.assertTrue(espera(a, lambda: os.chmod(a, 0o600)), "chmod")
         self.assertTrue(espera(b, lambda: os.rename(a, b)), "renombrar (llega la ruta nueva)")
         self.assertTrue(espera(b, lambda: os.remove(b)), "borrar")
-        self.assertTrue(espera(suelto, lambda: os.chmod(suelto, 0o600)), "archivo suelto")
         otro = os.path.join(d, "otro.txt")
         open(otro, "w").close()
         time.sleep(2)
         with candado:
             self.assertNotIn(otro, vistos)                       # un vecino del archivo suelto no cuenta
-            self.assertTrue(all(p == suelto or p.startswith(carpeta) for p in vistos))
+            self.assertTrue(all(p.startswith(carpeta) for p in vistos))
         fin.set(); t.join(10)
         self.assertFalse(t.is_alive())
 
