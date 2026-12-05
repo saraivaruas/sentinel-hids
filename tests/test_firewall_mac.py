@@ -12,7 +12,8 @@ LSOF = "p1\ncnginx\nf3\nPTCP\nn*:80\np2\ncjava\nf4\nPTCP\nn*:9200\np3\ncpostgres
 class PfMacTests(unittest.TestCase):
     def setUp(self):
         self.e = Env(extra="[firewall]\nallow_tcp = 80\nprofile = custom\n"); self.addCleanup(self.e.close)
-        self.cargado, self.ssh, self.calls = "", True, []
+        self.cargado, self.ssh, self.calls, self.info = "", True, [], (0, "Status: Enabled")
+        self.alertas = mock.Mock()
         for p in (mock.patch.object(plataforma, "ES_MAC", True), mock.patch.object(core, "is_root", return_value=True),
                   mock.patch.object(core, "run", side_effect=self.sistema), mock.patch.object(pf_mac.shutil, "which", return_value="/usr/local/bin/sentinel"),
                   mock.patch.object(pf_mac.os.path, "exists", side_effect=self.existe), mock.patch.object(pf_mac, "SSHD_CONFIG", "/no/existe"),    # no leer el SSH real
@@ -27,6 +28,8 @@ class PfMacTests(unittest.TestCase):
 
     def sistema(self, c, t=20):
         self.calls.append(c)
+        if c == ["pfctl", "-E"]:
+            self.info = (0, "Status: Enabled")
         if c[0] == "launchctl":
             return (0, "") if self.ssh else (113, "")
         if c[0] == "lsof":
@@ -34,7 +37,7 @@ class PfMacTests(unittest.TestCase):
         if c == ["pfctl", "-sr"]:
             return 0, 'anchor "com.apple/*" all\n'
         if c == ["pfctl", "-s", "info"]:
-            return 0, "Status: Enabled"
+            return self.info
         if c[:3] == ["pfctl", "-a", pf_mac.ANCLA]:
             if c[3] == "-sr":
                 return 0, self.cargado
@@ -116,6 +119,62 @@ class PfMacTests(unittest.TestCase):
         self.assertIn("8080", self.cargado)
         firewall.restore()
         self.assertEqual(self.cargado, antes)
+
+    # --- pf apagado (M3): «pfctl -d» deja las reglas cargadas pero sin efecto ---
+    def _avisos(self):
+        return [(c.args[0], c.args[2]) for c in self.alertas.emit.call_args_list]
+
+    def test_pf_encendido_o_apagado_se_lee_de_pfctl_info(self):
+        self.assertTrue(pf_mac.encendido())
+        self.info = (0, "Status: Disabled"); self.assertFalse(pf_mac.encendido())
+        self.info = (1, "pfctl: /dev/pf: Permission denied"); self.assertIsNone(pf_mac.encendido())
+
+    def test_con_pf_apagado_activo_es_falso_aunque_las_reglas_sigan_cargadas(self):
+        firewall.apply(self.e.cfg)
+        self.assertTrue(pf_mac.activo())
+        self.info = (0, "Status: Disabled")
+        self.assertTrue(pf_mac.cargadas()); self.assertFalse(pf_mac.activo())
+        self.info = (1, "error"); self.assertFalse(pf_mac.activo())
+
+    def test_el_estado_dice_que_pf_esta_apagado(self):
+        firewall.apply(self.e.cfg)
+        s = firewall.state(self.e.cfg); self.assertTrue(s["activo"]); self.assertFalse(s["pf_apagado"])
+        self.info = (0, "Status: Disabled")
+        s = firewall.state(self.e.cfg)
+        self.assertFalse(s["activo"]); self.assertTrue(s["pf_apagado"]); self.assertTrue(any("APAGADO" in ln for ln in s["text"]))
+
+    def test_el_vigilante_vuelve_a_encender_pf_y_avisa_high(self):
+        firewall.apply(self.e.cfg)
+        self.info = (0, "Status: Disabled")
+        pf_mac.reafirmar(self.alertas)
+        self.assertEqual(self.info, (0, "Status: Enabled")); self.assertIn(["pfctl", "-E"], self.calls)
+        self.assertEqual(self._avisos(), [("high", "pf_apagado")])
+
+    def test_tras_un_reinicio_se_repone_sin_acusar_a_nadie(self):
+        firewall.apply(self.e.cfg)
+        self.cargado, self.info = "", (0, "Status: Disabled")                          # un reinicio borra las reglas y apaga pf
+        pf_mac.reafirmar(self.alertas)
+        self.assertIn("block return", self.cargado); self.assertEqual(self._avisos(), [])
+
+    def test_si_no_se_pueden_cargar_las_reglas_se_avisa(self):
+        firewall.apply(self.e.cfg)
+        self.info = (0, "Status: Disabled")
+        with mock.patch.object(pf_mac, "_cargar", return_value="pf rechazó las reglas: syntax error"):
+            pf_mac.reafirmar(self.alertas)
+        self.assertEqual(self._avisos(), [("high", "pf_fallo")])
+        self.assertIn("syntax error", self.alertas.emit.call_args[0][3])
+
+    def test_con_pf_ya_encendido_no_hay_avisos(self):
+        firewall.apply(self.e.cfg)
+        pf_mac.reafirmar(self.alertas)
+        self.assertEqual(self._avisos(), [])
+
+    def test_el_vigilante_pasa_el_alertador(self):
+        firewall.apply(self.e.cfg)
+        self.info = (0, "Status: Disabled")
+        with mock.patch.object(firewall, "save_snapshot", return_value={"ok": False}):
+            firewall.watch(self.e.cfg, self.alertas)
+        self.assertIn(("high", "pf_apagado"), self._avisos())
 
 
 if __name__ == "__main__":

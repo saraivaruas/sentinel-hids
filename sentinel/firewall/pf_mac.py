@@ -64,8 +64,20 @@ def reglas(d: dict) -> str:
     return "\n".join(r) + "\n"
 
 
-def activo() -> bool:
+def encendido() -> bool | None:
+    """¿pf está filtrando? «pfctl -d» lo apaga y deja las reglas cargadas pero sin efecto. None: no se pudo preguntar."""
+    rc, out = core.run(["pfctl", "-s", "info"], 15)
+    return "Status: Enabled" in out if rc == 0 else None
+
+
+def cargadas() -> bool:
+    """¿Siguen cargadas en su ancla las reglas de puertos de Sentinel? (no dice si pf las está aplicando)"""
     return "block" in core.run(["pfctl", "-a", ANCLA, "-sr"], 15)[1]
+
+
+def activo() -> bool:
+    """Las reglas están cargadas Y pf está encendido: con pf apagado no protegen aunque sigan ahí."""
+    return encendido() is True and cargadas()
 
 
 def _cargar(texto: str) -> str:
@@ -96,7 +108,9 @@ def state(conf: dict) -> dict:
         return {"ok": False, "error": "no pude leer pf (hace falta administrador)", "backend": "pf", "conf": conf, "time": core.iso()}
     ssh, ss = ssh_ports(), _escuchando()
     quiero = deseado(conf, ssh)
-    aplicado = core.read_json(estado_path()) if activo() else None
+    cargado = cargadas()
+    apagado = "Status: Enabled" not in out and bool(core.read_json(estado_path())) and cargado          # reglas puestas por Sentinel pero pf apagado: lo hizo alguien con «pfctl -d»
+    aplicado = core.read_json(estado_path()) if cargado and "Status: Enabled" in out else None
     escuchan = exposure.parse_ss(ss)
     abiertos = set(quiero["tcp"] + quiero["udp"]) if aplicado else {e["port"] for e in escuchan}
     expuestos = exposure.analyze(ss, abiertos, [], False)
@@ -123,11 +137,12 @@ def state(conf: dict) -> dict:
         if (r["label"], r["from"]) not in vistos:
             vistos.add((r["label"], r["from"])); unicos.append(r)
     texto = ["Cortafuegos: pf" + ("" if aplicado else " (las reglas de puertos de Sentinel no están aplicadas)"),
+             *(["  ! pf está APAGADO (alguien ejecutó «pfctl -d»): las reglas siguen cargadas pero no filtran nada. Sentinel lo volverá a encender."] if apagado else []),
              "Puertos que quedarán abiertos desde afuera: " + (", ".join(map(str, quiero["tcp"] + quiero["udp"])) or "ninguno")]
     texto += [f"  • se cerrará  {r['label']}  {r['comment']}".rstrip() for r in unicos] or ["  • no hay puertos que cerrar"]
     texto += [f"  • se abrirá   {p}" for p in faltan] + [f"  • se abrirá   {p}/tcp solo desde {o}" for p, o in faltan_desde]
     ser = lambda rs: [{k: r[k] for k in ("label", "port", "action", "from", "comment", "v6")} for r in rs]
-    return {"ok": True, "backend": "pf", "conf": conf, "ssh": ssh, "time": core.iso(), "needs_harden": False, "safe": True, "activo": bool(aplicado),
+    return {"ok": True, "backend": "pf", "conf": conf, "ssh": ssh, "time": core.iso(), "needs_harden": False, "safe": True, "activo": bool(aplicado), "pf_apagado": apagado,
             "plan": {"remove": ser(unicos), "review": [], "missing": faltan, "missing_from": faltan_desde, "keep_ports": sorted(set(quiero["tcp"] + quiero["udp"]) | {int(p) for p in quiero["restrict"]})},
             "pending": _fw().pending(), "rules": ser(reglas_ahora), "listening": expuestos, "docker": [], "docker_protected": False,
             "exposed_count": sum(1 for e in expuestos if e["status"] == "abierto" and not aplicado), "text": texto}
@@ -210,24 +225,36 @@ def restore(d: str | None = None, use_pending: bool = False) -> list[str]:
     return log
 
 
-def reafirmar() -> None:
-    """Lo llama el monitor: repone las reglas confirmadas tras un reinicio y revierte una prueba que venció sin confirmarse."""
+def reafirmar(alerter=None) -> None:
+    """Lo llama el monitor: repone las reglas confirmadas tras un reinicio, vuelve a encender pf si alguien lo apagó, y revierte una prueba que venció sin confirmarse.
+    Con `alerter`, avisa (high) cuando encuentra pf apagado con el plan aplicado y cuando no consigue cargar las reglas."""
     if not core.is_root():
         return
+    aviso = (lambda tipo, msg: alerter.emit("high", "firewall", tipo, msg, key=f"fw:{tipo}")) if alerter else (lambda tipo, msg: None)
     p = core.read_json(_fw().pending_path(), None)
     if _fw().prueba_abandonada(p) and (core.read_json(estado_path()) or {}).get("confirmado"):
         _fw().forget_pending()                  # de una versión anterior y con algo confirmado después: no se pisa
         p = None
     if p and p.get("deadline", 0) <= core.now():
-        restore(p.get("copy"))
+        fallo = [ln for ln in restore(p.get("copy")) if ln.startswith("No pude")]
+        if fallo:
+            aviso("pf_fallo", f"No pude revertir el cortafuegos de macOS a prueba: {fallo[0]}")
         return
     e = core.read_json(estado_path())
     if not e:
         return
     if not e.get("confirmado"):
         if not p:
-            restore()
+            fallo = [ln for ln in restore() if ln.startswith("No pude")]
+            if fallo:
+                aviso("pf_fallo", f"No pude revertir el cortafuegos de macOS sin confirmar: {fallo[0]}")
         return
     if not activo():
-        _cargar(reglas(e))
-        _fw().mark_applied()
+        apagado = encendido() is False and cargadas()          # reglas todavía puestas con pf apagado: lo apagaron a mano (un reinicio las borra también)
+        error = _cargar(reglas(e))
+        if error:
+            aviso("pf_fallo", f"El cortafuegos de macOS no está activo y no pude volver a cargarlo: {error}")
+        else:
+            if apagado:
+                aviso("pf_apagado", "pf estaba apagado con el plan del cortafuegos aplicado (alguien ejecutó «pfctl -d»). Sentinel lo volvió a encender: revisa quién fue")
+            _fw().mark_applied()

@@ -272,6 +272,18 @@ class PfTests(unittest.TestCase):
         self.assertEqual(self.b.reafirmar(), ["203.0.113.9"])
         self.assertTrue(self.cargado and self.encendido); self.assertEqual(self.tabla, {"203.0.113.9"})
 
+    def test_avisa_si_alguien_apago_pf_con_bloqueos_vigentes_y_lo_vuelve_a_encender(self):
+        self.b.ban("203.0.113.9", "prueba", 3600)
+        self.encendido = False                                               # «pfctl -d»: las reglas y la tabla siguen, pero no filtran
+        self.b.reafirmar()
+        self.assertTrue(self.encendido); self.assertIn("pf_apagado", [x["kind"] for x in self.e.events()])
+
+    def test_tras_reiniciar_no_se_confunde_con_pf_apagado_a_mano(self):
+        self.b.ban("203.0.113.9", "prueba", 3600)
+        self.cargado, self.encendido, self.tabla = False, False, set()       # un reinicio borra todo
+        self.b.reafirmar()
+        self.assertNotIn("pf_apagado", [x["kind"] for x in self.e.events()])
+
     def test_no_repone_lo_liberado_desde_otro_proceso(self):
         self.b.ban("203.0.113.9", "prueba", 3600)
         core.Banner(self.e.cfg, self.e.alerter, self.e.allow).unban("203.0.113.9")

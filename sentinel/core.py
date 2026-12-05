@@ -973,6 +973,9 @@ class Banner:
             repuestos = []
             en_pf = [ip for ip, b in activos.items() if b.get("backend") == "pf"]
             if en_pf:
+                rc, info = run(["pfctl", "-s", "info"], 20)
+                if rc == 0 and "Status: Enabled" not in info and f"<{pf.TABLA}>" in run(["pfctl", "-a", pf.ANCLA, "-sr"], 20)[1]:      # reglas aún cargadas con pf apagado: «pfctl -d» (tras un reinicio no queda nada cargado)
+                    self.alerter.emit("high", "ban", "pf_apagado", "pf estaba apagado con bloqueos de IP vigentes (alguien ejecutó «pfctl -d»): se vuelve a encender", key="banfail:pf_apagado")
                 error = pf.preparar(run, state_dir())
                 if error:
                     self.alerter.emit("high", "ban", "fallo", f"No pude reponer los bloqueos: {error}", key="banfail:pf")

@@ -365,7 +365,7 @@ def diff_snapshots(old: dict, new: dict) -> dict:
 def watch(cfg, alerter) -> dict | None:
     """Toma la foto del firewall y avisa si alguien cambió las reglas por fuera de Sentinel (programa, otro administrador, un atacante)."""
     if plataforma.ES_MAC:
-        pf_mac.reafirmar()          # macOS olvida las reglas al reiniciar; y lo que quedó «a prueba» sin confirmar se revierte
+        pf_mac.reafirmar(alerter)          # macOS olvida las reglas al reiniciar; y lo que quedó «a prueba» sin confirmar se revierte
     else:
         p = core.read_json(pending_path(), None)
         if prueba_abandonada(p) and core.is_root():
