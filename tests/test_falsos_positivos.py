@@ -98,7 +98,7 @@ class ProcesosTests(unittest.TestCase):
 
     def test_binario_borrado_en_tmp_o_en_el_home_sin_origen_conocido_sigue_siendo_alto(self):
         for exe in ("/tmp/.x/backdoor (deleted)", "/dev/shm/a (deleted)", "/home/jorge/.cache/../Descargas/raro (deleted)"):
-            self.assertEqual([x["sev"] for x in self.scan(exe)], ["high"] if "cache" not in exe else ["low"], exe)
+            self.assertEqual([x["sev"] for x in self.scan(exe)], ["high"] if "cache" not in exe else ["medium"], exe)      # lo que pasa por ~/.cache ya no queda en baja
         self.assertEqual([x["kind"] for x in self.scan("/home/jorge/Descargas/raro (deleted)")], ["binario_borrado"])
 
     def test_sentinel_no_se_reporta_a_si_mismo(self):

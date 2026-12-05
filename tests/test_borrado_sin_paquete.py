@@ -37,8 +37,26 @@ class LinuxTests(unittest.TestCase):
             self.assertEqual(escanear(exe + " (deleted)"), [("low", "reinicio_pendiente")], exe)
 
     def test_programas_del_usuario_que_se_actualizan_solos_siguen_en_bajo(self):
-        for exe in ("/home/ana/.local/share/flatpak/app/x/bin/x", "/home/ana/.cache/puppeteer/chrome/chrome", "/home/ana/.config/google-chrome/x/chrome", "/home/ana/.npm-global/lib/node_modules/a/bin/a"):
+        for exe in ("/home/ana/.local/share/flatpak/app/x/bin/x", "/home/ana/.config/google-chrome/x/chrome", "/home/ana/.npm-global/lib/node_modules/a/bin/a",
+                    "/home/ana/proyecto/.cache/build/bin/a", "/home/ana/.cargo/bin/a"):
             self.assertEqual(escanear(exe + " (deleted)"), [("low", "reinicio_pendiente")], exe)
+
+    def test_lo_borrado_de_cache_o_local_share_del_usuario_es_medio(self):
+        for exe in ("/home/ana/.cache/puppeteer/chrome/chrome", "/home/ana/.cache/x", "/home/ana/.local/share/JetBrains/Toolbox/bin/jetbrains-toolbox",
+                    "/home/ana/.cache/yarn/v6/node_modules/a/bin/a", "/Users/ana/.local/share/x/x"):
+            self.assertEqual(escanear(exe + " (deleted)"), [("medium", "borrado_en_cache")], exe)
+        self.assertEqual(escanear("/Users/ana/.cache/x (deleted)", mac=True), [("medium", "borrado_en_cache")])
+
+    def test_el_aviso_medio_pide_revisarlo_si_no_se_actualizo_nada(self):
+        with mock.patch.object(plataforma, "tiene_proc", return_value=True), mock.patch.object(plataforma, "ES_MAC", False), mock.patch.object(pkgcheck, "index", return_value=INDICE), \
+             mock.patch.object(hostcheck, "_procesos_proc", return_value=[("7", "x", "/home/ana/.cache/x/x (deleted)", lambda: False)]):
+            msg = hostcheck.proc_scan(EXEC_DIRS, [], set())[0]["msg"]
+        self.assertIn("/home/ana/.cache/x/x", msg)
+        self.assertNotIn("(deleted)", msg)
+        self.assertIn("si no actualizaste una aplicación, revísalo", msg)
+
+    def test_el_aviso_medio_es_un_estado_que_no_se_repite(self):
+        self.assertIn("borrado_en_cache", core.ESTADOS_FIJOS)
 
     def test_lo_borrado_en_temporales_o_en_el_home_sigue_siendo_alto(self):
         self.assertEqual(escanear("/tmp/.x/a (deleted)"), [("high", "ejecuta_desde_temporal")])
@@ -83,8 +101,8 @@ class ConfianzaTests(unittest.TestCase):
             base = {"listeners": {}, "usb": [], "modules": [], "accounts": {"users": [], "uid0": [], "empty": []}}
             core.atomic_write_json(hc.path, base)
 
-            def pasada(exe):
-                hallazgo = {"sev": "high", "kind": "borrado_sin_paquete", "msg": "m " + exe, "pid": 1, "comm": "cosa", "exe": exe}
+            def pasada(exe, kind="borrado_sin_paquete"):
+                hallazgo = {"sev": "high", "kind": kind, "msg": "m " + exe, "pid": 1, "comm": "cosa", "exe": exe}
                 with mock.patch.object(hostcheck, "listeners", return_value={}), mock.patch.object(hostcheck, "accounts", return_value=base["accounts"]), \
                      mock.patch.object(hostcheck, "proc_scan", return_value=[hallazgo]), mock.patch.object(hostcheck, "input_readers", return_value=[]), \
                      mock.patch.object(hostcheck, "suspicious_connections", return_value=[]), mock.patch.object(hostcheck, "usb_devices", return_value=[]), \
@@ -92,6 +110,8 @@ class ConfianzaTests(unittest.TestCase):
                     return [ev.kind for ev in hc.run()]
             self.assertEqual(pasada("/opt/cosa/cosa (deleted)"), [])
             self.assertEqual(pasada("/opt/otra/cosa (deleted)"), ["borrado_sin_paquete"])
+            self.assertEqual(pasada("/opt/cosa/cosa (deleted)", "borrado_en_cache"), [])          # también calla el aviso medio de ~/.cache
+            self.assertEqual(pasada("/opt/otra/cosa (deleted)", "borrado_en_cache"), ["borrado_en_cache"])
         finally:
             e.close()
 

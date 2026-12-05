@@ -299,6 +299,8 @@ def proc_scan(exec_dirs: list[str], miners: list[str], skip: set[str]) -> list[d
         elif exe.endswith(" (deleted)"):
             if exe.startswith(("/tmp", "/var/tmp", "/dev/shm", "/run/user", "/private/tmp", "/private/var")) or (exe.startswith(CASAS) and not any(m in exe for m in DEV_MARKERS)):
                 sev, kind, msg = "high", "binario_borrado", f"{comm} (PID {d}) corre con su ejecutable borrado desde {exe}"
+            elif RE_CASA_DUDOSA.match(exe) and not any(g in exe for g in GESTORES_CASA):
+                sev, kind, msg = "medium", "borrado_en_cache", f"{comm} (PID {d}) corre con su ejecutable borrado de {exe.replace(' (deleted)', '')}: si no actualizaste una aplicación, revísalo (ahí también suele esconderse el software malicioso)"
             elif exe.startswith(CASAS) or _origen_conocido(exe.replace(" (deleted)", "")):
                 sev, kind, msg = "low", "reinicio_pendiente", f"{comm} (PID {d}) usa un programa actualizado: conviene reiniciarlo ({exe})"
             else:
@@ -311,6 +313,10 @@ def proc_scan(exec_dirs: list[str], miners: list[str], skip: set[str]) -> list[d
 
 
 CASAS = ("/home", "/Users")
+# ~/.cache y ~/.local/share: ahí se actualizan solas aplicaciones conocidas (Chrome, JetBrains…), pero también es donde suele esconderse el
+# software malicioso. Un programa borrado de ahí avisa en media; lo de compilación (node_modules, .cargo…) sigue en baja.
+RE_CASA_DUDOSA = re.compile(r"^/(home|Users)/[^/]+/\.(cache|local/share)/")
+GESTORES_CASA = ("/.local/share/flatpak/",)      # Flatpak del usuario: su propio gestor reemplaza el programa entero, como en /var/lib/flatpak
 # Carpetas que administra su propio gestor (snap y Flatpak reemplazan el programa entero al actualizar): un programa borrado de ahí es solo un reinicio pendiente
 GESTORES_PROPIOS = ("/snap/", "/var/lib/snapd/", "/var/lib/flatpak/")
 # macOS no tiene dpkg: lo que viene con el sistema, las aplicaciones instaladas y Homebrew (que reemplaza las versiones al actualizar)
@@ -564,7 +570,7 @@ class HostCheck:
         c = self.cfg
         del_sistema = set(core.csv(c.get("hostcheck", "input_ok", fallback="")))
         for p in proc_scan(core.csv(c.get("hostcheck", "exec_dirs")), [m.lower() for m in core.csv(c.get("hostcheck", "miner_names"))], self.allow.procs):
-            if p["kind"] in ("reinicio_pendiente", "borrado_sin_paquete") and confianza.programa_de_confianza(p["comm"], p["exe"]):
+            if p["kind"] in ("reinicio_pendiente", "borrado_sin_paquete", "borrado_en_cache") and confianza.programa_de_confianza(p["comm"], p["exe"]):
                 continue
             emit(p["sev"], "host", p["kind"], p["msg"], key=f"host:{p['kind']}:{p['comm']}:{p['exe']}")
         for r in input_readers(self.allow.procs, del_sistema):

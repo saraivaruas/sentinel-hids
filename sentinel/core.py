@@ -601,7 +601,7 @@ class Allow:
 
 
 # detecciones del equipo que describen un estado que permanece (no una actividad en curso)
-ESTADOS_FIJOS = {"puerto_nuevo", "puerto_expuesto", "usuario_nuevo", "usb_nuevo", "modulo_nuevo", "reinicio_pendiente", "suid_nuevo"}
+ESTADOS_FIJOS = {"puerto_nuevo", "puerto_expuesto", "usuario_nuevo", "usb_nuevo", "modulo_nuevo", "reinicio_pendiente", "borrado_en_cache", "suid_nuevo"}
 
 
 _AVISADORES: "weakref.WeakSet[Alerter]" = weakref.WeakSet()

@@ -403,11 +403,11 @@ class Revision:
         found = hostcheck.proc_scan(core.csv(c.get("hostcheck", "exec_dirs", fallback="")), [m.lower() for m in core.csv(c.get("hostcheck", "miner_names", fallback=""))], self.allow.procs)
         from . import excepciones          # solo aquí: la excepción de programas de confianza también calla lo borrado sin paquete
         confianza = excepciones.Excepciones(self.cfg)
-        found = [f for f in found if not (f["kind"] == "borrado_sin_paquete" and confianza.programa_de_confianza(f["comm"], f["exe"]))]
+        found = [f for f in found if not (f["kind"] in ("borrado_sin_paquete", "borrado_en_cache") and confianza.programa_de_confianza(f["comm"], f["exe"]))]
         pend = [f for f in found if f["kind"] == "reinicio_pendiente"]
         for f in found:
             if f["kind"] != "reinicio_pendiente":
-                i.hall("ALTO", "procesos", f["msg"])
+                i.hall("MEDIO" if f["sev"] == "medium" else "ALTO", "procesos", f["msg"])
         if pend:
             nombres = ", ".join(sorted({f["comm"] for f in pend})[:8])
             i.hall("BAJO", "procesos", f"{len(pend)} proceso(s) usan un programa que se actualizó mientras corría ({nombres}): reinícialos para cargar la versión nueva")
