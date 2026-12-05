@@ -12,6 +12,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **Registro del último intento de actualizar:** cada vez que Sentinel intenta instalar una versión nueva anota la fecha, de qué versión a cuál, si salió bien y, si falló, en qué paso (descarga, firma, prueba del código nuevo, instalación, arranque) y por qué. Se ve en `sentinel status` y en el panel, junto al aviso de versión nueva.
 
 ### Cambiado
+- La actualización usa siempre la misma forma con que se instaló Sentinel: un equipo con el paquete .deb se actualiza solo con el .deb y uno instalado con el .tar.gz (o desde git) solo con el .tar.gz, aunque tenga apt. Antes, un equipo instalado con el .tar.gz en Ubuntu terminaba con el .deb encima y dos dueños para la misma carpeta. Si la publicación no trae el formato del equipo, la actualización no se instala y lo dice. Con Snap no hace nada (lo actualiza la tienda). Además, la actualización automática ya no instala paquetes del sistema ni dependencias recomendadas.
 - **Los instaladores ya no dejan el equipo sin Sentinel si fallan a mitad:** `install.sh` y el instalador de macOS borraban la carpeta del programa antes de copiar la nueva. Ahora preparan la versión nueva aparte y la ponen en su lugar de golpe al final. Si algo falla antes, la versión anterior queda intacta.
 
 ### Corregido
