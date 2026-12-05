@@ -59,6 +59,10 @@ cp "$AQUI/README.md" "$P/usr/share/doc/sentinel/README.md"
 cp "$AQUI/LICENSE" "$P/usr/share/doc/sentinel/copyright"
 install -m 755 "$AQUI/packaging/debian/postinst" "$AQUI/packaging/debian/prerm" "$AQUI/packaging/debian/postrm" "$P/DEBIAN/"
 find "$P" -type d -exec chmod 755 {} +; find "$P" -type f ! -path "*/DEBIAN/*" ! -perm -u+x -exec chmod 644 {} +; find "$P/opt/sentinel" -type f -exec chmod go-w,a+r {} +; chmod 755 "$P/opt/sentinel/bin/sentinel"
+# Manifiesto: la huella de cada archivo del paquete (con los modos ya finales). Al actualizar, «sentinel baseline paquete» acepta como nuevo solo lo que coincide con él
+python3 -I -c "import sys; sys.path.insert(0, sys.argv[1]); from sentinel import manifiesto; manifiesto.escribir(manifiesto.armar(sys.argv[2], sys.argv[3]), sys.argv[4])" \
+  "$AQUI" "$P" "$VER" "$P/usr/share/sentinel/paquete.json"
+chmod 644 "$P/usr/share/sentinel/paquete.json"
 SIZE=$(du -sk "$P" | cut -f1)
 cat > "$P/DEBIAN/control" <<EOF
 Package: sentinel
