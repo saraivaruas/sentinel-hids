@@ -25,7 +25,8 @@ def _ps(comms, cmds=None):
 class ProcesosMac(unittest.TestCase):
     def escanear(self, comms, reales, mineros=("xmrig",)):
         with mock.patch.object(plataforma, "tiene_proc", return_value=False), mock.patch.object(plataforma, "ES_MAC", True), \
-             mock.patch.object(core, "run", _ps(comms)), mock.patch.object(procmac, "ruta_real", lambda pid: reales.get(pid)):
+             mock.patch.object(core, "run", _ps(comms)), mock.patch.object(procmac, "ruta_real", lambda pid: reales.get(pid)), \
+             mock.patch("os.path.exists", return_value=True):          # los programas de estas pruebas existen (no están borrados)
             return {x["pid"]: x for x in hostcheck.proc_scan(EXEC_DIRS, list(mineros), set())}
 
     def test_argv0_relativo_con_ruta_real_en_temporal(self):
@@ -42,7 +43,7 @@ class ProcesosMac(unittest.TestCase):
 
     def test_argv0_no_sirve_para_la_lista_blanca(self):
         with mock.patch.object(plataforma, "tiene_proc", return_value=False), mock.patch.object(core, "run", _ps({"503": "/usr/libexec/trustd"})), \
-             mock.patch.object(procmac, "ruta_real", lambda pid: "/tmp/falso"):
+             mock.patch.object(procmac, "ruta_real", lambda pid: "/tmp/falso"), mock.patch("os.path.exists", return_value=True):
             r = hostcheck.proc_scan(EXEC_DIRS, [], {"trustd"})
         self.assertEqual([x["pid"] for x in r], [503])
 

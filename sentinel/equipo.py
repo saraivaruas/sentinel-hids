@@ -373,6 +373,9 @@ class Revision:
         i.sec("Procesos desde carpetas temporales, mineros y programas reemplazados")
         c = self.cfg
         found = hostcheck.proc_scan(core.csv(c.get("hostcheck", "exec_dirs", fallback="")), [m.lower() for m in core.csv(c.get("hostcheck", "miner_names", fallback=""))], self.allow.procs)
+        from . import excepciones          # solo aquí: la excepción de programas de confianza también calla lo borrado sin paquete
+        confianza = excepciones.Excepciones(self.cfg)
+        found = [f for f in found if not (f["kind"] == "borrado_sin_paquete" and confianza.programa_de_confianza(f["comm"], f["exe"]))]
         pend = [f for f in found if f["kind"] == "reinicio_pendiente"]
         for f in found:
             if f["kind"] != "reinicio_pendiente":

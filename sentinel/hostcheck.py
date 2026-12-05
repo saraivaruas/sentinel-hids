@@ -8,7 +8,7 @@ import re
 import stat
 import time
 
-from . import core, excepciones, plataforma, procmac, trabajo
+from . import core, excepciones, pkgcheck, plataforma, procmac, trabajo
 
 LISTEN_RE = re.compile(r'users:\(\("([^"]+)",pid=(\d+)')
 
@@ -273,6 +273,8 @@ def _procesos_ps(me: int):
         exe = real or declarado
         # con ruta real, el nombre sale de ella (argv[0] no puede ponerse un nombre de la lista blanca); sin ella, del declarado
         comm = os.path.basename(exe)
+        if real and not os.path.exists(real):
+            exe = real + " (deleted)"         # macOS no lo dice: se nota porque el archivo ya no está
         yield d, comm, exe, (lambda d=d: real is not None and _cmd_es_de_sentinel(cmds.get(d, "").encode("utf-8", "replace").replace(b" ", b"\x00")))
 
 
@@ -295,15 +297,36 @@ def proc_scan(exec_dirs: list[str], miners: list[str], skip: set[str]) -> list[d
             if not (exe.startswith("/memfd:runc_cloned") and _es_del_administrador(d)):      # los contenedores se ejecutan así a propósito
                 sev, kind, msg = "high", "ejecuta_desde_memoria", f"{comm} (PID {d}) ejecuta un programa que solo existe en memoria ({exe}): así se esconde el software malicioso"
         elif exe.endswith(" (deleted)"):
-            if exe.startswith(("/tmp", "/var/tmp", "/dev/shm", "/run/user")) or (exe.startswith("/home") and not any(m in exe for m in DEV_MARKERS)):
+            if exe.startswith(("/tmp", "/var/tmp", "/dev/shm", "/run/user", "/private/tmp", "/private/var")) or (exe.startswith(CASAS) and not any(m in exe for m in DEV_MARKERS)):
                 sev, kind, msg = "high", "binario_borrado", f"{comm} (PID {d}) corre con su ejecutable borrado desde {exe}"
-            else:
+            elif exe.startswith(CASAS) or _origen_conocido(exe.replace(" (deleted)", "")):
                 sev, kind, msg = "low", "reinicio_pendiente", f"{comm} (PID {d}) usa un programa actualizado: conviene reiniciarlo ({exe})"
+            else:
+                sev, kind, msg = "high", "borrado_sin_paquete", f"{comm} (PID {d}) se está ejecutando desde un programa que ya no existe en el disco y que no es de ningún paquete instalado ({exe.replace(' (deleted)', '')}): puede ser software malicioso que se borró para esconderse"
         if kind == "reinicio_pendiente" and es_nuestro():
             continue      # lo único que se calla de Sentinel: quien se haga pasar por él no puede esconder nada más
         if sev:
             found.append({"sev": sev, "kind": kind, "msg": msg, "pid": int(d), "comm": comm, "exe": exe})
     return found
+
+
+CASAS = ("/home", "/Users")
+# Carpetas que administra su propio gestor (snap y Flatpak reemplazan el programa entero al actualizar): un programa borrado de ahí es solo un reinicio pendiente
+GESTORES_PROPIOS = ("/snap/", "/var/lib/snapd/", "/var/lib/flatpak/")
+# macOS no tiene dpkg: lo que viene con el sistema, las aplicaciones instaladas y Homebrew (que reemplaza las versiones al actualizar)
+MAC_CONOCIDO = ("/System/", "/usr/", "/bin/", "/sbin/", "/Applications/", "/Library/Apple/", "/opt/homebrew/")
+
+
+def _origen_conocido(ruta: str) -> bool:
+    """¿Se explica que este programa en marcha haya sido reemplazado? Linux: pertenece a un paquete de dpkg o a un gestor propio (snap, Flatpak).
+    macOS: está en las carpetas del sistema, las aplicaciones o Homebrew. Sin base de dpkg (otras distribuciones) no hay con qué decidir y se deja como reinicio pendiente."""
+    if plataforma.ES_MAC:
+        return ruta.startswith(MAC_CONOCIDO)
+    if ruta.startswith(GESTORES_PROPIOS):
+        return True
+    if not pkgcheck.index():
+        return True
+    return pkgcheck.pertenece(ruta)
 
 
 # Carpetas de herramientas de desarrollo y gestores de paquetes de usuario: un programa que se actualiza o recompila mientras corre deja el ejecutable «borrado»; no es una amenaza
@@ -541,7 +564,7 @@ class HostCheck:
         c = self.cfg
         del_sistema = set(core.csv(c.get("hostcheck", "input_ok", fallback="")))
         for p in proc_scan(core.csv(c.get("hostcheck", "exec_dirs")), [m.lower() for m in core.csv(c.get("hostcheck", "miner_names"))], self.allow.procs):
-            if p["kind"] == "reinicio_pendiente" and confianza.programa_de_confianza(p["comm"], p["exe"]):
+            if p["kind"] in ("reinicio_pendiente", "borrado_sin_paquete") and confianza.programa_de_confianza(p["comm"], p["exe"]):
                 continue
             emit(p["sev"], "host", p["kind"], p["msg"], key=f"host:{p['kind']}:{p['comm']}:{p['exe']}")
         for r in input_readers(self.allow.procs, del_sistema):
