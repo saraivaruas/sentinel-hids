@@ -36,6 +36,7 @@ sed 's/^desktop_user = .*/desktop_user =/' "$AQUI/etc/sentinel.conf.example" > "
 cat > "$P/etc/logrotate.d/sentinel" <<'EOF'
 /var/log/sentinel/events.jsonl {
     weekly
+    maxsize 50M
     rotate 8
     compress
     missingok
@@ -45,6 +46,7 @@ cat > "$P/etc/logrotate.d/sentinel" <<'EOF'
 /var/log/sentinel/decoy/honeypot.jsonl {
     su sentinel sentinel
     weekly
+    maxsize 50M
     rotate 8
     compress
     missingok

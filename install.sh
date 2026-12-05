@@ -154,6 +154,7 @@ do_ install -d -m 770 -o root -g sentinel /var/log/sentinel/decoy
 do_ install -m 644 /dev/stdin /etc/logrotate.d/sentinel <<'EOF'
 /var/log/sentinel/events.jsonl {
     weekly
+    maxsize 50M
     rotate 8
     compress
     missingok
@@ -163,6 +164,7 @@ do_ install -m 644 /dev/stdin /etc/logrotate.d/sentinel <<'EOF'
 /var/log/sentinel/decoy/honeypot.jsonl {
     su sentinel sentinel
     weekly
+    maxsize 50M
     rotate 8
     compress
     missingok
