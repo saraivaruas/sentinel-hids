@@ -43,6 +43,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **Endurecimiento «SSH solo con llave»:** el archivo que escribe ahora también apaga `ChallengeResponseAuthentication`, el nombre que usan las versiones de OpenSSH anteriores a la 8.7 para el teclado interactivo. Para deshacerlo basta, como antes, con borrar ese archivo.
 
 ### Corregido
+- **La prueba del sondeo ya no falla en macOS:** daba por hecho que macOS siempre usa el sondeo. En un Mac de verdad ahora se usa FSEvents, así que la prueba simula que no está disponible para comprobar la caída al sondeo.
 - **Sin hueco al relanzar FSEvents (macOS):** como en Linux, el stream nuevo arranca antes de soltar el viejo cuando cambian las carpetas vigiladas o una se mueve.
 - **Sin hueco al relanzar la vigilancia en vivo (Linux):** cuando aparecía o desaparecía una carpeta vigilada, inotifywait se detenía antes de que arrancara el nuevo. Durante unos segundos (más en carpetas grandes), los cambios solo se veían en la revisión completa de cada 15 min. Ahora el vigilante nuevo arranca con el viejo activo, y el viejo se detiene recién cuando el nuevo avisa que ya vigila. En ese momento se vuelve a revisar lo que trajo la carpeta nueva.
 - **CI de macOS: las pruebas de la lista de persistencia:** comprobaban la lista de Linux, que en macOS está apagada a propósito, y fallaban allí. Ahora se declaran de Linux.
