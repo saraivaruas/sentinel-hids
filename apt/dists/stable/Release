@@ -1,24 +1,24 @@
 Architectures: all
 Codename: stable
 Components: main
-Date: Sat, 05 Dec 2026 16:48:59 +0000
+Date: Sat, 05 Dec 2026 20:45:08 +0000
 Description: Sentinel, detector de intrusiones para Linux
 Label: Sentinel
 Origin: Sentinel
 Suite: stable
 MD5Sum:
- 7becab23a0fdb9aa1a927a2ba3d8c85d              196 Release
- 24da2230d9fddd3f7c86685e65a4e635             1242 main/binary-all/Packages
- 875801db7188a414de1ea1fcb9d51a5c              840 main/binary-all/Packages.gz
+ 6a21fe8c22400224cfa02abdb81d4523              196 Release
+ b5a465445fae4f1a342756d2577ffac4             1242 main/binary-all/Packages
+ fcd72dc07183ce0409a78d83fee9162c              842 main/binary-all/Packages.gz
 SHA1:
- bf70c82eea074eb22fed05e5695bab62524ce5dc              196 Release
- 572ed00932af8ae9142c725a6e07d230294e84ab             1242 main/binary-all/Packages
- 9a1c13d3694a4833309a28690183c36b7beb4d36              840 main/binary-all/Packages.gz
+ 6784a0a229525c6b69b0d44c87f39eb1d1600630              196 Release
+ 3517a0d7da32ebc237a3796ac969110404b3e4e9             1242 main/binary-all/Packages
+ 9acc754e40475e1d25c497bb47da7fbb087a7608              842 main/binary-all/Packages.gz
 SHA256:
- d37e93df24da3a215279d62635bde5a79c2e5e8a423fe490187605fc1141096e              196 Release
- a9d2909776d2c8d5e92f29cb6e60e226a524241f9859c99a789a3dcade3ed8a6             1242 main/binary-all/Packages
- d21d7c1ef41776be0e8ce89daaa0715642b3ece6bb73326b6b24d43619c0ed8b              840 main/binary-all/Packages.gz
+ 7d5f2d6f39778fbd8cc09bfe4482ccf0a386443da464bff70ded96db8015f62e              196 Release
+ ccaec48f1ecf17a2e4767075c706d5878dac4e822964c9af243aafef6a1a07ae             1242 main/binary-all/Packages
+ 34a1bf24d66978c42980e0e2da790f09ac1602d03c3ddd12b123988f330e1c0e              842 main/binary-all/Packages.gz
 SHA512:
- b9253e3cb547ec7bd6e0c5747bd321851a1080ce001769c3f8563dac57afb8f397120e8822a9397e6c1c46b33731beac360e09e065828d91930fa620a33c8062              196 Release
- af462987923c3dea9d47996a1faa7e5628c3a23627c550fa6e27674964fa45f934b3bc735897b0015253d6b16cadae0e87b42257f672ad8ef1eaab7d76ddd340             1242 main/binary-all/Packages
- d8acc5c53a74a8233cfe252de4091417ee0f68a23b29346493873e8428627e8b6526f53816159dfa864606c5f40f2858737c41843424175540310379d2b799de              840 main/binary-all/Packages.gz
+ 787ffad0f190e6ddce13e3605fceeaf22edbb340f01946aad184ebe597caabaaa0ae7a3d4050c92d2ee3f14461d5dd0fb051a1e3176a502d93b129ddce0f4d5b              196 Release
+ 5bdf4f367c8bbe25238fd489bf1e4d10fec99a40f73bfd9467e6d36af31b094fc4dac49d32c9f07a1907022d93ae5ddad088613912d5f7911e5776e3cd76965f             1242 main/binary-all/Packages
+ f2d372f5a15768491682be416e0af250a124116c6cfdb4e73e47ba1533c1e373e10ac3200a0dc22b55e8088becd21a46110f8de3f3ffa884e5cd832c759cd1e0              842 main/binary-all/Packages.gz
