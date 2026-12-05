@@ -501,6 +501,26 @@ def es_rutina(path: str, kind: str, sev: str, pristine: bool, paquete: bool) -> 
     return False
 
 
+def _ruta_ultima_revision() -> str:
+    return os.path.join(core.state_dir(), "ultima_revision_fim.json")
+
+
+def marcar_revision_completa() -> None:
+    """El monitor anota cuándo terminó una revisión completa de archivos: así el temporizador de respaldo no repite el mismo trabajo."""
+    try:
+        core.atomic_write_json(_ruta_ultima_revision(), {"fin": core.now(), "pid": os.getpid()}, 0o644)
+    except OSError:
+        pass          # sin disco no se puede anotar: el temporizador hará su revisión, que es lo seguro
+
+
+def revision_reciente(segundos: float) -> bool:
+    """¿Terminó el monitor una revisión completa de archivos hace menos de `segundos`? (Una fecha del futuro no vale.)"""
+    fin = (core.read_json(_ruta_ultima_revision(), {}) or {}).get("fin")
+    if not isinstance(fin, (int, float)) or isinstance(fin, bool):
+        return False
+    return 0 <= core.now() - fin < segundos
+
+
 def entradas_bajo(archivos: dict, claves: list[str], rutas: list[str]) -> dict:
     """Entradas de la referencia que son una de esas rutas o están dentro de ellas. `claves` son las de `archivos` ya ordenadas: con
     bisect cada ruta cuesta un par de búsquedas en vez de recorrer toda la referencia (con 193 000 entradas, 500 rutas tardaban 20 s)."""

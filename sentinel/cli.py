@@ -69,13 +69,15 @@ def cmd_scan(a) -> int:
     if a.quiet:
         al.quiet = True
     # primero el latido: si el escaneo se traba (disco lento, archivo raro), el aviso de «monitor caído» ya salió
-    silencio = False
+    silencio = omitida = False
     if a.watchdog:
         hb = core.read_json(os.path.join(core.state_dir(), "heartbeat.json"))
         if hb and core.now() - hb["epoch"] > 300:
             al.emit("high", "monitor", "sin_latido", "El monitor de Sentinel dejó de latir hace más de 5 minutos", key="mon:silent")
             silencio = True
-    res = f.scan(deep=a.deep)
+        # el monitor ya revisa todos los archivos cada 15 min: si está vivo y terminó una hace poco, el respaldo no repite ese trabajo pesado
+        omitida = bool(not a.deep and hb and 0 <= core.now() - hb["epoch"] < 120 and fim.revision_reciente(1500))
+    res = [] if omitida else f.scan(deep=a.deep)
     hc = hostcheck.HostCheck(cfg, al, allow).run(deep=a.deep)
     worst = max([core.SEV[r["sev"]] for r in res] + [e.sev and core.SEV[e.sev] for e in hc] + [0])
     if a.json:
@@ -85,8 +87,10 @@ def cmd_scan(a) -> int:
             print(col(f"[{core.SEV_ES[r['sev']]}]", r["sev"]), r["path"], "·", r["detail"])
         for e in hc:
             print(col(f"[{core.SEV_ES[e.sev]}]", e.sev), e.msg)
+        if omitida:
+            print("Los archivos los revisó el monitor hace poco; esta pasada solo revisó el estado del equipo.")
         if not res and not hc:
-            print(col("Sin novedades: todo coincide con la referencia.", "ok"))
+            print(col("Sin novedades" + (" en el estado del equipo." if omitida else ": todo coincide con la referencia."), "ok"))
     if silencio:
         worst = max(worst, 3)
     return 2 if worst >= 3 else 1 if worst == 2 else 0

@@ -298,13 +298,18 @@ class Monitor:
             self._paso("revisión del equipo", lambda: self.host.run(deep=False))
         if t - ult["fim"] >= 900:
             ult["fim"] = t
-            self._paso("revisión de integridad", lambda: self.fim.scan())
+            self._paso("revisión de integridad", self._revision_completa)
         if t - ult["deep"] >= PROFUNDA_CADA:
             ult["deep"] = t
-            if self._paso("revisión profunda", lambda: (self.fim.scan(deep=True), self.host.run(deep=True)), "medium", factor=3):   # la revisión profunda puede tardar mucho más
+            if self._paso("revisión profunda", lambda: (self._revision_completa(deep=True), self.host.run(deep=True)), "medium", factor=3):   # la revisión profunda puede tardar mucho más
                 self._guardar_profunda(core.now())        # la fecha se guarda solo cuando la revisión terminó
             else:
                 ult["deep"] = t - PROFUNDA_CADA + PROFUNDA_REINTENTO      # falló: se reintenta en una hora, no en un día
+
+    def _revision_completa(self, deep: bool = False) -> None:
+        """Revisión completa de archivos; al terminar lo anota para que el temporizador de respaldo («sentinel scan --watchdog») no la repita."""
+        self.fim.scan(deep=deep) if deep else self.fim.scan()
+        fim.marcar_revision_completa()
 
     @staticmethod
     def _ruta_profunda() -> str:
