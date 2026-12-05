@@ -4,6 +4,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+### Agregado
+- **Registro del último intento de actualizar:** cada vez que Sentinel intenta instalar una versión nueva anota la fecha, de qué versión a cuál, si salió bien y, si falló, en qué paso (descarga, firma, prueba del código nuevo, instalación, arranque) y por qué. Se ve en `sentinel status` y en el panel, junto al aviso de versión nueva.
+
 ### Corregido
 - **Detener o actualizar Sentinel ya no da el aviso falso de que un módulo «se detuvo»:** al detener el servicio, el sistema cierra a la vez los programas auxiliares del monitor (la vigilancia de archivos en vivo y el lector de accesos), y el monitor lo tomaba por una caída. Salía uno o dos avisos de gravedad media en casi cada apagado o actualización. Ahora espera hasta 3 segundos la orden de detenerse antes de avisar; una caída de verdad se sigue avisando.
 - **CI de macOS: la prueba de `[allow] ips` con la captura de paquetes:** exigía que un escaneo desde la lista no ejecutara ninguna orden, y en macOS contaba como orden la consulta de las direcciones propias del equipo (`ifconfig -a`). Fallaba en los 5 tipos de escaneo. Ahora esa consulta no cuenta, igual que en Linux.
