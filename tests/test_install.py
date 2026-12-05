@@ -4,6 +4,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
+
+import helpers  # noqa: F401  (pone el proyecto en sys.path)
+from sentinel import core, honeypot, servicio
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -170,6 +174,34 @@ class DebTests(unittest.TestCase):
         self.assertIn('[ "$AUT" = 0 ] && [ -f /var/lib/sentinel/fim_baseline.json ]', post)
         self.assertIn("pin revocar", post)
         self.assertIn("se siguen vigilando", post)
+
+    def test_la_unidad_de_los_senuelos_lee_su_propia_configuracion(self):
+        unidad = open(os.path.join(ROOT, "systemd", "sentinel-honeypot.service"), encoding="utf-8").read()
+        variables = [v for ln in unidad.splitlines() if ln.startswith("Environment=") for v in ln[len("Environment="):].split()]
+        with mock.patch.dict(os.environ):
+            os.environ.pop("SENTINEL_CONF", None)                      # la ruta «por omisión», la que tiene el equipo real
+            self.assertIn("SENTINEL_CONF=" + servicio.conf_senuelos(), variables)
+            self.assertEqual(servicio.conf_senuelos(), "/etc/sentinel/senuelos.conf")
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root sí puede leer un archivo con permisos 000")
+    def test_sin_poder_leer_sentinel_conf_los_senuelos_usan_su_copia(self):
+        import configparser
+        with tempfile.TemporaryDirectory() as d:
+            conf, copia = os.path.join(d, "sentinel.conf"), os.path.join(d, "senuelos.conf")
+            with open(conf, "w", encoding="utf-8") as f:
+                f.write("[honeypot]\nports = 2200,2201\n")
+            os.chmod(conf, 0)
+            try:
+                fabrica = [int(p) for p in core.csv(core.load_config(os.devnull).get("honeypot", "ports"))]
+                propia = configparser.ConfigParser(); propia.read_string("[honeypot]\nports = 2200,2201\n")
+                with mock.patch.dict(os.environ, {"SENTINEL_CONF": conf}):
+                    self.assertEqual(honeypot.Honeypot(core.load_config()).ports, fabrica)          # el .conf no se lee: valores de fábrica
+                with mock.patch.dict(os.environ, {"SENTINEL_CONF": copia}), mock.patch.object(servicio, "conf_senuelos", return_value=copia):
+                    self.assertEqual(honeypot.Honeypot(core.load_config()).ports, fabrica)          # y sin la copia, también
+                    servicio.escribir_conf_senuelos(propia)
+                    self.assertEqual(honeypot.Honeypot(core.load_config()).ports, [2200, 2201])     # con la copia: los propios
+            finally:
+                os.chmod(conf, 0o600)         # para que la carpeta temporal se pueda borrar
 
     def test_el_paquete_no_enciende_los_senuelos(self):
         post = open(os.path.join(ROOT, "packaging", "debian", "postinst")).read()

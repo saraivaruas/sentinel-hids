@@ -6,7 +6,7 @@ After=network.target
 Type=simple
 User=sentinel
 Group=sentinel
-Environment=PYTHONPATH=/opt/sentinel PYTHONUNBUFFERED=1
+Environment=PYTHONPATH=/opt/sentinel PYTHONUNBUFFERED=1 SENTINEL_CONF=/etc/sentinel/senuelos.conf
 ExecStart=/usr/bin/python3 -m sentinel honeypot
 Restart=always
 RestartSec=5
