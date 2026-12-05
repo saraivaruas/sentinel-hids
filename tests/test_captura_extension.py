@@ -5,7 +5,7 @@ import socket
 import struct
 import unittest
 
-from helpers import Env
+from helpers import Env, core as core_mod
 from unittest import mock
 
 from sentinel import intel as intel_mod, packets
@@ -128,6 +128,52 @@ class FragmentosTests(unittest.TestCase):
             self.assertEqual([f["kind"] for f in hallazgos], ["fragmentacion"])
         finally:
             e.close()
+
+
+class Redes64Tests(unittest.TestCase):
+    def setUp(self):
+        self.e = Env()
+        self.it = intel_mod.Intel(self.e.cfg); self.it.geo.mode = "off"
+        self.banner = mock.Mock(); self.baneadas = []
+        self.banner.ban = lambda ip, why, *a, **k: self.baneadas.append(ip)
+        self.w = packets.PacketWatcher(self.e.cfg, self.e.alerter, self.e.allow, self.banner, self.it)
+        self.w.local = {"2001:db8:ffff::5", "10.0.0.5"}
+
+    def tearDown(self):
+        self.e.close()
+
+    def escaneo(self, origen, n=24, desde=0):
+        """Un paquete SYN por puerto, cada uno desde una dirección distinta."""
+        hallazgos = []
+        for i in range(n):
+            hallazgos += self.w.handle(packets.parse_frame(v6(src=origen(i), dport=1000 + desde + i)), 3000.0 + i * 0.1)
+        return hallazgos
+
+    def test_escaneo_repartido_en_una_64_se_suma(self):
+        h = self.escaneo(lambda i: f"2001:db8:aaaa:1::{i + 1:x}")
+        self.assertEqual([f["kind"] for f in h], ["escaneo_syn"])
+        self.assertEqual(h[0]["red"], "2001:db8:aaaa:1::/64"); self.assertGreaterEqual(len(h[0]["ips"]), 2)
+        aviso = [x for x in self.e.events() if x.get("kind") == "escaneo_syn"]
+        self.assertEqual(len(aviso), 1); self.assertIn("2001:db8:aaaa:1::/64", aviso[0]["msg"])
+        self.assertTrue(set(self.baneadas) <= {f"2001:db8:aaaa:1::{i + 1:x}" for i in range(24)} and self.baneadas)    # se bloquean las direcciones vistas
+
+    def test_direcciones_en_64_distintas_no_se_suman(self):
+        self.assertEqual(self.escaneo(lambda i: f"2001:db8:aaaa:{i + 1:x}::9"), [])
+
+    def test_una_sola_direccion_avisa_una_vez_no_dos(self):
+        h = self.escaneo(lambda i: "2001:db8:aaaa:1::9")
+        self.assertEqual([f["kind"] for f in h], ["escaneo_syn"]); self.assertIsNone(h[0]["red"])
+
+    def test_ipv4_no_se_agrupa(self):
+        self.assertIsNone(packets.Detector.red64("203.0.113.9"))
+        self.assertEqual(packets.Detector.red64("2001:db8:aaaa:1:ffff:ffff:ffff:ffff"), "2001:db8:aaaa:1::/64")
+
+    def test_la_red_protegida_avisa_pero_no_se_bloquea(self):
+        banner = self.e.banner
+        self.w.banner = banner
+        with mock.patch.object(core_mod, "is_root", return_value=True), mock.patch.object(banner, "backend", return_value="iptables"), mock.patch.object(core_mod, "run") as run:
+            h = self.escaneo(lambda i: f"fd00:1:2:3::{i + 1:x}")
+        self.assertEqual([f["kind"] for f in h], ["escaneo_syn"]); self.assertFalse(run.called)
 
 
 if __name__ == "__main__":

@@ -24,6 +24,8 @@ def flag_str(b: int) -> str:
     return "+".join(names) if names else "NULL"
 
 
+MAX_BLOQUEOS_RED = 16       # direcciones que se bloquean como máximo por aviso de una /64
+MAX_EXPEDIENTES = 16        # y expedientes que se abren como máximo: un atacante con una /64 entera podría inundar la base
 PASOS_EXTENSION = 8          # tope de cabeceras de extensión IPv6 que se recorren: un paquete armado a propósito no nos deja en un bucle
 FRAGMENTO_PEQUENO = 64       # un fragmento que no es el último y lleva tan pocos bytes solo se ve en herramientas de evasión (nmap -f); los legítimos pesan cientos
 
@@ -169,19 +171,50 @@ class Detector:
         self.stealth, self.flood_syn, self.flood_ping, self.udp_ports = g("stealth_count", 3), g("flood_syn", 300), g("flood_ping", 100), g("udp_scan_ports", 20)
         self.cool, self.frag_count = g("cooldown", 600), g("fragment_count", 20)
         self.src: dict[str, collections.deque] = {}
+        self.redes: dict[str, collections.deque] = {}      # las mismas cuentas, pero por /64 de IPv6
         self.done: dict[tuple, float] = {}
 
+    @staticmethod
+    def red64(ip: str) -> str | None:
+        """La /64 de una dirección IPv6 (que es lo que un atacante controla de verdad: cambia de dirección en cada paquete), o None si es IPv4."""
+        try:
+            a = ipaddress.ip_address(ip.split("%")[0])
+        except ValueError:
+            return None
+        return str(ipaddress.ip_network((a, 64), strict=False)) if a.version == 6 else None
+
     def feed(self, ip: str, kind: str, p: dict, t: float) -> list[dict]:
-        q = self.src.setdefault(ip, collections.deque(maxlen=2000))
-        q.append((t, kind, p.get("dport"), p["proto"], p.get("flags") or "", p["size"]))
+        """Anota el paquete y devuelve lo que se detecte. En IPv6 también se suma por /64: así un escaneo que usa una dirección distinta
+        en cada paquete no se reparte entre miles de contadores. Los avisos de una /64 traen «red» (la /64) e «ips» (las direcciones vistas)."""
+        fila = (t, kind, p.get("dport"), p["proto"], p.get("flags") or "", p["size"])
+        found = self._grupo(self.src, ip, fila, t)
+        red = self.red64(ip)
+        if red:
+            found += self._grupo(self.redes, red, fila + (ip,), t, red)
+        if len(self.src) > 20000:                     # memoria acotada
+            for k in sorted(self.src, key=lambda x: self.src[x][-1][0] if self.src[x] else 0)[:5000]:
+                self.src.pop(k, None)
+        if len(self.redes) > 20000:
+            for k in sorted(self.redes, key=lambda x: self.redes[x][-1][0] if self.redes[x] else 0)[:5000]:
+                self.redes.pop(k, None)
+        return found
+
+    def _grupo(self, tabla: dict, clave: str, fila: tuple, t: float, red: str | None = None) -> list[dict]:
+        q = tabla.setdefault(clave, collections.deque(maxlen=2000))
+        q.append(fila)
         while q and t - q[0][0] > self.window:
             q.popleft()
         found = []
         recent = [x for x in q if x[0] > t - 10]
+        ips = sorted({x[6] for x in q}) if red else []
         def fire(k: str, n: int, detail: str):
-            if t - self.done.get((ip, k), 0) > self.cool:
-                self.done[(ip, k)] = t
-                found.append({"kind": k, "n": n, "detail": detail, "packets": list(q)})
+            if red:
+                if len(ips) < 2 or any(t - self.done.get((i, k), 0) <= self.cool for i in ips):
+                    return          # con una sola dirección ya la cubre su propio contador; y si alguna ya avisó, no se repite
+                detail = f"{detail}; repartido en {len(ips)} direcciones de la red {red}"
+            if t - self.done.get((clave, k), 0) > self.cool:
+                self.done[(clave, k)] = t
+                found.append({"kind": k, "n": n, "detail": detail, "packets": [x[:6] + ((x[6],) if red else ()) for x in q], "red": red, "ips": ips})
         tc = [x for x in q if x[1] == "toc_toc"]
         ports = {x[2] for x in tc} | {x[2] for x in q if x[1] == "fragmento" and x[3] == "tcp" and x[2]}      # el primer fragmento de un escaneo con nmap -f trae los puertos pero no las banderas
         if len(ports) >= self.scan_ports:
@@ -199,9 +232,6 @@ class Detector:
         udp = {x[2] for x in q if x[1] == "udp"}
         if len(udp) >= self.udp_ports:
             fire("escaneo_udp", len(udp), f"mensajes UDP a {len(udp)} puertos distintos en {self.window}s")
-        if len(self.src) > 20000:                     # memoria acotada
-            for k in sorted(self.src, key=lambda x: self.src[x][-1][0] if self.src[x] else 0)[:5000]:
-                self.src.pop(k, None)
         return found
 
 
@@ -268,22 +298,32 @@ class PacketWatcher:
         self.stats["detectados"] += 1
         self.stats["ultima_deteccion"] = core.iso(t)
         info = explain.TIPOS[f["kind"]]
+        red, ips = f.get("red"), f.get("ips") or [ip]
+        quien = f"la red {red} ({len(ips)} direcciones, p. ej. {', '.join(ips[:3])})" if red else ip
         where = self.intel.geo_text(ip)
-        if not self.allow.ip_protected(ip):          # la red local avisa, pero no genera expediente ni se recuerda en la captura
-            self.intel.attempt(ip, f["kind"], n=f["n"], proto="tcp" if f["kind"] != "escaneo_udp" else "udp", detail=f["detail"])
+        nuevas = [i for i in ips if not self.allow.ip_protected(i)]
+        if nuevas:          # la red local avisa, pero no genera expediente ni se recuerda en la captura
+            for i in nuevas[:MAX_EXPEDIENTES]:
+                self.intel.attempt(i, f["kind"], n=f["n"], proto="tcp" if f["kind"] != "escaneo_udp" else "udp", detail=f["detail"])
             agg: dict = {}
-            for (tt, kind, dport, proto, flags, size) in f["packets"]:
-                k = (ip, proto, dport or 0, flags)
+            for fila in f["packets"]:
+                tt, kind, dport, proto, flags, size = fila[:6]
+                if red and fila[6] not in nuevas[:MAX_EXPEDIENTES]:
+                    continue
+                k = (fila[6] if red else ip, proto, dport or 0, flags)
                 a = agg.setdefault(k, [tt, tt, 0, 0])
                 a[1] = tt; a[2] += 1; a[3] += size
             try:
                 self.intel.store.add_packets(agg, [])
             except Exception:
                 pass
-            self.known.add(ip)
-        self.alerter.emit("high" if info["nivel"] == "alto" else "medium", "packets", f["kind"], f"{info['nombre']} desde {ip}{f' ({where})' if where else ''}: {f['detail']}{self.allow.nota_proteccion(ip)}", key=f"pkt:{f['kind']}:{ip}:{int(t // 600)}", ip=ip)
+            self.known.update(nuevas[:MAX_EXPEDIENTES])
+        self.alerter.emit("high" if info["nivel"] == "alto" else "medium", "packets", f["kind"], f"{info['nombre']} desde {quien}{f' ({where})' if where else ''}: {f['detail']}{self.allow.nota_proteccion(ip)}", key=f"pkt:{f['kind']}:{red or ip}:{int(t // 600)}", ip=ip, **({"red": red} if red else {}))
         if self.cfg.getboolean("packets", "ban", fallback=True):
-            self.banner.ban(ip, f"{info['nombre'].lower()} ({f['detail']})")
+            # El bloqueo es por dirección (el motor no acepta redes enteras: una /64 bloquearía de más y los motores no lo garantizan igual).
+            # Se bloquean las direcciones vistas; el atacante puede estrenar otras, pero así no se queda con ninguna de las que ya usó.
+            for i in (ips[:MAX_BLOQUEOS_RED] if red else [ip]):
+                self.banner.ban(i, f"{info['nombre'].lower()} ({f['detail']})")
 
     def guardar_estado(self) -> None:
         """Estado de la captura para el panel y «sentinel packets». Se escribe siempre (antes solo cuando había algo sospechoso que guardar, y en una red tranquila
