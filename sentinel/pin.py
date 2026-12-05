@@ -143,6 +143,15 @@ def stop_authorized(alcance: str = ALCANCE_PARAR) -> bool:
     return alcance in t.get("alcance", ALCANCE_TODO)
 
 
+def renovar_permiso(seconds: int = TOKEN_SECONDS) -> bool:
+    """Alarga el permiso vigente con su mismo alcance: no concede nada que no estuviera concedido. False si no había permiso vigente."""
+    t = core.read_json(_state("stop_ok.json"), {}) or {}
+    if t.get("until", 0) <= core.now():
+        return False
+    authorize_stop(seconds, tuple(t.get("alcance", ALCANCE_TODO)))
+    return True
+
+
 def revoke_stop() -> None:
     try:
         os.remove(_state("stop_ok.json"))

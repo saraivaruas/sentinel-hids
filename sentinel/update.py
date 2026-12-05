@@ -20,6 +20,8 @@ import urllib.request
 from . import core, plataforma
 
 TTL = 6 * 3600
+DESTINO = "/opt/sentinel"
+ARRANQUE_SEGUNDOS = 180     # cuánto se espera a que el monitor arranque con la versión nueva antes de volver a la anterior
 MAX_BYTES = 30 * 1024 * 1024
 HOSTS_OK = ("github.com", "githubusercontent.com")
 
@@ -111,8 +113,9 @@ SIN_CLAVE = ("Este equipo no tiene la clave de firma de Sentinel (release-key.as
              "Si de verdad quieres actualizar sin firma, pon «require_signature = no» en la sección [update] de sentinel.conf (no se recomienda).")
 
 
-def _instalar(cfg, log, est: dict) -> tuple[bool, str]:
+def _instalar(cfg, log, est: dict, run=None, dormir=time.sleep, reloj=time.time) -> tuple[bool, str]:
     """El trabajo de `install`. Va anotando en `est` en qué etapa está, para que quien llama deje el registro del intento."""
+    run = run or core.run
     if not core.is_root():
         return False, "Instalar una actualización necesita permisos de administrador (usa sudo o el botón del panel)."
     info = check(cfg, force=True)
@@ -131,42 +134,12 @@ def _instalar(cfg, log, est: dict) -> tuple[bool, str]:
     tmp = tempfile.mkdtemp(prefix="sentinel-update-")
     os.chmod(tmp, 0o700)
     try:
-        log(f"Descargando {name}…")
-        path = os.path.join(tmp, name)
-        with open(path, "wb") as f:
-            f.write(_get(urls[name], 60, MAX_BYTES))
-        sums_raw = _get(urls[sums_name])
-        sums = sums_raw.decode("utf-8", "replace")
-        from . import sigcheck
-        # «auto» y «yes» exigen firma. Sin la clave pública no hay con qué comprobarla, y la huella SHA-256 de la misma publicación no sirve de
-        # autenticación (quien escriba en GitHub controla ambas): se rechaza. Solo «no», decisión explícita del usuario, se conforma con la huella.
-        need = sigcheck.policy(cfg) != "no"
-        est["etapa"] = "clave"
-        if need and not os.path.exists(sigcheck.key_path()):
-            return False, SIN_CLAVE
-        est["etapa"] = "firma"
-        if need:
-            sig_url = urls.get(sums_name + ".asc")
-            if not sig_url or not sig_url.startswith(prefix):
-                return False, "Esta publicación no trae la firma (SHA256SUMS.asc) y este equipo exige firma. No se instaló nada."
-            ok, why = sigcheck.verify(sums_raw, _get(sig_url), None)
-            if not ok:
-                return False, f"La firma de la publicación no es válida: {why}. No se instaló nada."
-            log("Firma verificada ✔")
-        else:
-            log("Aviso: [update] require_signature = no: no se exige firma; solo se verifica la huella SHA-256, que controla quien publica en GitHub.")
-        est["etapa"] = "huella"
-        want, got = expected_hash(sums, name), _sha256(path)
-        if not want or want != got:
-            return False, "La huella SHA-256 NO coincide: el archivo descargado no es el publicado. No se instaló nada."
-        log("Huella verificada ✔")
+        path, why = _descargar_verificado(cfg, urls, prefix, name, ver, tmp, est, log, use_deb)
+        if not path:
+            return False, why
         est["etapa"] = "paquete"
         import subprocess
         if use_deb:
-            rc, out = core.run(["dpkg-deb", "--field", path, "Package", "Version"], 20)
-            f = dict(ln.split(": ", 1) for ln in out.splitlines() if ": " in ln)
-            if f.get("Package") != "sentinel" or f.get("Version") != ver:
-                return False, "El paquete descargado no es Sentinel " + ver + ". No se instaló nada."
             xdir = os.path.join(tmp, "deb-x")
             rc, out = core.run(["dpkg-deb", "-x", path, xdir], 120)
             if rc != 0:
@@ -188,6 +161,12 @@ def _instalar(cfg, log, est: dict) -> tuple[bool, str]:
             return False, why
         log("Código nuevo probado ✔")
         est["etapa"] = "instalacion"
+        # el camino de vuelta se prepara ANTES de tocar nada, y si no se puede, se instala igual pero dejándolo dicho
+        camino, sin_camino = preparar_vuelta(cfg, est["desde"], use_deb, prefix, tmp, log, run)
+        if not camino:
+            log("Aviso: sin camino de vuelta: " + sin_camino)
+        activo = _monitor_activo(run)
+        inicio = reloj()
         if use_deb:
             log("Instalando el paquete…")
             env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
@@ -196,13 +175,71 @@ def _instalar(cfg, log, est: dict) -> tuple[bool, str]:
             r = subprocess.run(instalador, capture_output=True, text=True, timeout=900, check=False)
         if r.returncode != 0:
             return False, "La instalación falló:\n" + (r.stdout + r.stderr)[-600:]
+        nota = ""
+        if activo:
+            est["etapa"] = "arranque"
+            _renovar_permiso()
+            log("Esperando a que el monitor arranque con la versión nueva…")
+            ok, why = esperar_arranque(ver, inicio, run, dormir, reloj)
+            if not ok:
+                return _arranque_fallido(est, camino, sin_camino, ver, why, run, dormir, reloj, log)
+            log("El monitor arrancó con la versión nueva ✔")
+        else:
+            nota = " No se comprobó el arranque del monitor (" + ("no hay systemd en este equipo" if activo is None else "no estaba en marcha antes de actualizar") + ")."
+        if sin_camino:
+            nota += " Esta vez no hubo camino de vuelta: " + sin_camino + "."
+        if use_deb:
+            guardar_paquete(path, ver)
+        if camino and camino["tipo"] == "carpeta":
+            shutil.rmtree(camino["copia"], ignore_errors=True)
         core.atomic_write_json(cache_path(), dict(info, current=ver, available=False), 0o644)
         est["etapa"] = "listo"
-        return True, f"Sentinel actualizado a la versión {ver}."
+        return True, f"Sentinel actualizado a la versión {ver}." + nota
     except Exception as e:
         return False, f"No se pudo actualizar: {type(e).__name__}: {e}"
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _descargar_verificado(cfg, urls: dict, prefix: str, name: str, ver: str, tmp: str, est: dict, log, es_deb: bool) -> tuple[str | None, str]:
+    """Baja `name` y su SHA256SUMS y los verifica: firma (si se exige), huella y, en el .deb, nombre y versión del paquete. Devuelve (ruta, "") o (None, motivo)."""
+    sums_name = "SHA256SUMS"
+    log(f"Descargando {name}…")
+    path = os.path.join(tmp, name)
+    with open(path, "wb") as f:
+        f.write(_get(urls[name], 60, MAX_BYTES))
+    sums_raw = _get(urls[sums_name])
+    sums = sums_raw.decode("utf-8", "replace")
+    from . import sigcheck
+    # «auto» y «yes» exigen firma. Sin la clave pública no hay con qué comprobarla, y la huella SHA-256 de la misma publicación no sirve de
+    # autenticación (quien escriba en GitHub controla ambas): se rechaza. Solo «no», decisión explícita del usuario, se conforma con la huella.
+    need = sigcheck.policy(cfg) != "no"
+    est["etapa"] = "clave"
+    if need and not os.path.exists(sigcheck.key_path()):
+        return None, SIN_CLAVE
+    est["etapa"] = "firma"
+    if need:
+        sig_url = urls.get(sums_name + ".asc")
+        if not sig_url or not sig_url.startswith(prefix):
+            return None, "Esta publicación no trae la firma (SHA256SUMS.asc) y este equipo exige firma. No se instaló nada."
+        ok, why = sigcheck.verify(sums_raw, _get(sig_url), None)
+        if not ok:
+            return None, f"La firma de la publicación no es válida: {why}. No se instaló nada."
+        log("Firma verificada ✔")
+    else:
+        log("Aviso: [update] require_signature = no: no se exige firma; solo se verifica la huella SHA-256, que controla quien publica en GitHub.")
+    est["etapa"] = "huella"
+    want, got = expected_hash(sums, name), _sha256(path)
+    if not want or want != got:
+        return None, "La huella SHA-256 NO coincide: el archivo descargado no es el publicado. No se instaló nada."
+    log("Huella verificada ✔")
+    est["etapa"] = "paquete"
+    if es_deb:
+        rc, out = core.run(["dpkg-deb", "--field", path, "Package", "Version"], 20)
+        f = dict(ln.split(": ", 1) for ln in out.splitlines() if ": " in ln)
+        if f.get("Package") != "sentinel" or f.get("Version") != ver:
+            return None, "El paquete descargado no es Sentinel " + ver + ". No se instaló nada."
+    return path, ""
 
 
 PRUEBA_SEGUNDOS = 60
@@ -211,10 +248,11 @@ PRUEBA_CODIGO = ("import sys; print('python %d.%d' % sys.version_info[:2], flush
                  "import sentinel.core, sentinel.monitor, sentinel.cli, sentinel.update; print(sentinel.core.VERSION)")
 
 
-def python_del_monitor(run=None, destino: str = "/opt/sentinel") -> str:
+def python_del_monitor(run=None, destino: str | None = None) -> str:
     """El intérprete con que corre el monitor ahora: en Linux el de la unidad de systemd, en macOS el que anotó el instalador en /opt/sentinel/python.
     Si no se puede saber (un contenedor sin systemd), el que está ejecutando esta actualización."""
     run = run or core.run
+    destino = destino or DESTINO
     try:
         if plataforma.ES_MAC:
             with open(os.path.join(destino, "python"), encoding="utf-8") as f:
@@ -244,6 +282,165 @@ def comprobar_codigo(raiz: str, version: str, python: str | None = None, run=Non
     if rc == 127:
         detalle = "no terminó a tiempo o no se pudo ejecutar: " + detalle
     return False, f"La versión {version} no funciona {donde} ({detalle}). No se instaló nada y se sigue con la versión actual."
+
+
+def carpeta_paquetes() -> str:
+    return os.path.join(core.state_dir(), "paquetes")
+
+
+def guardar_paquete(path: str, version: str) -> None:
+    """Guarda el .deb recién instalado con éxito (solo el último): es el camino de vuelta de la próxima actualización. Si no se puede, no pasa nada."""
+    try:
+        d = carpeta_paquetes()
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        os.chmod(d, 0o700)
+        nombre = f"sentinel_{version}_all.deb"
+        destino = os.path.join(d, nombre)
+        parcial = destino + ".parte"
+        shutil.copyfile(path, parcial)
+        os.chmod(parcial, 0o600)
+        os.replace(parcial, destino)
+        for otro in os.listdir(d):
+            if otro != nombre:
+                with contextlib.suppress(OSError):
+                    os.remove(os.path.join(d, otro))
+    except OSError:
+        pass
+
+
+def paquete_guardado(version: str) -> str | None:
+    p = os.path.join(carpeta_paquetes(), f"sentinel_{version}_all.deb")
+    return p if os.path.isfile(p) else None
+
+
+def preparar_vuelta(cfg, actual: str, es_deb: bool, prefix: str, tmp: str, log=print, run=None) -> tuple[dict | None, str]:
+    """Deja listo cómo volver a la versión instalada si la nueva no arranca. Devuelve (camino, "") o (None, por qué no hay camino).
+
+    .deb: la copia que guardó la actualización anterior o, si no hay, el .deb de la publicación v<actual> bajado y verificado igual que el nuevo.
+    Tarball y macOS: una copia de /opt/sentinel en /opt/sentinel.anterior (en el mismo sistema de archivos, para poder renombrarla)."""
+    run = run or core.run
+    if es_deb:
+        guardado = paquete_guardado(actual)
+        if guardado:
+            return {"tipo": "deb", "deb": guardado}, ""
+        nombre, base = f"sentinel_{actual}_all.deb", f"{prefix}v{actual}/"
+        urls = {n: base + n for n in (nombre, "SHA256SUMS", "SHA256SUMS.asc")}
+        try:
+            sub = os.path.join(tmp, "anterior")
+            os.makedirs(sub, mode=0o700, exist_ok=True)
+            path, why = _descargar_verificado(cfg, urls, prefix, nombre, actual, sub, {}, log, True)
+        except Exception as e:
+            path, why = None, f"{type(e).__name__}: {e}"
+        if not path:
+            return None, f"no hay copia de la versión {actual} y no se pudo bajar su publicación ({why.splitlines()[0][:160] if why else 'sin detalle'})"
+        return {"tipo": "deb", "deb": path}, ""
+    if not os.path.isdir(DESTINO):
+        return None, f"no existe {DESTINO} para copiarlo"
+    copia = DESTINO + ".anterior"
+    shutil.rmtree(copia, ignore_errors=True)
+    rc, out = run(["cp", "-a", DESTINO, copia], 900)
+    if rc != 0:
+        shutil.rmtree(copia, ignore_errors=True)
+        return None, f"no se pudo copiar {DESTINO} a {copia} ({out.strip()[-120:]})"
+    return {"tipo": "carpeta", "copia": copia}, ""
+
+
+def _monitor_activo(run=None) -> bool | None:
+    """¿Está en marcha el monitor antes de actualizar? None si en este equipo no hay systemd (un contenedor): no se puede comprobar."""
+    run = run or core.run
+    if not plataforma.ES_MAC and not os.path.isdir("/run/systemd/system"):
+        return None
+    from . import servicio
+    return servicio.estado("sentinel-monitor", run) == "active"
+
+
+def _renovar_permiso() -> None:
+    """El permiso del PIN dura 5 minutos y una instalación más la espera del arranque pueden pasarse: si sigue vigente, se renueva
+    con el mismo alcance que tenía (nunca se amplía)."""
+    from . import pin
+    with contextlib.suppress(Exception):
+        if pin.required():
+            pin.renovar_permiso()
+
+
+def esperar_arranque(version: str, inicio: float, run=None, dormir=time.sleep, reloj=time.time, tope: float | None = None) -> tuple[bool, str]:
+    """Espera (hasta `tope`, 180 s) a que el servicio del monitor esté activo Y su latido diga la versión esperada y sea posterior a `inicio`."""
+    run = run or core.run
+    from . import servicio
+    limite = reloj() + (ARRANQUE_SEGUNDOS if tope is None else tope)
+    while True:
+        activo = servicio.estado("sentinel-monitor", run) == "active"
+        hb = core.read_json(os.path.join(core.state_dir(), "heartbeat.json")) or {}
+        latido = hb.get("version") == version and hb.get("epoch", 0) >= inicio
+        if activo and latido:
+            return True, ""
+        if reloj() >= limite:
+            if not activo:
+                return False, "el servicio del monitor no está activo"
+            return False, f"el monitor no dio su latido con la versión {version}" + (f" (el último fue de la {hb['version']})" if hb.get("version") and hb.get("version") != version else "")
+        dormir(2)
+
+
+def volver_atras(camino: dict, nueva: str, vieja: str, run=None, dormir=time.sleep, reloj=time.time, log=print) -> tuple[bool, str]:
+    """Deja instalada otra vez la versión anterior y comprueba que el monitor arranca con ella. Devuelve (ok, motivo si falló)."""
+    run = run or core.run
+    inicio, notas = reloj(), ""
+    if camino["tipo"] == "deb":
+        rc, out = run(["env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "--allow-downgrades", "-o", "Dpkg::Options::=--force-confold", camino["deb"]], 600)
+        if rc != 0:
+            return False, "apt-get no pudo reinstalar la versión anterior: " + out.strip()[-200:]
+    else:
+        from . import servicio
+        mac = plataforma.ES_MAC
+
+        def parar():
+            if mac:
+                return servicio.detener(run, ["monitor"], dormir=dormir)
+            return [] if run(["systemctl", "stop", "sentinel-monitor.service"], 60)[0] == 0 else ["systemctl stop falló"]
+
+        def arrancar():
+            if mac:
+                return servicio.iniciar(run, ["monitor"])
+            return [] if run(["systemctl", "start", "sentinel-monitor.service"], 60)[0] == 0 else ["systemctl start falló"]
+        if parar():
+            return False, "no se pudo detener el monitor para volver a la versión anterior"
+        fallida = DESTINO + ".fallida"
+        shutil.rmtree(fallida, ignore_errors=True)
+        try:
+            os.rename(DESTINO, fallida)
+            os.rename(camino["copia"], DESTINO)
+        except OSError as e:
+            with contextlib.suppress(OSError):          # si el primer cambio sí se hizo y el segundo no, se deja todo como estaba
+                if not os.path.exists(DESTINO) and os.path.exists(fallida):
+                    os.rename(fallida, DESTINO)
+            arrancar()
+            return False, f"no se pudo cambiar la carpeta {DESTINO} por la copia anterior ({e})"
+        err = arrancar()
+        shutil.rmtree(fallida, ignore_errors=True)
+        if err:
+            return False, "volvió el código anterior, pero el monitor no se pudo iniciar: " + "; ".join(err)[:160]
+        rc, out = run([os.path.join(DESTINO, "bin", "sentinel"), "baseline", "accept", DESTINO], 300)
+        if rc != 0:
+            notas = " (no se aceptó la carpeta en la referencia de integridad; hazlo con «sudo sentinel baseline accept /opt/sentinel»)"
+    ok, why = esperar_arranque(vieja, inicio, run, dormir, reloj)
+    return (True, notas) if ok else (False, f"la versión anterior ({vieja}) tampoco arrancó: {why}")
+
+
+def _arranque_fallido(est: dict, camino, sin_camino: str, ver: str, why: str, run, dormir, reloj, log) -> tuple[bool, str]:
+    """El monitor no arrancó con la versión nueva: vuelve a la anterior si hay camino y deja dicho en `est` cómo salió."""
+    vieja = est["desde"]
+    if not camino:
+        est.update(etapa="vuelta_atras", vuelta_atras="fallida")
+        return False, (f"La versión {ver} no arrancó ({why}) y no hay camino de vuelta ({sin_camino}). El monitor puede estar detenido: "
+                       "revisa «sudo systemctl status sentinel-monitor» o reinstala la versión anterior a mano.")
+    log(f"El monitor no arrancó con la {ver}; se vuelve a la {vieja}…")
+    _renovar_permiso()
+    ok, motivo = volver_atras(camino, ver, vieja, run, dormir, reloj, log)
+    if ok:
+        est.update(etapa="arranque", vuelta_atras="hecha")
+        return False, f"La versión {ver} no arrancó ({why}); se volvió a la {vieja}.{motivo}"
+    est.update(etapa="vuelta_atras", vuelta_atras="fallida")
+    return False, f"La versión {ver} no arrancó ({why}) y no se pudo volver a la {vieja}: {motivo}. El monitor puede estar detenido: revisa «sudo systemctl status sentinel-monitor»."
 
 
 ETAPAS = ("descarga", "clave", "firma", "huella", "paquete", "comprobacion", "instalacion", "arranque", "vuelta_atras", "listo")
@@ -324,13 +521,13 @@ def _avisar(cfg, reg: dict, previo: dict | None) -> None:
     core.Alerter(cfg).emit(sev, "update", "fallo", _texto_aviso(reg), key=clave, desde=reg.get("desde"), hacia=reg.get("hacia"), etapa=reg["etapa"])
 
 
-def install(cfg=None, log=print, automatica: bool = False) -> tuple[bool, str]:
+def install(cfg=None, log=print, automatica: bool = False, run=None, dormir=time.sleep, reloj=time.time) -> tuple[bool, str]:
     """Descarga, verifica e instala la versión nueva. Devuelve (éxito, mensaje).
 
     Cada intento que llega a haber una versión nueva deja su resultado en `update_ultimo.json`."""
     cfg = cfg or core.load_config()
     est: dict = {}
-    ok, msg = _instalar(cfg, log, est)
+    ok, msg = _instalar(cfg, log, est, run, dormir, reloj)
     if est.get("hacia"):
         _registrar(cfg, est, ok, msg, automatica)
     return ok, msg
@@ -354,6 +551,10 @@ def automatica(cfg=None, log=print) -> tuple[bool, str]:
     info = check(cfg, force=True)
     if not info.get("available"):
         return not info.get("error"), f"Sin versión nueva que instalar (tienes la {info['current']})."
+    previo = ultimo()
+    if previo and not previo.get("ok") and previo.get("hacia") == info.get("latest") and previo.get("vuelta_atras") in ("hecha", "fallida"):
+        return True, (f"La versión {info['latest']} ya se probó en este equipo y no arrancó (Sentinel volvió a la anterior): no se reintenta sola. "
+                       "Cuando haya una versión nueva se intentará de nuevo; también puedes instalarla a mano con «sudo sentinel update --instalar».")
     cfg.set("update", "require_signature", "yes")
     # la publicación firmada es la autorización para reiniciar el servicio al instalarla; el permiso se retira al terminar, salga como salga
     with pin.permiso_temporal() if pin.required() else contextlib.nullcontext():

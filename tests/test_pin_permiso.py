@@ -168,6 +168,16 @@ class UpdateTests(Base):
                 self.auto(True, fn)
                 self.assertFalse(pin.stop_authorized(), nombre)
 
+    def test_renovar_el_permiso_durante_la_actualizacion_no_amplia_su_alcance(self):
+        update._renovar_permiso()
+        self.assertFalse(pin.stop_authorized(pin.ALCANCE_PARAR))         # sin permiso vigente no concede nada
+        pin.authorize_stop(10, (pin.ALCANCE_PARAR,))
+        update._renovar_permiso()
+        self.assertTrue(pin.stop_authorized(pin.ALCANCE_PARAR))
+        self.assertFalse(pin.stop_authorized(pin.ALCANCE_ACEPTAR))       # solo se alarga lo que ya estaba concedido
+        hasta = core.read_json(os.path.join(self.d, "stop_ok.json"))["until"]
+        self.assertGreater(hasta, core.now() + 60)
+
     def test_actualizacion_automatica_sin_version_nueva_no_deja_permiso(self):
         self.auto(False, lambda *a: (True, ""))
         self.assertFalse(pin.stop_authorized())

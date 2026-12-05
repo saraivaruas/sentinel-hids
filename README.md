@@ -105,6 +105,8 @@ Después de actualizar a la 2.12, cada equipo decide en el panel, página **Exce
 
 Quien tenga una versión anterior debe actualizar **una vez** (`sudo apt update && sudo apt install --only-upgrade sentinel`, o el botón «Actualizar» del panel); desde entonces llegan solas.
 
+Antes de instalar una versión nueva, Sentinel prueba su código con el Python del equipo; después espera a que el monitor arranque con ella y, si no arranca, vuelve solo a la versión anterior y te avisa. El resultado del último intento se ve en `sentinel status` y en el panel. Esto rige desde la actualización siguiente a la versión que lo trae.
+
 ## Novedades de la 2.9: endurecimiento, requisitos y correo desde el panel
 
 - **`sentinel endurecer`**: endurecimiento guiado en tres perfiles (básico, recomendado, estricto). `plan` solo lee y explica; `aplicar` hace copia y comprueba; `revertir` lo deshace. Nunca te deja fuera (SSH solo con llave exige que ya haya una llave) y lo que Sentinel cambia no se reporta como ataque.
