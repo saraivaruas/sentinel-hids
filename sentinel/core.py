@@ -633,6 +633,9 @@ class Alerter:
         self._ocupado = False
         self._hilo: threading.Thread | None = None
         self.descartados = 0                  # avisos de poca gravedad que no se enviaron por cola llena (siguen en el registro)
+        self._pant: deque = deque()           # cuándo salieron los últimos avisos en pantalla
+        self._resumen = 0                     # avisos en pantalla que no se mostraron por pasar el tope por minuto
+        self._resumen_sev = "info"
         _AVISADORES.add(self)
 
     def _min(self, name: str) -> int:
@@ -689,8 +692,8 @@ class Alerter:
             with self._cv:
                 if not self._cola:
                     self._cv.notify_all()
-                    self._cv.wait(timeout=30)
-                    if not self._cola:
+                    self._cv.wait(timeout=5 if self._resumen else 30)
+                    if not self._cola and not self._resumen:
                         self._hilo = None
                         return                     # sin trabajo: el hilo se retira (se vuelve a crear con el siguiente aviso)
                 ev = self._cola.pop(0) if self._cola else None
@@ -698,6 +701,7 @@ class Alerter:
             try:
                 if ev is not None:
                     self._channels(ev)
+                self._soltar_resumen()
             except Exception:                      # un fallo de un canal no puede matar el hilo de envíos
                 pass
             finally:
@@ -715,6 +719,36 @@ class Alerter:
                     return not (self._cola or self._ocupado)
                 self._cv.wait(timeout=resto)
             return True
+
+    def _pantalla_libre(self, ev: Event) -> bool:
+        """Tope de avisos en pantalla (notificación o ventana) por minuto, para que una avalancha no tape el escritorio. Lo crítico siempre pasa."""
+        t = now()
+        while self._pant and t - self._pant[0] > 60:
+            self._pant.popleft()
+        tope = self.cfg.getint("general", "notify_max_per_min", fallback=8)
+        if ev.sev != "critical" and tope > 0 and len(self._pant) >= tope:
+            self._resumen += 1
+            if SEV[ev.sev] > SEV[self._resumen_sev]:
+                self._resumen_sev = ev.sev
+            return False
+        self._pant.append(t)
+        return True
+
+    def _soltar_resumen(self) -> None:
+        """Cuando vuelve a haber sitio, un solo aviso en pantalla dice cuántos quedaron sin mostrar."""
+        if not self._resumen:
+            return
+        t = now()
+        while self._pant and t - self._pant[0] > 60:
+            self._pant.popleft()
+        tope = self.cfg.getint("general", "notify_max_per_min", fallback=8)
+        if tope > 0 and len(self._pant) >= tope:
+            return
+        n, sev = self._resumen, self._resumen_sev
+        self._resumen, self._resumen_sev = 0, "info"
+        self._pant.append(t)
+        if self.cfg.getboolean("general", "enable_desktop", fallback=True):
+            self.desktop(Event(sev, "sentinel", "resumen", f"y {n} avisos más (están en el registro y en el panel de Sentinel)"))
 
     def olvidar(self, sobra) -> None:
         """Quita de la memoria de repetidos las claves para las que `sobra(clave)` es cierto: si vuelve a pasar, se avisa otra vez."""
@@ -756,10 +790,12 @@ class Alerter:
             prio = {"info": "info", "low": "notice", "medium": "warning", "high": "err", "critical": "crit"}[ev.sev]
             run(["logger", "-t", "sentinel", "-p", f"auth.{prio}", ev.line()], 5)
         silencio = in_quiet(self.cfg) and ev.sev != "critical"          # de noche solo las críticas suenan en la pantalla (el registro, el correo y el celular siguen igual)
-        if self.cfg.getboolean("general", "enable_desktop", fallback=True) and n >= self._min("notify_min") and not silencio:
-            self.desktop(ev)
-        if self.cfg.getboolean("general", "enable_desktop", fallback=True) and n >= self._min("popup_min") and not silencio:
-            self.popup(ev)
+        en_pantalla = self.cfg.getboolean("general", "enable_desktop", fallback=True) and not silencio
+        if en_pantalla and (n >= self._min("notify_min") or n >= self._min("popup_min")) and self._pantalla_libre(ev):
+            if n >= self._min("notify_min"):
+                self.desktop(ev)
+            if n >= self._min("popup_min"):
+                self.popup(ev)
         if n >= self._min("email_min"):
             self._email(ev)
         url = self.cfg.get("general", "ntfy_url", fallback="")

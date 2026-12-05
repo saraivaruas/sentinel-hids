@@ -69,6 +69,24 @@ class ColaDeAvisos(unittest.TestCase):
         self.assertEqual(sorted(vistos), [f"c{i}" for i in range(6)])
         self.assertEqual(al.descartados, 0)
 
+    def test_tope_de_avisos_en_pantalla_y_un_solo_resumen(self):
+        self.cfg.set("general", "notify_max_per_min", "2")
+        al = core.Alerter(self.cfg, quiet=False)
+        with mock.patch.object(core, "in_quiet", return_value=False), mock.patch.object(core.Alerter, "desktop") as d, \
+                mock.patch.object(core.Alerter, "popup") as p:
+            for i in range(6):
+                al._channels(core.Event("high", "t", "k", f"m{i}"))
+            self.assertEqual(d.call_count, 2)
+            al._channels(core.Event("critical", "t", "k", "grave"))          # lo crítico pasa siempre
+            self.assertEqual(d.call_count, 3)
+            self.assertEqual(al._resumen, 4)
+            al._pant.clear()                                                  # pasó el minuto
+            al._soltar_resumen()
+            self.assertEqual(d.call_count, 4)
+            self.assertIn("y 4 avisos más", d.call_args.args[0].msg)
+            al._soltar_resumen()
+            self.assertEqual(d.call_count, 4)                                 # un solo resumen
+
     def test_esperar_cola_en_vacio(self):
         al = core.Alerter(self.cfg, quiet=False)
         self.assertTrue(al.esperar_cola(0.1))
