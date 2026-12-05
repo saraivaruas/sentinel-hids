@@ -10,6 +10,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **`.mailmap`:** los 113 commits del 2026-10-30 al 2026-11-16 que guardaron la dirección noreply de GitHub (`28052181+saraivaruas@users.noreply.github.com`) se muestran ahora con `saraivaruas@gmail.com` en `git log`, `git shortlog` y `git blame`. No reescribe el historial; la web de GitHub no lee este archivo, pero ya atribuía esos commits a la misma cuenta.
 
 ### Cambiado
+- **Hoja de ruta:** se agregó el plan de corrección y avance que salió de la revisión completa del 2026-12-05 (motor de detección, panel y línea de órdenes, macOS, e instalación y actualización). Son seis fases en orden: seguridad urgente para la 2.12.6, detección más completa, instalación y actualización confiables, pruebas automáticas, macOS a la par y más potencia. El detalle de los fallos de seguridad no se publica hasta que estén corregidos.
 - **README: las secciones «Conector para Claude» y «Menos ruido y actualizaciones (desde la 2.12)» estaban después de la línea de palabras clave del final.** Ahora van junto al asistente de IA y antes de las novedades de la 2.9; solo cambia el orden, no el contenido.
 
 ### Corregido
