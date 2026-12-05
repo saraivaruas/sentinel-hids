@@ -2,9 +2,13 @@
 from __future__ import annotations
 
 import unittest
+import unittest.mock as m
 
 from helpers import Env
-from sentinel import packets
+from sentinel import authwatch, packets
+
+SSH = "Failed password for root from {ip} port 22 ssh2"
+
 
 def ip_n(i: int, base: str = "203.0") -> str:
     return f"{base}.{i // 250 + 1}.{i % 250 + 1}"
@@ -20,6 +24,41 @@ class PodarTests(unittest.TestCase):
     def test_no_toca_lo_que_cabe(self):
         tabla = {1: 5.0, 2: 6.0}
         self.assertEqual(packets.podar(tabla, lambda k, v: False, lambda v: v, 10), 0); self.assertEqual(len(tabla), 2)
+
+
+class AuthTests(unittest.TestCase):
+    def setUp(self):
+        self.e = Env(extra="[auth]\nmax_ips = 100\nfail_threshold = 50")
+        self.banner = m.Mock()
+        self.w = authwatch.AuthWatch(self.e.cfg, self.e.alerter, self.e.allow, self.banner)
+
+    def tearDown(self):
+        self.e.close()
+
+    def test_lo_vencido_se_libera_con_el_tiempo(self):
+        for i in range(60):
+            self.w.handle("sshd", SSH.format(ip=f"203.0.113.{i}"), t=1000.0)
+        self.assertEqual(len(self.w.fails), 60)
+        self.w.handle("sshd", SSH.format(ip="198.51.100.1"), t=1000.0 + self.w.win + 120)
+        self.assertEqual(list(self.w.fails), ["198.51.100.1"])
+
+    def test_tope_duro_de_fallos(self):
+        for i in range(500):
+            self.w.handle("sshd", SSH.format(ip=ip_n(i)), t=1000.0 + i * 0.01)
+        self.assertLessEqual(len(self.w.fails), 100)
+        self.assertIn(ip_n(499), self.w.fails)                 # lo último sigue ahí
+
+    def test_tope_duro_de_puertos_y_vencimiento(self):
+        for i in range(400):
+            self.w._portscan(ip_n(i, "198.51"), 22, 2000.0 + i * 0.01)
+        self.assertLessEqual(len(self.w.ports), 100)
+        self.w._portscan("192.0.2.1", 80, 2000.0 + 3 * self.w.scan_win)
+        self.assertEqual(list(self.w.ports), ["192.0.2.1"])
+
+    def test_el_conteo_sigue_funcionando_con_la_purga(self):
+        for i in range(50):
+            self.w.handle("sshd", SSH.format(ip="203.0.113.7"), t=1000.0 + i)
+        self.assertTrue(self.banner.ban.called)
 
 
 class DetectorTests(unittest.TestCase):

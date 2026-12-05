@@ -146,10 +146,21 @@ class AuthWatch:
         self.scan_win = cfg.getint("auth", "scan_window", fallback=60)
         self.fails: dict[str, collections.deque] = collections.defaultdict(collections.deque)
         self.ports: dict[str, dict[int, float]] = collections.defaultdict(dict)
+        self.max_ips = max(100, cfg.getint("auth", "max_ips", fallback=20000))      # direcciones que se recuerdan a la vez; pasado esto se olvidan las más viejas
+        self._purga_t = 0.0
+
+    def _purga(self, t: float) -> None:
+        """Cada minuto olvida las direcciones cuya ventana ya venció (y, si hay más de `max_ips`, las más viejas): sin esto cada IP que pasa se queda en memoria."""
+        if t - self._purga_t < 60 and max(len(self.fails), len(self.ports)) <= self.max_ips:
+            return
+        self._purga_t = t
+        packets.podar(self.fails, lambda k, q: not q or t - q[-1] > self.win, lambda q: q[-1] if q else 0, self.max_ips)
+        packets.podar(self.ports, lambda k, d: not d or t - max(d.values()) > self.scan_win, lambda d: max(d.values()) if d else 0, self.max_ips)
 
     def _fail(self, ip: str, user: str, t: float, kind: str = "ssh_clave", detail: str = "") -> None:
         if self.intel and not self.allow.ip_protected(ip):        # la red local avisa, pero no genera expediente
             self.intel.attempt(ip, kind, user=user, port=22, proto="tcp", detail=detail)
+        self._purga(t)
         q = self.fails[ip]
         q.append(t)
         while q and t - q[0] > self.win:
@@ -203,6 +214,7 @@ class AuthWatch:
         self.alerter.emit("medium", "auth", "su_fallido", f"Intento fallido de «su» hacia {destino} por {origen}", key=f"auth:su:{origen}:{int(t // 3600)}")
 
     def _portscan(self, ip: str, port: int, t: float) -> None:
+        self._purga(t)
         d = self.ports[ip]
         d[port] = t
         if self.intel and not self.allow.ip_protected(ip):

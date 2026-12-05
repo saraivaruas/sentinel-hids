@@ -90,6 +90,10 @@ ssh_limit = no
 ; Cada cuántos segundos el monitor vuelve a leer el firewall para el panel
 refresh_seconds = 60
 
+[auth]
+; Direcciones distintas con intentos fallidos que se recuerdan a la vez (lo vencido se olvida solo; pasado el tope, se descartan las más viejas):
+;max_ips = 20000
+
 [packets]
 ; Captura de paquetes (necesita root). Valores por omisión; quita el «;» solo para cambiarlos.
 ; Fragmentos diminutos (nmap -f) desde un mismo origen que se toman como intento de esquivar el cortafuegos:
