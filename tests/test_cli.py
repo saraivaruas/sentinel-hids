@@ -59,3 +59,32 @@ class CliTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WatchdogTests(unittest.TestCase):
+    def test_el_aviso_de_monitor_caido_sale_antes_de_escanear(self):
+        """Con un latido viejo y un escaneo que se traba, el aviso sale igual."""
+        from sentinel import core, fim
+        e = Env()
+        try:
+            core.atomic_write_json(os.path.join(core.state_dir(), "heartbeat.json"), {"epoch": core.now() - 3600, "pid": 1, "version": "x"}, 0o644)
+
+            def trabado(*a, **k):
+                raise TimeoutError("escaneo trabado")
+            with unittest.mock.patch.object(fim.Fim, "scan", side_effect=trabado), self.assertRaises(TimeoutError):
+                cli.main(["scan", "--quiet", "--watchdog"])
+            self.assertTrue([x for x in e.events() if x["kind"] == "sin_latido"])
+        finally:
+            e.close()
+
+    def test_con_latido_reciente_no_avisa(self):
+        from sentinel import core, fim, hostcheck
+        e = Env()
+        try:
+            core.atomic_write_json(os.path.join(core.state_dir(), "heartbeat.json"), {"epoch": core.now(), "pid": 1, "version": "x"}, 0o644)
+            with unittest.mock.patch.object(fim.Fim, "scan", return_value=[]), unittest.mock.patch.object(hostcheck.HostCheck, "run", return_value=[]):
+                rc = cli.main(["scan", "--quiet", "--watchdog"])
+            self.assertEqual(rc, 0)
+            self.assertFalse([x for x in e.events() if x["kind"] == "sin_latido"])
+        finally:
+            e.close()

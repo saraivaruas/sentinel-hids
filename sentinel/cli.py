@@ -68,6 +68,13 @@ def cmd_scan(a) -> int:
     f = fim.Fim(cfg, al, allow)
     if a.quiet:
         al.quiet = True
+    # primero el latido: si el escaneo se traba (disco lento, archivo raro), el aviso de «monitor caído» ya salió
+    silencio = False
+    if a.watchdog:
+        hb = core.read_json(os.path.join(core.state_dir(), "heartbeat.json"))
+        if hb and core.now() - hb["epoch"] > 300:
+            al.emit("high", "monitor", "sin_latido", "El monitor de Sentinel dejó de latir hace más de 5 minutos", key="mon:silent")
+            silencio = True
     res = f.scan(deep=a.deep)
     hc = hostcheck.HostCheck(cfg, al, allow).run(deep=a.deep)
     worst = max([core.SEV[r["sev"]] for r in res] + [e.sev and core.SEV[e.sev] for e in hc] + [0])
@@ -80,9 +87,7 @@ def cmd_scan(a) -> int:
             print(col(f"[{core.SEV_ES[e.sev]}]", e.sev), e.msg)
         if not res and not hc:
             print(col("Sin novedades: todo coincide con la referencia.", "ok"))
-    hb = core.read_json(os.path.join(core.state_dir(), "heartbeat.json"))
-    if a.watchdog and hb and core.now() - hb["epoch"] > 300:
-        al.emit("high", "monitor", "sin_latido", "El monitor de Sentinel dejó de latir hace más de 5 minutos", key="mon:silent")
+    if silencio:
         worst = max(worst, 3)
     return 2 if worst >= 3 else 1 if worst == 2 else 0
 
