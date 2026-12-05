@@ -7,6 +7,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ### Agregado
 - **README en inglés:** ahora incluye el módulo Firewall, los expedientes de atacantes y paquetes, el panel, el asistente de IA y el conector para Claude, que solo estaban en el README en español. Es una traducción del texto existente; no agrega funciones.
 - **README en inglés:** ahora incluye las vías de instalación (APT, Snap, Flatpak, instalador y macOS en pruebas), los comandos de uso diario, la arquitectura, las pruebas y lo nuevo de la 2.12, y enlaza a la versión de macOS desde el inicio. También traducción del texto existente; no agrega funciones.
+- **`.mailmap`:** los 113 commits del 2026-10-30 al 2026-11-16 que guardaron la dirección noreply de GitHub (`28052181+saraivaruas@users.noreply.github.com`) se muestran ahora con `saraivaruas@gmail.com` en `git log`, `git shortlog` y `git blame`. No reescribe el historial; la web de GitHub no lee este archivo, pero ya atribuía esos commits a la misma cuenta.
 
 ### Cambiado
 - **README: las secciones «Conector para Claude» y «Menos ruido y actualizaciones (desde la 2.12)» estaban después de la línea de palabras clave del final.** Ahora van junto al asistente de IA y antes de las novedades de la 2.9; solo cambia el orden, no el contenido.
