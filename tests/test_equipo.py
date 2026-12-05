@@ -167,6 +167,15 @@ class RevisionTests(unittest.TestCase):
             self.assertTrue(equipo.RSH_RE.search(c), c)
         self.assertFalse(equipo.RSH_RE.search("python3 -m http.server 8000"))
 
+    def test_la_persistencia_solo_se_rebaja_si_el_monitor_la_vigila_de_verdad(self):
+        v = revision(self.e)
+        v.sentinel_activo = True
+        for vigiladas, esperado in (([], "MEDIO"), (["/"], "BAJO")):
+            with mock.patch.object(equipo.fim, "raices", return_value=vigiladas), mock.patch.object(v, "comparar") as comparar:
+                v.persistencia()
+            if comparar.called:                       # sin ningún archivo de persistencia en el equipo no hay nada que comparar
+                self.assertEqual(comparar.call_args.args[2], esperado)
+
     def test_una_comprobacion_que_falla_no_tira_el_informe(self):
         v = revision(self.e)
         def mal():

@@ -21,7 +21,7 @@ import sys
 import time
 from dataclasses import dataclass
 
-from . import core, firewall, hostcheck, mailer, plataforma, report, servicio
+from . import core, firewall, fim, hostcheck, mailer, plataforma, report, servicio
 from .firewall import exposure
 
 NIVELES = ("ALTO", "MEDIO", "BAJO")
@@ -491,8 +491,10 @@ class Revision:
                         lineas.append(hashlib.sha256(fh.read()).hexdigest()[:12] + " " + p)
             except OSError:
                 continue
-        # con Sentinel encendido estos archivos ya los vigila su monitor de integridad: aquí es solo informativo
-        self.comparar("persistencia", lineas, "BAJO" if self.sentinel_activo else "MEDIO", "Cambió la persistencia (cron, systemd, autostart o perfiles de shell)")
+        # con Sentinel encendido, lo que su monitor de integridad vigila de verdad aquí es solo informativo: si algún archivo cae fuera de su lista, no se rebaja
+        vigiladas = [r.rstrip("/") for r in fim.raices(self.cfg)]
+        sin_vigilar = [p for p in rutas if not any(p == r or p.startswith(r + "/") for r in vigiladas)]
+        self.comparar("persistencia", lineas, "BAJO" if self.sentinel_activo and not sin_vigilar else "MEDIO", "Cambió la persistencia (cron, systemd, autostart o perfiles de shell)")
 
     def herramientas(self) -> None:
         i = self.inf
