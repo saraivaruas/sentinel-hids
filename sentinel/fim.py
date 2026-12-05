@@ -72,17 +72,46 @@ def _tipo(st: os.stat_result) -> str:
 NOMBRE_TIPO = {"f": "archivo", "d": "carpeta", "l": "enlace", "p": "tubo (FIFO)", "s": "socket", "c": "dispositivo de caracteres", "b": "dispositivo de bloques", "o": "archivo especial"}
 
 
+PARCIAL_BLOQUE = 1 << 20
+
+
+def _huella_parcial(path: str, st: os.stat_result) -> str:
+    """Huella barata de un archivo grande: SHA-256 de su primer y su último MiB más el tamaño (no ve un cambio en el medio, pero sí
+    uno al principio o al final, y el cambio de ctime ya obliga a recalcularla)."""
+    f = core.abrir_regular(path, st)
+    if f is None:
+        return "(ilegible)"
+    try:
+        with f:
+            h = hashlib.sha256(str(st.st_size).encode())
+            h.update(f.read(PARCIAL_BLOQUE))
+            if st.st_size > 2 * PARCIAL_BLOQUE:
+                f.seek(st.st_size - PARCIAL_BLOQUE)
+                h.update(f.read(PARCIAL_BLOQUE))
+            return h.hexdigest()
+    except OSError:
+        return "(ilegible)"
+
+
 def _entry(path: str, st: os.stat_result, hash_max: int, old: dict | None, rehash: bool) -> dict:
-    e = {"mode": stat.S_IMODE(st.st_mode), "uid": st.st_uid, "gid": st.st_gid, "size": st.st_size, "mtime": st.st_mtime_ns, "ino": st.st_ino, "type": _tipo(st)}
+    e = {"mode": stat.S_IMODE(st.st_mode), "uid": st.st_uid, "gid": st.st_gid, "size": st.st_size, "mtime": st.st_mtime_ns, "ctime": st.st_ctime_ns, "ino": st.st_ino, "type": _tipo(st)}
     if e["type"] == "l":
         try:
             e["link"] = os.readlink(path)
         except OSError:
             pass
     elif e["type"] == "f":
+        igual = bool(old) and not rehash and (old.get("size"), old.get("mtime"), old.get("ctime"), old.get("ino")) == (e["size"], e["mtime"], e["ctime"], e["ino"])
+        # «igual» exige también el ctime: la fecha de modificación se puede devolver con `touch`, el ctime no. Una referencia vieja sin ctime
+        # nunca es «igual»: se recalcula una vez y queda completa (si el contenido no cambió, no sale ningún aviso).
         if st.st_size > hash_max or hash_max <= 0:
             e["sha"] = "(grande)"
-        elif old and not rehash and old.get("sha") and (old.get("size"), old.get("mtime"), old.get("ino")) == (e["size"], e["mtime"], e["ino"]):
+            if hash_max > 0:                         # con hash_max=0 (vigilancia rápida) no se lee nada
+                if igual and old.get("parcial"):
+                    e["parcial"] = old["parcial"]
+                else:
+                    e["parcial"] = _huella_parcial(path, st)
+        elif igual and old.get("sha"):
             e["sha"] = old["sha"]
         else:
             h = hashlib.sha256()
@@ -178,7 +207,7 @@ def _huella_rapida(e: dict | None):
         return None
     if e["type"] == "d":
         return ("d", e["mode"], e["uid"], e["gid"], e["ino"])      # la fecha y el tamaño de una carpeta cambian con cada archivo que entra o sale (aunque esté excluido): esos archivos ya se avisan solos
-    return (e["type"], e["mode"], e["uid"], e["gid"], e["size"], e["mtime"], e["ino"], e.get("link"))
+    return (e["type"], e["mode"], e["uid"], e["gid"], e["size"], e["mtime"], e.get("ctime"), e["ino"], e.get("link"))
 
 
 def cambios_rapidos(roots: list[str], excludes: list[str], prev: dict | None, max_files: int = 300000, codigo=None) -> tuple[set[str], dict]:
@@ -218,6 +247,8 @@ def diff(old: dict, new: dict, www: list[str] | None = None) -> list[dict]:
                 out.append({"kind": "modified", "path": p, "sev": sev, "detail": "contenido modificado", "sha": n.get("sha")})
             elif n["type"] == "f" and n["size"] != o["size"] and n.get("sha") == "(grande)":
                 out.append({"kind": "modified", "path": p, "sev": sev, "detail": f"tamaño cambió ({o['size']} → {n['size']})"})
+            elif n["type"] == "f" and n.get("sha") == "(grande)" and o.get("parcial") and n.get("parcial") and o["parcial"] != n["parcial"] and "(ilegible)" not in (o["parcial"], n["parcial"]):
+                out.append({"kind": "modified", "path": p, "sev": sev, "detail": "contenido modificado (archivo grande: cambió su principio o su final)"})
             if n["type"] == "l" and o.get("link") != n.get("link"):
                 out.append({"kind": "link", "path": p, "sev": "high" if sev == "medium" else sev, "detail": f"enlace redirigido ({o.get('link')} → {n.get('link')})"})
             if (o["mode"] & 0o6000) != (n["mode"] & 0o6000) and n["mode"] & 0o6000:
@@ -445,6 +476,8 @@ class Fim:
             scope = tuple(r.rstrip("/") for r in roots)
             old_view = {p: v for p, v in old.items() if p in new or any(p == r or p.startswith(r + "/") for r in scope)}
         found = diff(old_view, new, self.www)
+        con_hallazgo = {f["path"] for f in found}
+        al_dia = {p: old_view[p] for p in old_view if p in new and p not in con_hallazgo and old_view[p] != new[p]}      # sin aviso, pero con datos nuevos (ctime, huella parcial...)
         self._olvidar_resueltos((set(old_view) | set(new)) - {f["path"] for f in found})
         pkg = package_activity()
         malware.start_pass(self.cfg)
@@ -506,9 +539,33 @@ class Fim:
             self._absorber(base, new, lista)
             if en_trabajo:       # cada tanda queda anotada con sus rutas: es el registro de lo que cambió durante el trabajo
                 self.alerter.emit("info", "fim", "trabajo", f"Modo trabajo: {len(lista)} cambio(s) aceptados sin alertar", key=f"fim:trabajo:{core.now()}", paths=lista[:100])
+                self._refrescar(al_dia, new)
                 return results
             self.alerter.emit("info", "fim", "rutina", f"{len(set(aceptadas))} cambio(s) de rutina o exceptuados (paquetes oficiales, cachés comprobadas o carpetas de trabajo): aceptados en la referencia", key=f"fim:rutina:{int(core.now() // 86400)}", paths=sorted(set(aceptadas))[:20])
+        self._refrescar(al_dia, new)
         return results
+
+    def _refrescar(self, al_dia: dict, new: dict) -> None:
+        """Completa en la referencia las entradas SIN hallazgo cuyos datos cambiaron sin que haya nada que avisar (una referencia de
+        una versión anterior sin ctime, un ctime que cambió por un chmod de ida y vuelta...). Si no, cada pasada las recalcularía.
+
+        Vuelve a leer la referencia del disco y solo toca una ruta si su entrada sigue siendo la misma con la que se comparó
+        (así no pisa un «baseline accept» hecho mientras corría la revisión). Si no hay nada que refrescar, no escribe."""
+        if not al_dia:
+            return
+        disco = self.load()
+        if not disco or not isinstance(disco.get("files"), dict):
+            return
+        archivos = disco["files"]
+        hechos = [p for p, viejo in al_dia.items() if archivos.get(p) == viejo]
+        if not hechos:
+            return
+        for p in hechos:
+            archivos[p] = new[p]
+        try:
+            core.atomic_write_json(self.path, dict(disco, files=archivos, updated=core.iso()))
+        except OSError:
+            pass          # sin disco no se puede completar: la próxima pasada lo intenta otra vez
 
     def _anotar_codigo_previo(self, base: dict, new: dict, pendientes: list) -> list:
         """Primera revisión completa con una referencia de antes de mirar «uploads», «cache» y «vendor»: lo que ya estaba ahí y no parece
