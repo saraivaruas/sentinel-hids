@@ -4,9 +4,12 @@ Solo lee. Cada comprobación da «ok», «aviso» o «fallo», con una frase lla
 inyectar (`Ctx`) para probarlo con carpetas temporales, sin tocar el equipo real."""
 from __future__ import annotations
 
+import contextlib
 import glob
 import os
 import re
+import shutil
+import tempfile
 import time
 from dataclasses import dataclass
 
@@ -353,3 +356,104 @@ def resumen_texto(r: dict) -> str:
 
 AVISO_SIN_ROOT = ("Estás sin permisos de administrador: solo se revisó lo que este usuario puede leer, así que alguna comprobación puede haber quedado incompleta. "
                   "Para una revisión completa ejecuta: sudo sentinel doctor")
+
+
+# ---------- reparar (solo lo marcado como reparable; cada acción vuelve a comprobar lo suyo justo antes de tocar)
+def _rep_enlace(ctx: Ctx, rutas: list, item: dict) -> tuple[bool, str]:
+    e = ctx.enlace_local
+    if rutas != [e]:
+        return False, "ruta inesperada, no se toca"
+    if not (os.path.islink(e) and os.readlink(e) == ctx.programa()):
+        return False, "ya no es el enlace del instalador del .tar.gz: no se toca"
+    os.remove(e)
+    return True, "enlace quitado"
+
+
+def _rep_unidades(ctx: Ctx, rutas: list, item: dict) -> tuple[bool, str]:
+    quitadas, saltadas = 0, []
+    for f in rutas:
+        nombre = os.path.basename(f)
+        if os.path.dirname(f) != ctx.etc_systemd or not re.fullmatch(r"sentinel-[\w.-]+\.(service|timer)", nombre) or f not in _unidades_que_tapan(ctx):
+            saltadas.append(nombre); continue
+        os.remove(f); quitadas += 1
+    if quitadas and not ctx.es_mac:
+        rc, out = ctx.run(["systemctl", "daemon-reload"], 60)
+        if rc != 0:
+            return False, f"se quitaron {quitadas} copia(s), pero «systemctl daemon-reload» falló: {out.strip()[-120:]}. Ejecútalo a mano: sudo systemctl daemon-reload"
+    return (not saltadas), f"{quitadas} copia(s) quitada(s)" + (f"; no se tocaron (ya no cumplen): {', '.join(saltadas)}" if saltadas else "") + ("; systemd recargado" if quitadas and not ctx.es_mac else "")
+
+
+def _rep_carpetas(ctx: Ctx, rutas: list, item: dict) -> tuple[bool, str]:
+    if _actualizacion_en_curso(ctx):
+        return False, "hay una actualización en marcha: no se borra nada ahora"
+    mal = _instalacion_sana(ctx)
+    if mal:
+        return False, f"{mal}: no se borra nada (alguna carpeta puede hacer falta para recuperar el equipo)"
+    hechas, fallos = [], []
+    for c in rutas:
+        if not any(c == ctx.destino + s for s in SUFIJOS_SOBRANTES):
+            fallos.append(f"{c} (ruta inesperada)"); continue
+        try:
+            if os.path.islink(c) or os.path.isfile(c):
+                os.remove(c)
+            elif os.path.isdir(c):
+                shutil.rmtree(c)
+            hechas.append(os.path.basename(c))
+        except OSError as e:
+            fallos.append(f"{c} ({e.strerror or e})")
+    return (not fallos), (f"borradas: {', '.join(hechas)}" if hechas else "no se borró nada") + (f"; no se pudo: {'; '.join(fallos)}" if fallos else "")
+
+
+def _rep_llavero(ctx: Ctx, rutas: list, item: dict) -> tuple[bool, str]:
+    """Con los mismos cuidados del postinst del .deb: solo un archivo normal (no un enlace) de root, y se escribe a un lado y se cambia de golpe."""
+    apt = rutas[0] if len(rutas) == 1 else ""
+    if os.path.dirname(apt) != ctx.apt_keyrings or os.path.basename(apt) != LLAVERO_APT or item.get("origen") != ctx.llavero_paquete:
+        return False, "ruta inesperada, no se toca"
+    try:
+        st = os.lstat(apt)
+    except OSError:
+        return False, "ya no existe: no se crea (solo se pone al día uno que ya estaba)"
+    if os.path.islink(apt) or not os.path.isfile(apt) or st.st_uid != ctx.uid_root:
+        return False, "ya no es un archivo normal de root: no se toca"
+    with open(ctx.llavero_paquete, "rb") as f:
+        nuevo = f.read(2_000_000)
+    if not nuevo:
+        return False, "el llavero del paquete está vacío: no se copia"
+    fd, tmp = tempfile.mkstemp(prefix=".sentinel-llavero-", dir=ctx.apt_keyrings)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(nuevo); f.flush(); os.fsync(f.fileno())
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, apt)
+    except OSError as e:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+        return False, f"no se pudo escribir: {e.strerror or e}"
+    return True, "llavero puesto al día"
+
+
+REPARACIONES = {"enlace": _rep_enlace, "unidades": _rep_unidades, "carpetas": _rep_carpetas, "llavero": _rep_llavero}
+
+
+def reparar(checks: list, ctx: Ctx | None = None, avisar=print) -> list[dict]:
+    """Hace SOLO lo marcado como reparable en `checks` (la salida de `revisar`). Anuncia cada acción con `avisar` y devuelve [{«id», «anuncio», «ok», «resultado»}]."""
+    ctx = ctx or Ctx()
+    out = []
+    for c in checks:
+        r = c.get("reparar")
+        fn = REPARACIONES.get((r or {}).get("tipo"))
+        if not fn:
+            continue
+        avisar("→ " + r["anuncio"])
+        try:
+            ok, msg = fn(ctx, list(r.get("rutas") or []), r)
+        except OSError as e:
+            ok, msg = False, f"no se pudo: {e.strerror or e}"
+        avisar(("   hecho: " if ok else "   NO se pudo: ") + msg)
+        out.append({"id": c["id"], "anuncio": r["anuncio"], "ok": ok, "resultado": msg})
+    return out
+
+
+def rutas_a_tocar(checks: list) -> list[str]:
+    """Las rutas que tocarán las reparaciones (para anotarlas como cambios propios antes de empezar)."""
+    return sorted({x for c in checks if c.get("reparar") for x in c["reparar"].get("rutas", [])})

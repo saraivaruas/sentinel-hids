@@ -358,10 +358,10 @@ class OrdenTests(Base):
         self.assertEqual(c["estado"], "fallo"); self.assertTrue(c["arreglo"]); self.assertFalse(c["reparable"])
         self.assertEqual(set(d["resumen"]), {"ok", "aviso", "fallo", "reparables"})
 
-    def test_la_orden_no_pide_pin_ni_administrador(self):
+    def test_solo_mirar_no_pide_pin(self):
         self.assertTrue(callable(cli.cmd_doctor))
         with mock.patch.object(cli.core, "is_root", return_value=True), mock.patch.object(cli.pin, "required", return_value=True):
-            ns = mock.Mock(fn=cli.cmd_doctor)
+            ns = mock.Mock(fn=cli.cmd_doctor, reparar=False)
             self.assertFalse(cli._protected(ns))
 
 

@@ -69,6 +69,8 @@ def cmd_status(a) -> int:
 
 def cmd_doctor(a) -> int:
     """Revisa la instalación (solo lectura): origen, instalaciones mezcladas, clave de firma, actualizaciones y monitor."""
+    if a.reparar:
+        return _doctor_reparar(a)
     r = doctor.revisar(core.load_config())
     if a.json:
         print(json.dumps(r, ensure_ascii=False, indent=1))
@@ -85,6 +87,39 @@ def cmd_doctor(a) -> int:
             print(f"            Cómo arreglarlo: {c['arreglo']}")
     print(doctor.resumen_texto(r))
     return r["salida"]
+
+
+def _doctor_reparar(a) -> int:
+    """Repara solo lo que «sentinel doctor» marca como reparable: cada acción se anuncia y se dice cómo salió. Nunca toca la configuración ni la clave de firma."""
+    if not core.is_root():
+        print("Reparar necesita permisos de administrador: ejecuta  sudo sentinel doctor --reparar"); return 1
+    cfg = core.load_config()
+    r = doctor.revisar(cfg)
+    pendientes = [c for c in r["checks"] if c["reparar"]]
+    log = (lambda *x: None) if a.json else print
+    hechas = []
+    if pendientes:
+        # los archivos vigilados se anotan como propios ANTES de tocarlos (el monitor revisa cada pocos segundos) y se aceptan en la referencia al terminar
+        propios = doctor.rutas_a_tocar(pendientes)
+        endurecer._marcar_cambio_propio(propios)
+        hechas = doctor.reparar(pendientes, doctor.Ctx(), log)
+        _, al, allow, _ = build()
+        f = fim.Fim(cfg, al, allow)
+        base = f.load()
+        if base is not None:
+            vigilados = [p for p in propios if p in base.get("files", {}) or any(k.startswith(p.rstrip("/") + "/") for k in base.get("files", {}))]
+            if vigilados:
+                f.accept(vigilados)
+    else:
+        log("No hay nada que se pueda reparar solo.")
+    despues = doctor.revisar(cfg)
+    if a.json:
+        print(json.dumps({"acciones": hechas, "revision": despues}, ensure_ascii=False, indent=1))
+    else:
+        print("Después de reparar: " + doctor.resumen_texto(despues))
+        if despues["salida"]:
+            print("Lo que queda se arregla a mano; mira los detalles con: sentinel doctor")
+    return despues["salida"] if all(h["ok"] for h in hechas) else 1
 
 
 def cmd_scan(a) -> int:
@@ -850,7 +885,7 @@ def _protected(a) -> bool:
         return True
     if (n == "cmd_trabajo" and a.accion == "iniciar") or (n == "cmd_excepciones" and a.accion == "claude") or (n == "cmd_historial" and a.accion == "borrar"):
         return True
-    return ((n == "cmd_endurecer" and a.accion in ("aplicar", "revertir")) or (n == "cmd_discrecion" and a.accion in ("aplicar", "revertir")) or (n == "cmd_identidad" and (a.accion in ("restaurar", "activar", "desactivar", "retirar", "devolver") or (a.accion == "rotar" and not a.programado))) or (n == "cmd_smtp" and a.accion in ("configurar", "importar", "quitar")) or (n == "cmd_ia" and a.accion in ("configurar", "quitar")) or (n == "cmd_equipo" and (a.aceptar or a.horario)) or (n == "cmd_bans" and a.action == "unban") or (n == "cmd_senuelos" and a.accion == "desactivar") or (n == "cmd_update" and a.instalar)
+    return ((n == "cmd_endurecer" and a.accion in ("aplicar", "revertir")) or (n == "cmd_discrecion" and a.accion in ("aplicar", "revertir")) or (n == "cmd_identidad" and (a.accion in ("restaurar", "activar", "desactivar", "retirar", "devolver") or (a.accion == "rotar" and not a.programado))) or (n == "cmd_smtp" and a.accion in ("configurar", "importar", "quitar")) or (n == "cmd_ia" and a.accion in ("configurar", "quitar")) or (n == "cmd_equipo" and (a.aceptar or a.horario)) or (n == "cmd_bans" and a.action == "unban") or (n == "cmd_senuelos" and a.accion == "desactivar") or (n == "cmd_update" and a.instalar) or (n == "cmd_doctor" and a.reparar)
             or (n == "cmd_firewall" and (a.accion in ("aplicar", "config") or (a.accion == "restaurar" and not a.pendiente)))
             or (n == "cmd_pin" and a.accion in ("establecer", "quitar")))
 
@@ -1127,7 +1162,7 @@ def main(argv=None) -> int:
     s = sub.add_parser("excepciones", help="programas de confianza y carpetas de trabajo (ver, o agregar el ejemplo de Claude)"); s.add_argument("accion", nargs="?", default="ver", choices=["ver", "claude"]); s.set_defaults(fn=cmd_excepciones)
     s = sub.add_parser("historial", help="ver o borrar el historial (eventos, atacantes e informes)"); s.add_argument("accion", nargs="?", default="ver", choices=["ver", "borrar"]); s.add_argument("--si", action="store_true", help="no preguntar"); s.set_defaults(fn=cmd_historial)
     s = sub.add_parser("update", help="busca una versión nueva y, si quieres, la instala"); s.add_argument("--instalar", action="store_true", help="descargar, verificar e instalar (necesita sudo)"); s.add_argument("--auto", action="store_true", help="lo usa el temporizador: instala solo versiones firmadas, si [update] auto = yes"); s.set_defaults(fn=cmd_update)
-    s = sub.add_parser("doctor", help="revisa la instalación: origen, instalaciones mezcladas, clave de firma, actualizaciones y monitor (solo lectura)"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_doctor)
+    s = sub.add_parser("doctor", help="revisa la instalación: origen, instalaciones mezcladas, clave de firma, actualizaciones y monitor (solo lectura)"); s.add_argument("--json", action="store_true"); s.add_argument("--reparar", action="store_true", help="repara lo que se pueda (necesita sudo y el PIN, si hay uno)"); s.set_defaults(fn=cmd_doctor)
     sub.add_parser("packets", help="qué es un paquete y los últimos paquetes sospechosos").set_defaults(fn=cmd_packets)
     s = sub.add_parser("audit", help="revisa la postura de seguridad del equipo"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_audit)
     s = sub.add_parser("report", help="genera el informe HTML"); s.add_argument("--dias", type=int, default=7); s.add_argument("--lynis", action="store_true"); s.set_defaults(fn=cmd_report)
