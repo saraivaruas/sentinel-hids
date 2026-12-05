@@ -5,4 +5,7 @@ Repositorio APT de Sentinel (firmado). Para instalar en Debian/Ubuntu:
   echo "deb [signed-by=/etc/apt/keyrings/sentinel-archive-keyring.gpg] https://saraivaruas.github.io/sentinel-hids/apt stable main" | sudo tee /etc/apt/sources.list.d/sentinel.list
   sudo apt update && sudo apt install sentinel
 
-Huella de la clave: E46805D3F897C5C5F09D4CD879D4AF9784AD0C94
+Huellas de las claves de firma:
+  E46805D3F897C5C5F09D4CD879D4AF9784AD0C94
+  F25C02CD5C56C98D345D6BB9411C54B7B3EA279E
+
