@@ -4,6 +4,17 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+## [2.12.7] - 2026-12-05
+
+Segunda parte del plan de corrección que salió de la revisión completa del 2026-12-05: la fase B, detección más completa en Linux y macOS. Es la primera versión firmada con la clave nueva. Se recomienda actualizar.
+
+**Al actualizar:**
+- Un equipo con la 2.12.6 la acepta sin hacer nada: esa versión ya trae la clave nueva. Si usas el repositorio APT, tampoco tienes que hacer nada.
+- Un equipo con la 2.12.5 o anterior que se actualiza solo, sin el repositorio APT, no conoce la clave nueva y no instalará esta versión: reinstálalo una vez con el `.deb` o con el instalador del `.tar.gz`.
+- La primera revisión tras actualizar tarda más: vuelve a calcular una vez la huella de todos los archivos vigilados. Los lugares de persistencia que se vigilan desde ahora entran a la referencia con un solo aviso informativo.
+- Si tienes IP en `[allow] ips`, ahora se bloquean si tocan un señuelo o hacen un ataque web grave; lo demás solo avisa.
+- En macOS se actualiza con el botón «Actualizar» del panel o con `sudo sentinel update --instalar`.
+
 ### Agregado
 - **kqueue para archivos sueltos en macOS:** módulo nuevo que vigila cada archivo suelto (como `~/.zshrc` o `/etc/hosts`) y su carpeta, sin recorrer nada más. Vuelve a abrir el archivo cuando un editor lo reemplaza al guardar, y no se cuelga si alguien lo cambia por un FIFO.
 - **FSEvents para macOS:** módulo nuevo que recibe del sistema cada cambio de archivos en el momento, con `ctypes` y sin dependencias nuevas. Traduce las rutas reales que entrega macOS (`/private/etc/...`) a las que vigila Sentinel, revisa entera la parte afectada si el sistema avisa que perdió eventos y, antes de cerrar, espera a que termine cualquier aviso en curso.
