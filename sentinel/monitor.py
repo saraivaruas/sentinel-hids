@@ -30,6 +30,10 @@ class Monitor:
         self.q: queue.Queue = queue.Queue()
         self.threads: list[threading.Thread] = []
         self.procs: list[subprocess.Popen] = []
+        self._pulsos: dict[str, tuple[float, int]] = {}      # hilo vigilado -> (último avance, múltiplo del límite que se le tolera)
+        self._reloj = time.monotonic                         # monotónico: no cuenta el equipo dormido, así que suspender no da falsos avisos
+        self._salir = os._exit                               # las pruebas lo cambian
+        self._espera_aviso = 20.0
 
     # ---------- latido: permite saber si Sentinel sigue vivo
     def heartbeat(self) -> None:
@@ -44,6 +48,44 @@ class Monitor:
         self.alerter.emit("high", "decoy", "toque", f"{ip} se conectó al puerto señuelo {port} (nadie legítimo lo usa)" + (f"; envió: {rec['preview']!r}" if rec.get("preview") else ""), key=f"decoy:{ip}:{port}:{int(core.now() // 600)}", ip=ip, port=port)
         self.intel.attempt(ip, "senuelo", port=port, proto="tcp", detail=rec.get("preview", ""))
         self.banner.ban(ip, f"tocó el señuelo {port}")
+
+    # ---------- vigilancia de tiempo: si un hilo clave deja de avanzar, el monitor avisa y se reinicia
+    NOMBRES_PULSO = {"bucle": "el bucle principal", "consume": "la vigilancia en vivo de archivos"}
+
+    def _marcar(self, nombre: str, factor: int = 1) -> None:
+        """Anota que el hilo `nombre` sigue avanzando. `factor` multiplica el límite para tareas largas legítimas (revisión profunda)."""
+        self._pulsos[nombre] = (self._reloj(), factor)
+
+    def _trabados(self) -> list[str]:
+        """Hilos vigilados que llevan más del límite sin marcar avance. Sin E/S ni candados: es lo único que hace el vigilante."""
+        limite = self.cfg.getint("general", "stall_minutes", fallback=30) * 60
+        if limite <= 0:
+            return []
+        ahora = self._reloj()
+        return sorted(n for n, (t, f) in list(self._pulsos.items()) if ahora - t > limite * f)
+
+    def _abortar(self, trabados: list[str]) -> None:
+        """Avisa (con tope de tiempo: el alertador puede ser justo lo que está trabado) y termina el proceso con error para que systemd/launchd lo arranquen de nuevo."""
+        quien = " y ".join(self.NOMBRES_PULSO.get(n, n) for n in trabados)
+        msg = f"El monitor de Sentinel se trabó en {quien} (sin avanzar hace más de {self.cfg.getint('general', 'stall_minutes', fallback=30)} min); se reinicia"
+        print(f"sentinel monitor: {msg}", file=sys.stderr, flush=True)
+
+        def avisar():
+            try:
+                self.alerter.emit("critical", "monitor", "trabado", msg, key=f"mon:trabado:{int(core.now())}")
+            except Exception:
+                pass
+        t = threading.Thread(target=avisar, daemon=True)
+        t.start()
+        t.join(self._espera_aviso)
+        self._salir(70)
+
+    def _vigilante_tiempo(self, cada: float = 30.0) -> None:
+        while not self.stop.wait(cada):
+            trabados = self._trabados()
+            if trabados:
+                self._abortar(trabados)
+                return
 
     # ---------- vigilante en vivo
     def _watch(self, args: list[str], keep) -> None:
@@ -100,6 +142,7 @@ class Monitor:
 
     def _consume(self) -> None:
         while not self.stop.is_set():
+            self._marcar("consume")
             try:
                 batch = {self.q.get(timeout=2)}
             except queue.Empty:
@@ -110,6 +153,7 @@ class Monitor:
                     batch.add(self.q.get(timeout=0.5))
                 except queue.Empty:
                     pass
+            self._marcar("consume")
             try:
                 self.fim.scan(paths=sorted(batch))
             except Exception as e:
@@ -155,12 +199,13 @@ class Monitor:
         self.stop.set()
 
     # ---------- bucle principal
-    def _paso(self, nombre: str, fn, gravedad: str = "low") -> bool:
+    def _paso(self, nombre: str, fn, gravedad: str = "low", factor: int = 1) -> bool:
         """Ejecuta un paso del bucle principal aislado: si falla se registra y el monitor sigue con los demás pasos.
 
         Un paso que falla varias vueltas seguidas emite un evento (con clave fija para no inundar): si no, un disco lleno
         o un error permanente pasaría callado, o tumbaría el monitor y systemd lo reiniciaría en bucle sin avisar a nadie."""
         fallos = self.__dict__.setdefault("_fallos", {})
+        self._marcar("bucle", factor)
         try:
             fn()
         except Exception as e:
@@ -172,6 +217,8 @@ class Monitor:
                 except Exception:
                     pass          # si ni siquiera se puede avisar (disco lleno), queda el registro en el journal
             return False
+        finally:
+            self._marcar("bucle")
         fallos.pop(nombre, None)
         return True
 
@@ -207,7 +254,7 @@ class Monitor:
             self._paso("revisión de integridad", lambda: self.fim.scan())
         if t - ult["deep"] >= 86400:
             ult["deep"] = t
-            self._paso("revisión profunda", lambda: (self.fim.scan(deep=True), self.host.run(deep=True)), "medium")
+            self._paso("revisión profunda", lambda: (self.fim.scan(deep=True), self.host.run(deep=True)), "medium", factor=3)   # la revisión profunda puede tardar mucho más
 
     def _buscar_actualizacion(self) -> None:
         u = update.check(self.cfg, force=True)
@@ -236,6 +283,8 @@ class Monitor:
             t = threading.Thread(target=self._guard, args=(name, fn), daemon=True)
             t.start(); self.threads.append(t)
         self.alerter.emit("info", "monitor", "inicio", f"Sentinel {core.VERSION} iniciado (vigilancia en vivo de archivos: {'sí' if live else 'no, revisión periódica'})", key=f"mon:start:{int(core.now())}")
+        self._marcar("bucle")
+        threading.Thread(target=self._vigilante_tiempo, daemon=True).start()
         self._ult = {"host": 0.0, "fim": 0.0, "fw": 0.0, "deep": core.now()}
         every = self.cfg.getint("hostcheck", "interval_seconds", fallback=300)
         while not self.stop.is_set():
