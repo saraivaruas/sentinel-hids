@@ -203,17 +203,14 @@ class ExcepcionesMacTests(unittest.TestCase):
         self.assertTrue(excepciones.carpetas_trabajo_validas("/Users/ana/proyectos"))
         self.assertTrue(excepciones.carpetas_programas_validas(excepciones.EJEMPLO_CLAUDE_MAC["carpetas_programas"]))
 
-    def test_sin_proc_la_ruta_del_programa_sale_de_ps(self):
+    def test_sin_proc_la_ruta_del_programa_sale_de_libproc(self):
         env = Env(extra="[excepciones]\nprogramas = claude\ncarpetas_programas = /Users/*/.claude/*")
         self.addCleanup(env.close)
         x = excepciones.Excepciones(env.cfg)
         with mock.patch.object(excepciones.plataforma, "tiene_proc", lambda: False):
-            with mock.patch.object(core, "run", lambda c, t=0: (0, "/Users/ana/.claude/local/claude\n")):
-                self.assertTrue(x.pid_de_confianza("claude", 10))
-            with mock.patch.object(core, "run", lambda c, t=0: (0, "/private/tmp/claude\n")):
-                self.assertFalse(x.pid_de_confianza("claude", 10))
-            with mock.patch.object(core, "run", lambda c, t=0: (1, "")):
-                self.assertFalse(x.pid_de_confianza("claude", 10))
+            for ruta, esperado in (("/Users/ana/.claude/local/claude", True), ("/private/tmp/claude", False), (None, False)):
+                with mock.patch.object(excepciones.procmac, "ruta_real", lambda pid, r=ruta: r):
+                    self.assertEqual(x.pid_de_confianza("claude", 10), esperado, ruta)
 
 
 class ReinicioAutorizadoTests(unittest.TestCase):

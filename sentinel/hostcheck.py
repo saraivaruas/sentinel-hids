@@ -8,7 +8,7 @@ import re
 import stat
 import time
 
-from . import core, excepciones, plataforma, trabajo
+from . import core, excepciones, plataforma, procmac, trabajo
 
 LISTEN_RE = re.compile(r'users:\(\("([^"]+)",pid=(\d+)')
 
@@ -244,7 +244,9 @@ def _procesos_proc(me: int):
 
 
 def _procesos_ps(me: int):
-    """Procesos de macOS leídos de `ps`: (pid, comm, exe, función que dice si es de Sentinel). Allí `comm` trae la ruta completa del programa."""
+    """Procesos de macOS: (pid, comm, exe, función que dice si es de Sentinel). `ps` da la lista y la línea de comandos, pero su
+    `comm` es argv[0] (el nombre que el proceso declara); la ruta real sale del sistema (`procmac.ruta_real`). Si no se obtiene
+    (sin permiso, proceso del núcleo) el proceso NO se descarta: se revisa por el nombre que declara."""
     rc, out = core.run(["ps", "-axww", "-o", "pid=,comm="], 15)
     if rc != 0:
         return
@@ -256,10 +258,14 @@ def _procesos_ps(me: int):
             cmds[p[0]] = p[1]
     for ln in out.splitlines():
         p = ln.strip().split(None, 1)
-        if len(p) != 2 or not p[0].isdigit() or int(p[0]) == me or not p[1].startswith("/"):
-            continue                                       # sin ruta absoluta = proceso del núcleo o sin permiso
-        d, exe = p
-        yield d, os.path.basename(exe), exe, (lambda d=d: _cmd_es_de_sentinel(cmds.get(d, "").encode("utf-8", "replace").replace(b" ", b"\x00")))
+        if len(p) != 2 or not p[0].isdigit() or int(p[0]) == me:
+            continue
+        d, declarado = p
+        real = procmac.ruta_real(int(d))
+        exe = real or declarado
+        # con ruta real, el nombre sale de ella (argv[0] no puede ponerse un nombre de la lista blanca); sin ella, del declarado
+        comm = os.path.basename(exe)
+        yield d, comm, exe, (lambda d=d: real is not None and _cmd_es_de_sentinel(cmds.get(d, "").encode("utf-8", "replace").replace(b" ", b"\x00")))
 
 
 def proc_scan(exec_dirs: list[str], miners: list[str], skip: set[str]) -> list[dict]:

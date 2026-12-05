@@ -10,7 +10,7 @@ import fnmatch
 import os
 import re
 
-from . import core, plataforma
+from . import core, plataforma, procmac
 
 # lo que nunca puede declararse carpeta de trabajo (ni algo que lo contenga)
 PROHIBIDAS = ("/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/boot", "/root", "/opt/sentinel", "/var/lib", "/private/etc", "/private/var", "/var/root", "/System", "/Library")
@@ -29,15 +29,14 @@ def ejemplo_claude() -> dict:
 
 
 def exe_de(pid) -> str:
-    """Ruta del programa de un proceso ("" si no se puede saber). macOS no tiene /proc: ahí `ps` da la ruta completa."""
+    """Ruta del programa de un proceso ("" si no se puede saber). macOS no tiene /proc: ahí la ruta real sale de libproc
+    (`procmac.ruta_real`); el nombre que declara `ps` (argv[0]) no vale, así que sin ruta real no hay confianza."""
     try:
         if plataforma.tiene_proc():
             return os.readlink(f"/proc/{int(pid)}/exe")
-        rc, out = core.run(["ps", "-ww", "-o", "comm=", "-p", str(int(pid))], 5)
+        return procmac.ruta_real(int(pid)) or ""
     except (OSError, ValueError):
         return ""
-    ruta = out.strip()
-    return ruta if rc == 0 and ruta.startswith("/") else ""
 
 
 def lista_programas_valida(v: str) -> bool:
