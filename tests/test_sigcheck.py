@@ -352,7 +352,8 @@ class PoliticaDeFirmaEnLaActualizacionTests(unittest.TestCase):
         apt = mock.Mock(return_value=mock.Mock(returncode=0, stdout="", stderr=""))
         with mock.patch.object(core, "is_root", return_value=True), mock.patch.object(update, "check", return_value=self.info), mock.patch.object(update, "_get", side_effect=get), \
              mock.patch.object(update.shutil, "which", side_effect=lambda n: f"/usr/bin/{n}"), mock.patch.object(core, "run", return_value=(0, "Package: sentinel\nVersion: 2.2.0\n")), \
-             mock.patch.object(subprocess, "run", apt), mock.patch.object(sigcheck, "verify", return_value=(bool(firma_ok), "x")) as v:
+             mock.patch.object(subprocess, "run", apt), mock.patch.object(update, "comprobar_codigo", return_value=(True, "")), \
+             mock.patch.object(sigcheck, "verify", return_value=(bool(firma_ok), "x")) as v:
             return update.install(self.e.cfg, log=lambda *a: None), apt, v
 
     def test_sin_clave_en_el_equipo_auto_y_yes_rechazan(self):

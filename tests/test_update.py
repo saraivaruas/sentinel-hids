@@ -4,6 +4,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tarfile
 import threading
 import unittest
@@ -84,12 +85,13 @@ class InstallBase:
     def tearDown(self):
         self.e.close()
 
-    def run_install(self, deb=DEB, sums=SUMS, root=True, field="Package: sentinel\nVersion: 2.2.0\n", apt_rc=0):
+    def run_install(self, deb=DEB, sums=SUMS, root=True, field="Package: sentinel\nVersion: 2.2.0\n", apt_rc=0, prueba=(True, "")):
         get = lambda url, t=8, limit=0: sums.encode() if url.endswith("SHA256SUMS") else deb
         apt = mock.Mock(return_value=mock.Mock(returncode=apt_rc, stdout="", stderr="error de apt"))
         import subprocess
         with mock.patch.object(core, "is_root", return_value=root), mock.patch.object(update, "check", return_value=self.info), mock.patch.object(update, "_get", side_effect=get), \
-             mock.patch.object(update.shutil, "which", side_effect=lambda n: f"/usr/bin/{n}"), mock.patch.object(core, "run", return_value=(0, field)), mock.patch.object(subprocess, "run", apt):
+             mock.patch.object(update.shutil, "which", side_effect=lambda n: f"/usr/bin/{n}"), mock.patch.object(core, "run", return_value=(0, field)), mock.patch.object(subprocess, "run", apt), \
+             mock.patch.object(update, "comprobar_codigo", return_value=prueba) as self.prueba:
             return update.install(self.e.cfg, log=lambda *a: None), apt
 
 
@@ -113,7 +115,8 @@ class InstallTests(InstallBase, unittest.TestCase):
         with mock.patch.object(core, "is_root", return_value=True), mock.patch.object(update, "check", return_value=self.info), \
              mock.patch.object(update, "_get", side_effect=lambda url, t=8, limit=0: SUMS.encode() if url.endswith("SHA256SUMS") else DEB), \
              mock.patch.object(update.shutil, "which", side_effect=lambda n: f"/usr/bin/{n}"), mock.patch.object(core, "run", return_value=(0, "Package: sentinel\nVersion: 2.2.0\n")), \
-             mock.patch.object(subprocess, "run", mock.Mock(return_value=mock.Mock(returncode=0, stdout="", stderr=""))):
+             mock.patch.object(subprocess, "run", mock.Mock(return_value=mock.Mock(returncode=0, stdout="", stderr=""))), \
+             mock.patch.object(update, "comprobar_codigo", return_value=(True, "")):
             ok, msg = update.install(self.e.cfg, log=avisos.append)
         self.assertTrue(ok, msg); self.assertTrue(any("require_signature = no" in a for a in avisos))
 
@@ -204,6 +207,82 @@ class RegistroTests(InstallBase, unittest.TestCase):
         self.assertEqual(len(lin), 1); self.assertIn("2.2.0", lin[0]); self.assertIn("huella", lin[0])
 
 
+class ComprobarCodigoTests(unittest.TestCase):
+    """Antes de instalar se prueba el código nuevo en un proceso aparte, con el Python que usa el monitor."""
+
+    def setUp(self):
+        self.e = Env(); self.addCleanup(self.e.close)
+
+    def arbol(self, core_py='VERSION = "2.2.0"\n', cli_py=""):
+        raiz = os.path.join(self.e.dir, "nuevo"); os.makedirs(os.path.join(raiz, "sentinel"))
+        for n, t in (("__init__", ""), ("core", core_py), ("monitor", ""), ("cli", cli_py), ("update", "")):
+            open(os.path.join(raiz, "sentinel", n + ".py"), "w").write(t)
+        return raiz
+
+    def test_arbol_bueno_pasa(self):
+        ok, why = update.comprobar_codigo(self.arbol(), "2.2.0", python=sys.executable); self.assertTrue(ok, why)
+
+    def test_arbol_con_error_de_sintaxis_no_pasa_y_lo_explica(self):
+        ok, why = update.comprobar_codigo(self.arbol(cli_py="def roto(:\n"), "2.2.0", python=sys.executable)
+        self.assertFalse(ok); self.assertIn("2.2.0", why); self.assertIn("no funciona con el Python 3.", why); self.assertIn("No se instaló nada", why)
+
+    def test_version_distinta_a_la_anunciada_no_pasa(self):
+        ok, why = update.comprobar_codigo(self.arbol(), "2.3.0", python=sys.executable); self.assertFalse(ok); self.assertIn("2.3.0", why)
+
+    def test_no_deja_archivos_en_el_arbol_ni_lee_la_carpeta_actual(self):
+        raiz = self.arbol(); update.comprobar_codigo(raiz, "2.2.0", python=sys.executable)
+        self.assertFalse(os.path.exists(os.path.join(raiz, "sentinel", "__pycache__")))        # -B
+
+    def test_subproceso_simulado_usa_i_b_y_tope_de_60_s(self):
+        run = mock.Mock(return_value=(0, "python 3.11\n2.2.0\n"))
+        self.assertEqual(update.comprobar_codigo("/x", "2.2.0", python="/usr/bin/python3", run=run), (True, ""))
+        cmd, tope = run.call_args[0]
+        self.assertEqual(cmd[:3], ["/usr/bin/python3", "-I", "-B"]); self.assertEqual(cmd[-1], "/x"); self.assertEqual(tope, 60)
+        for modulo in ("sentinel.core", "sentinel.monitor", "sentinel.cli", "sentinel.update"):
+            self.assertIn(modulo, cmd[4])
+
+    def test_fallo_simulado_nombra_el_python(self):
+        ok, why = update.comprobar_codigo("/x", "2.2.0", python="/p", run=mock.Mock(return_value=(1, "python 3.8\nTraceback...\nSyntaxError: x\n")))
+        self.assertFalse(ok); self.assertIn("La versión 2.2.0 no funciona con el Python 3.8 de este equipo", why); self.assertIn("SyntaxError", why)
+        ok, why = update.comprobar_codigo("/x", "2.2.0", python="/p", run=mock.Mock(return_value=(127, "timed out")))
+        self.assertFalse(ok); self.assertIn("a tiempo", why)
+
+    def test_python_del_monitor_linux_y_mac(self):
+        py = sys.executable
+        with mock.patch.object(update.plataforma, "ES_MAC", False):
+            run = mock.Mock(return_value=(0, f"{{ path={py} ; argv[]={py} -m sentinel monitor ; ignore_errors=no }}\n"))
+            self.assertEqual(update.python_del_monitor(run), py); self.assertEqual(run.call_args[0][0][:2], ["systemctl", "show"])
+            self.assertEqual(update.python_del_monitor(mock.Mock(return_value=(1, ""))), sys.executable)             # sin systemd
+        with mock.patch.object(update.plataforma, "ES_MAC", True):
+            d = os.path.join(self.e.dir, "opt"); os.makedirs(d); open(os.path.join(d, "python"), "w").write(py + "\n")
+            self.assertEqual(update.python_del_monitor(destino=d), py)
+            os.remove(os.path.join(d, "python")); self.assertEqual(update.python_del_monitor(destino=d), sys.executable)
+            open(os.path.join(d, "python"), "w").write("/no/existe/python3\n"); self.assertEqual(update.python_del_monitor(destino=d), sys.executable)
+
+
+class PruebaAntesDeInstalarTests(InstallBase, unittest.TestCase):
+    def test_si_la_prueba_falla_no_se_instala_nada(self):
+        (ok, msg), apt = self.run_install(prueba=(False, "La versión 2.2.0 no funciona con el Python 3.8 de este equipo (x). No se instaló nada."))
+        self.assertFalse(ok); self.assertIn("no funciona con el Python", msg); self.assertFalse(apt.called)
+        self.assertEqual((update.ultimo()["etapa"], update.ultimo()["ok"]), ("comprobacion", False))
+
+    def test_la_prueba_ve_el_arbol_extraido_del_deb(self):
+        (ok, _), apt = self.run_install(); self.assertTrue(ok)
+        raiz, version = self.prueba.call_args[0][:2]
+        self.assertTrue(raiz.endswith(os.path.join("deb-x", "opt", "sentinel"))); self.assertEqual(version, "2.2.0")
+
+    def test_si_dpkg_no_puede_abrir_el_paquete_no_se_instala(self):
+        def corre(cmd, t=20):
+            return (0, "Package: sentinel\nVersion: 2.2.0\n") if "--field" in cmd else (2, "paquete dañado")
+        import subprocess
+        apt = mock.Mock(return_value=mock.Mock(returncode=0, stdout="", stderr=""))
+        with mock.patch.object(core, "is_root", return_value=True), mock.patch.object(update, "check", return_value=self.info), \
+             mock.patch.object(update, "_get", side_effect=lambda url, t=8, limit=0: SUMS.encode() if url.endswith("SHA256SUMS") else DEB), \
+             mock.patch.object(update.shutil, "which", side_effect=lambda n: f"/usr/bin/{n}"), mock.patch.object(core, "run", side_effect=corre), mock.patch.object(subprocess, "run", apt):
+            ok, msg = update.install(self.e.cfg, log=lambda *a: None)
+        self.assertFalse(ok); self.assertIn("paquete", msg); self.assertFalse(apt.called)
+
+
 class AvisoTests(unittest.TestCase):
     """Las actualizaciones automáticas que fallan avisan una sola vez por (versión, etapa); las manuales solo si hubo vuelta atrás."""
 
@@ -271,7 +350,7 @@ class InstallMacTests(unittest.TestCase):
     def setUp(self):
         self.e = Env(); self.addCleanup(self.e.close)
 
-    def instalar(self, archivos):
+    def instalar(self, archivos, prueba=(True, "")):
         buf = io.BytesIO()
         with tarfile.open(fileobj=buf, mode="w:gz") as t:
             for nombre in archivos:
@@ -286,7 +365,8 @@ class InstallMacTests(unittest.TestCase):
         correr = mock.Mock(return_value=mock.Mock(returncode=0, stdout="", stderr=""))
         self.e.cfg.set("update", "require_signature", "no")
         with mock.patch.object(update.plataforma, "ES_MAC", True), mock.patch.object(core, "is_root", return_value=True), mock.patch.object(update, "check", return_value=info), \
-             mock.patch.object(update, "_get", side_effect=get), mock.patch.object(update.shutil, "which", return_value=None), mock.patch.object(subprocess, "run", correr):
+             mock.patch.object(update, "_get", side_effect=get), mock.patch.object(update.shutil, "which", return_value=None), mock.patch.object(subprocess, "run", correr), \
+             mock.patch.object(update, "comprobar_codigo", return_value=prueba) as self.prueba:
             return update.install(self.e.cfg, log=lambda *a: None), correr
 
     def test_usa_el_instalador_de_mac(self):
@@ -294,6 +374,11 @@ class InstallMacTests(unittest.TestCase):
         self.assertTrue(ok, msg)
         cmd = correr.call_args[0][0]
         self.assertEqual(len(cmd), 1); self.assertTrue(cmd[0].endswith("install-mac.sh"))
+
+    def test_el_codigo_del_tarball_se_prueba_antes_y_si_falla_no_corre_el_instalador(self):
+        (ok, msg), correr = self.instalar(["install.sh", "install-mac.sh"], prueba=(False, "La versión 2.2.0 no funciona con el Python 3.9 de este equipo."))
+        self.assertFalse(ok); self.assertIn("Python 3.9", msg); correr.assert_not_called(); self.assertEqual(update.ultimo()["etapa"], "comprobacion")
+        self.assertTrue(self.prueba.call_args[0][0].endswith("sentinel-2.2.0"))
 
     def test_una_publicacion_sin_instalador_de_mac_no_ejecuta_el_de_linux(self):
         (ok, msg), correr = self.instalar(["install.sh"])

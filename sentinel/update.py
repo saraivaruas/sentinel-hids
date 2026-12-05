@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import tempfile
 import time
 import urllib.error
@@ -160,30 +161,41 @@ def _instalar(cfg, log, est: dict) -> tuple[bool, str]:
             return False, "La huella SHA-256 NO coincide: el archivo descargado no es el publicado. No se instaló nada."
         log("Huella verificada ✔")
         est["etapa"] = "paquete"
+        import subprocess
         if use_deb:
             rc, out = core.run(["dpkg-deb", "--field", path, "Package", "Version"], 20)
             f = dict(ln.split(": ", 1) for ln in out.splitlines() if ": " in ln)
             if f.get("Package") != "sentinel" or f.get("Version") != ver:
                 return False, "El paquete descargado no es Sentinel " + ver + ". No se instaló nada."
-            est["etapa"] = "instalacion"
-            log("Instalando el paquete…")
-            env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
-            import subprocess
-            r = subprocess.run(["apt-get", "install", "-y", "-o", "Dpkg::Options::=--force-confold", path], capture_output=True, text=True, env=env, timeout=600, check=False)
-            if r.returncode != 0:
-                return False, "La instalación falló:\n" + (r.stdout + r.stderr)[-600:]
+            xdir = os.path.join(tmp, "deb-x")
+            rc, out = core.run(["dpkg-deb", "-x", path, xdir], 120)
+            if rc != 0:
+                return False, "No se pudo abrir el paquete descargado para probarlo (" + out.strip()[-200:] + "). No se instaló nada."
+            nuevo = os.path.join(xdir, "opt", "sentinel")
         else:
-            import subprocess, tarfile
+            import tarfile
             with tarfile.open(path) as t:
                 t.extractall(tmp, filter="data") if hasattr(tarfile, "data_filter") else t.extractall(tmp)
             d = next(os.path.join(tmp, x) for x in os.listdir(tmp) if x.startswith("sentinel-") and os.path.isdir(os.path.join(tmp, x)))
             instalador = [os.path.join(d, "install-mac.sh")] if plataforma.ES_MAC else [os.path.join(d, "install.sh"), "--sin-limpiar"]
             if plataforma.ES_MAC and not os.path.isfile(instalador[0]):
                 return False, f"La publicación {ver} todavía no trae el instalador de macOS. No se instaló nada."
-            est["etapa"] = "instalacion"
+            nuevo = d
+        est["etapa"] = "comprobacion"
+        log("Probando el código nuevo con el Python de este equipo…")
+        ok, why = comprobar_codigo(nuevo, ver)
+        if not ok:
+            return False, why
+        log("Código nuevo probado ✔")
+        est["etapa"] = "instalacion"
+        if use_deb:
+            log("Instalando el paquete…")
+            env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+            r = subprocess.run(["apt-get", "install", "-y", "-o", "Dpkg::Options::=--force-confold", path], capture_output=True, text=True, env=env, timeout=600, check=False)
+        else:
             r = subprocess.run(instalador, capture_output=True, text=True, timeout=900, check=False)
-            if r.returncode != 0:
-                return False, "La instalación falló:\n" + (r.stdout + r.stderr)[-600:]
+        if r.returncode != 0:
+            return False, "La instalación falló:\n" + (r.stdout + r.stderr)[-600:]
         core.atomic_write_json(cache_path(), dict(info, current=ver, available=False), 0o644)
         est["etapa"] = "listo"
         return True, f"Sentinel actualizado a la versión {ver}."
@@ -191,6 +203,47 @@ def _instalar(cfg, log, est: dict) -> tuple[bool, str]:
         return False, f"No se pudo actualizar: {type(e).__name__}: {e}"
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+PRUEBA_SEGUNDOS = 60
+# Lo que ejecuta la prueba: importa lo mismo que arranca el monitor y dice la versión. Va con -I (ignora PYTHONPATH y la carpeta actual) y -B (no deja .pyc).
+PRUEBA_CODIGO = ("import sys; print('python %d.%d' % sys.version_info[:2], flush=True); sys.path.insert(0, sys.argv[1]); "
+                 "import sentinel.core, sentinel.monitor, sentinel.cli, sentinel.update; print(sentinel.core.VERSION)")
+
+
+def python_del_monitor(run=None, destino: str = "/opt/sentinel") -> str:
+    """El intérprete con que corre el monitor ahora: en Linux el de la unidad de systemd, en macOS el que anotó el instalador en /opt/sentinel/python.
+    Si no se puede saber (un contenedor sin systemd), el que está ejecutando esta actualización."""
+    run = run or core.run
+    try:
+        if plataforma.ES_MAC:
+            with open(os.path.join(destino, "python"), encoding="utf-8") as f:
+                py = f.read().strip()
+        else:
+            m = re.search(r"path=(\S+)", run(["systemctl", "show", "-p", "ExecStart", "--value", "sentinel-monitor.service"], 5)[1])
+            py = m.group(1) if m else ""
+    except OSError:
+        py = ""
+    return py if py and os.path.isabs(py) and os.access(py, os.X_OK) else sys.executable
+
+
+def comprobar_codigo(raiz: str, version: str, python: str | None = None, run=None) -> tuple[bool, str]:
+    """Antes de instalar: ¿el código nuevo arranca con el Python de este equipo? Lo importa en un proceso aparte (tope de 60 s) desde la carpeta
+    donde se extrajo y exige que diga la versión anunciada. Devuelve (ok, mensaje)."""
+    run = run or core.run
+    python = python or python_del_monitor(run)
+    rc, out = run([python, "-I", "-B", "-c", PRUEBA_CODIGO, raiz], PRUEBA_SEGUNDOS)
+    lineas = [ln.strip() for ln in out.splitlines() if ln.strip()]
+    py = next((ln.split()[1] for ln in lineas if ln.startswith("python ")), "")
+    donde = f"con el Python {py} de este equipo" if py else "con el Python de este equipo"
+    if rc == 0 and lineas and lineas[-1] == version:
+        return True, ""
+    if rc == 0:
+        return False, f"El código descargado dice ser la versión {lineas[-1] if lineas else 'desconocida'} y no la {version} que anuncia la publicación. No se instaló nada."
+    detalle = (lineas[-1] if lineas else "sin detalle")[:300]
+    if rc == 127:
+        detalle = "no terminó a tiempo o no se pudo ejecutar: " + detalle
+    return False, f"La versión {version} no funciona {donde} ({detalle}). No se instaló nada y se sigue con la versión actual."
 
 
 ETAPAS = ("descarga", "clave", "firma", "huella", "paquete", "comprobacion", "instalacion", "arranque", "vuelta_atras", "listo")
