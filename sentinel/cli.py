@@ -862,18 +862,67 @@ def cmd_config(a) -> int:
     return 0
 
 
-def cmd_senuelos(a) -> int:
-    if plataforma.ES_MAC:
-        return _senuelos_mac(a)
+UNIDAD_SENUELOS = "sentinel-honeypot.service"
+ENLACE_SENUELOS = "/etc/systemd/system/multi-user.target.wants/" + UNIDAD_SENUELOS      # lo que crea «systemctl enable»
+
+
+def _senuelos_sin_aplicar() -> bool:
+    """¿Los ajustes de [honeypot] de sentinel.conf difieren de la copia que usa el servicio? (Si no se puede leer sentinel.conf, no se sabe.)"""
+    if os.path.exists(core.conf_path()) and not os.access(core.conf_path(), os.R_OK):
+        return False
+    if not os.path.exists(servicio.conf_senuelos()):
+        return True
+    return servicio.valores_senuelos(core.load_config())[0] != servicio.valores_senuelos(core.load_config(servicio.conf_senuelos()))[0]
+
+
+def _senuelos_linux(a) -> int:
     if a.accion == "estado":
         on = core.run(["systemctl", "is-active", "sentinel-honeypot"], 5)[1].strip() == "active"
-        print("Señuelos:", "activos" if on else "apagados"); return 0
+        print("Señuelos:", "activos" if on else "apagados")
+        if on and _senuelos_sin_aplicar():
+            print("Los ajustes de [honeypot] de sentinel.conf no están aplicados: se aplican con  sudo sentinel senuelos activar")
+        return 0
     if not core.is_root():
         print("Necesita administrador: ejecuta  sudo sentinel senuelos " + a.accion); return 1
-    cmd = ["systemctl", "enable", "--now", "sentinel-honeypot.service"] if a.accion == "activar" else ["systemctl", "disable", "--now", "sentinel-honeypot.service"]
-    rc, out = core.run(cmd, 30)
-    print(("Señuelos activados: abren los puertos " + ", ".join(core.csv(core.load_config().get("honeypot", "ports", fallback=""))) + " en este equipo (el firewall los mantiene cerrados hacia afuera salvo que los abras tú)." if a.accion == "activar" else "Señuelos apagados: sus puertos se cerraron.") if rc == 0 else out.strip())
-    return 0 if rc == 0 else 1
+    # se anotan como propios ANTES de tocarlos: el monitor revisa cada pocos segundos y podría verlos a mitad de camino
+    propios = [os.path.realpath(servicio.conf_senuelos()), ENLACE_SENUELOS]
+    endurecer._marcar_cambio_propio(propios)
+    if a.accion == "activar":
+        for aviso in servicio.escribir_conf_senuelos():
+            print("Aviso:", aviso)
+        pasos = [["systemctl", "enable", UNIDAD_SENUELOS], ["systemctl", "restart", UNIDAD_SENUELOS]]      # el reinicio hace que, si ya estaban, tomen los puertos nuevos
+    else:
+        pasos = [["systemctl", "disable", "--now", UNIDAD_SENUELOS]]
+    fallo = ""
+    for cmd in pasos:
+        rc, out = core.run(cmd, 30)
+        if rc != 0:
+            fallo = out.strip() or "systemctl falló: " + " ".join(cmd)
+            break
+    if a.accion == "desactivar" and not fallo:
+        try:
+            os.remove(servicio.conf_senuelos())
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            fallo = f"No se pudo borrar la copia de la configuración: {e}"
+    # lo que Sentinel acaba de crear o quitar no es un ataque: se acepta también si systemctl falló (la copia ya quedó escrita)
+    cfg, al, allow, _ = build()
+    f = fim.Fim(cfg, al, allow)
+    if f.load() is not None:
+        f.accept(propios)
+    if fallo:
+        print(fallo); return 1
+    if a.accion == "activar":
+        puertos = core.load_config(servicio.conf_senuelos()).get("honeypot", "ports", fallback="")
+        print("Señuelos activados: abren los puertos " + ", ".join(core.csv(puertos)) + " en este equipo (el firewall los mantiene cerrados hacia afuera salvo que los abras tú).")
+    else:
+        print("Señuelos apagados: sus puertos se cerraron.")
+    return 0
+
+
+def cmd_senuelos(a) -> int:
+    return _senuelos_mac(a) if plataforma.ES_MAC else _senuelos_linux(a)
 
 
 def _senuelos_mac(a) -> int:

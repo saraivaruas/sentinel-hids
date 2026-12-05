@@ -185,6 +185,87 @@ class ServicioTests(unittest.TestCase):
             self.assertEqual(f.read(), "no tocar")
         self.assertEqual(core.load_config(servicio.conf_senuelos()).get("honeypot", "ports"), "2222")
 
+    def _linux(self, honeypot="ports = 2222,3390\n", rc=None):
+        """Prepara Linux con root y un systemctl falso; devuelve (entorno, orden de las acciones)."""
+        e = self._conf(honeypot)
+        orden = []
+        rc = rc or {}
+        self.real = servicio.escribir_conf_senuelos
+
+        def run(cmd, timeout=20):
+            orden.append(("systemctl", cmd[1:]))
+            return rc.get(cmd[1], (0, ""))
+        marcar = cli.endurecer._marcar_cambio_propio
+        aceptar = mock.Mock(side_effect=lambda paths, **k: orden.append(("aceptar", sorted(paths))) or 0)
+        referencia = mock.Mock(load=lambda: {}, accept=aceptar)
+        for p in (self.mac(False), mock.patch.object(core, "is_root", return_value=True), mock.patch.object(core, "run", side_effect=run),
+                  mock.patch.object(cli.endurecer, "_marcar_cambio_propio", side_effect=lambda r: (orden.append(("anotar", sorted(r))), marcar(r))[0]),
+                  mock.patch.object(cli.fim, "Fim", return_value=referencia),
+                  mock.patch.object(servicio, "escribir_conf_senuelos", side_effect=lambda *a: (orden.append(("escribir", None)), self.real(*a))[1])):
+            p.start(); self.addCleanup(p.stop)
+        return e, orden
+
+    def _salida(self, accion):
+        with mock.patch("builtins.print") as pr:
+            rc = cli.cmd_senuelos(argparse.Namespace(accion=accion))
+        return rc, "\n".join(" ".join(str(x) for x in c.args) for c in pr.call_args_list)
+
+    def test_linux_activar_anota_escribe_enciende_reinicia_y_acepta_en_ese_orden(self):
+        e, orden = self._linux()
+        rc, out = self._salida("activar")
+        self.assertEqual(rc, 0)
+        propios = sorted({os.path.realpath(servicio.conf_senuelos()), "/etc/systemd/system/multi-user.target.wants/sentinel-honeypot.service"})
+        self.assertEqual([o[0] for o in orden], ["anotar", "escribir", "systemctl", "systemctl", "aceptar"])
+        self.assertEqual(orden[0][1], propios); self.assertEqual(orden[-1][1], propios)
+        self.assertEqual([o[1] for o in orden[2:4]], [["enable", "sentinel-honeypot.service"], ["restart", "sentinel-honeypot.service"]])
+        self.assertIn("2222, 3390", out); self.assertEqual(core.load_config(servicio.conf_senuelos()).get("honeypot", "ports"), "2222,3390")
+
+    def test_linux_activar_muestra_los_avisos_y_los_puertos_son_los_de_la_copia(self):
+        self._linux("ports = 2222,xx\n")
+        rc, out = self._salida("activar")
+        self.assertEqual(rc, 0); self.assertIn("«xx»", out); self.assertIn("puertos 2222 en", out)
+
+    def test_linux_desactivar_apaga_borra_la_copia_y_acepta(self):
+        e, orden = self._linux()
+        self.real()
+        self.assertTrue(os.path.exists(servicio.conf_senuelos()))
+        rc, out = self._salida("desactivar")
+        self.assertEqual(rc, 0); self.assertFalse(os.path.exists(servicio.conf_senuelos()))
+        self.assertEqual([o[0] for o in orden], ["anotar", "systemctl", "aceptar"])
+        self.assertEqual(orden[1][1], ["disable", "--now", "sentinel-honeypot.service"])
+        self.assertIn("Señuelos apagados", out)
+
+    def test_linux_sin_root_se_rechaza_sin_tocar_nada(self):
+        e, orden = self._linux()
+        with mock.patch.object(core, "is_root", return_value=False):
+            for accion in ("activar", "desactivar"):
+                rc, out = self._salida(accion)
+                self.assertEqual(rc, 1); self.assertIn("sudo sentinel senuelos " + accion, out)
+        self.assertEqual(orden, []); self.assertFalse(os.path.exists(servicio.conf_senuelos()))
+
+    def test_linux_si_systemctl_falla_se_informa_y_sale_con_1(self):
+        e, orden = self._linux(rc={"restart": (1, "Failed to restart: unidad rota\n")})
+        rc, out = self._salida("activar")
+        self.assertEqual(rc, 1); self.assertIn("unidad rota", out); self.assertNotIn("Señuelos activados", out)
+        # la copia ya quedó escrita: se acepta igual, o la vigilancia la tomaría por un archivo plantado
+        self.assertTrue(os.path.exists(servicio.conf_senuelos())); self.assertEqual(orden[-1][0], "aceptar")
+
+    def test_linux_estado_avisa_si_la_copia_no_esta_aplicada(self):
+        e, orden = self._linux()
+        with mock.patch.object(core, "run", return_value=(0, "active\n")):
+            rc, out = self._salida("estado")             # activos y sin copia
+            self.assertEqual(rc, 0); self.assertIn("activos", out); self.assertIn("no están aplicados", out); self.assertIn("sudo sentinel senuelos activar", out)
+            self.real()
+            self.assertNotIn("no están aplicados", self._salida("estado")[1])      # copia al día
+            with open(e.dir + "/sentinel.conf", encoding="utf-8") as f:
+                t = f.read()
+            with open(e.dir + "/sentinel.conf", "w", encoding="utf-8") as f:
+                f.write(t.replace("ports = 2222,3390", "ports = 2200"))
+            self.assertIn("no están aplicados", self._salida("estado")[1])         # sentinel.conf cambió después
+        with mock.patch.object(core, "run", return_value=(3, "inactive\n")):
+            out = self._salida("estado")[1]
+            self.assertIn("apagados", out); self.assertNotIn("no están aplicados", out)
+
     def test_los_archivos_de_los_senuelos_se_anotan_como_propios_antes_de_crearlos(self):
         e = helpers.Env(); self.addCleanup(e.close)
         vistos = []
