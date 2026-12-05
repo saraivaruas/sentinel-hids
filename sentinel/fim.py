@@ -431,8 +431,10 @@ class Fim:
 
     def codigo(self, p: str, es_dir: bool) -> bool:
         """¿Esta ruta excluida se mira igualmente porque puede esconder código en un sitio web?"""
+        if not any(p.startswith(w.rstrip("/") + "/") for w in self.www):
+            return os.path.basename(p) != ".DS_Store"          # los excludes son del mundo web: fuera de él (cron, PAM, perfiles…) se mira todo
         espiadas = self._codigo_en()
-        if not any(p.startswith(w.rstrip("/") + "/") for w in self.www) or not coincide(p, espiadas):
+        if not coincide(p, espiadas):
             return False
         if coincide(p, [x for x in self.excludes if x not in espiadas]):
             return False

@@ -78,6 +78,7 @@ class FimTests(unittest.TestCase):
         self.assertIn(("link", "l"), self.kinds(self.f.scan()))
 
     def test_exclusiones_y_lista_blanca(self):
+        self.f.www = [self.e.tree]          # los excludes valen solo dentro de las carpetas web
         self.f.init()
         self.e.write("app.log", "ruido"); self.e.write(".git/x", "ruido")
         self.assertEqual(self.f.scan(), [])
