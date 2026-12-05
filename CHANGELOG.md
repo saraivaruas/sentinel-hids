@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Agregado
+- **Más lugares de persistencia vigilados en Linux:** crontabs de usuarios, cron semanal y mensual, perfiles de shell (`/etc/profile`, `bash.bashrc`, `.bash_login`, `.zshrc`), systemd de usuario, autoarranque del sistema, `init.d`, `update-motd.d`, `apt.conf.d`, reglas de udev, módulos del kernel, configuración del cargador de librerías, módulos PAM y la carpeta `.ssh` de las cuentas con shell que viven fuera de `/home`. Se suman a `paths` aunque lo hayas cambiado; se apaga con `persistencia = no` o se quitan rutas con `persistencia_quitar` en `[fim]`.
 - **El monitor busca shells inversas en cada revisión:** las busca en cada revisión de procesos (cada 5 minutos por omisión), no solo en el informe del equipo unas veces al día. Un aviso alto por proceso; se apaga con `shell_reversa = no` en `[hostcheck]`. El informe del equipo en Linux y en macOS usa la misma comprobación.
 
 ### Cambiado
