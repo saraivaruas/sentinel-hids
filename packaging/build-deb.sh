@@ -9,6 +9,7 @@ mkdir -p "$OUT" "$P/DEBIAN" "$P/opt/sentinel" "$P/usr/bin" "$P/lib/systemd/syste
 
 cp -a "$AQUI/sentinel" "$AQUI/bin" "$AQUI/yara" "$AQUI/README.md" "$P/opt/sentinel/"
 find "$P/opt/sentinel" -name __pycache__ -prune -exec rm -rf {} +
+printf 'deb\n' > "$P/opt/sentinel/origen"       # de qué forma se instaló (lo lee «sentinel status» y la actualización)
 ln -s /opt/sentinel/bin/sentinel "$P/usr/bin/sentinel"
 # Sin la clave pública, el .deb borraría la del equipo y dejaría las actualizaciones sin firma: no se construye sin ella (salvo SENTINEL_SIN_CLAVE=1, para pruebas)
 if [ -f "$AQUI/packaging/release-key.asc" ]; then cp "$AQUI/packaging/release-key.asc" "$P/opt/sentinel/release-key.asc"

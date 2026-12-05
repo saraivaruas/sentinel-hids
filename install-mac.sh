@@ -77,6 +77,8 @@ fi
 if [ "$DRY" = 1 ]; then echo "  [simulación] precompilar $DEST"
 else "$PYNUEVO" -I -m compileall -q -d "$DEST" "$DEST.nuevo" >/dev/null 2>&1 || true; fi
 if [ "$DRY" = 0 ]; then echo "$PY" > "$DEST.nuevo/python"; fi
+# de qué forma se instaló: lo lee «sentinel status» y la actualización
+if [ "$DRY" = 1 ]; then echo "  [simulación] anotar el origen (mac) en $DEST.nuevo/origen"; else printf 'mac\n' > "$DEST.nuevo/origen"; chmod 644 "$DEST.nuevo/origen"; fi
 do_ chown -R root:wheel "$DEST.nuevo"; do_ chmod -R go-w "$DEST.nuevo"; do_ chmod -R a+rX "$DEST.nuevo"
 do_ rm -rf "$DEST.viejo"
 if [ -e "$DEST" ]; then do_ mv "$DEST" "$DEST.viejo"; fi

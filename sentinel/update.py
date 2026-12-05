@@ -26,6 +26,33 @@ MAX_BYTES = 30 * 1024 * 1024
 HOSTS_OK = ("github.com", "githubusercontent.com")
 
 
+ORIGENES = {"deb": "paquete .deb", "tarball": "instalador del .tar.gz", "git": "código de git", "mac": "Mac", "snap": "Snap"}
+
+
+def origen(run=None, destino: str | None = None) -> str:
+    """De qué forma se instaló Sentinel: «deb», «tarball», «git», «mac» o «snap».
+
+    Lo dice el archivo `origen` que deja cada instalador. Si no está (instalaciones anteriores) o dice algo desconocido, se deduce de lo que se ve."""
+    destino = destino or DESTINO
+    try:
+        with open(os.path.join(destino, "origen"), encoding="utf-8") as f:
+            o = f.read(64).strip()
+        if o in ORIGENES:
+            return o
+    except OSError:
+        pass
+    if os.environ.get("SNAP"):
+        return "snap"
+    rc, _ = (run or core.run)(["dpkg-query", "-S", os.path.join(destino, "bin", "sentinel")], 10)
+    if rc == 0:
+        return "deb"
+    return "mac" if plataforma.ES_MAC else "tarball"
+
+
+def origen_texto(o: str) -> str:
+    return ORIGENES.get(o, o)
+
+
 def vtuple(v: str) -> tuple:
     n = [int(x) for x in re.findall(r"\d+", (v or "").split("-")[0])][:3]
     return tuple(n + [0] * (3 - len(n)))

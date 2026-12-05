@@ -139,6 +139,9 @@ if [ -s "$CLAVE" ]; then do_ install -m 644 "$CLAVE" "$DEST.nuevo/release-key.as
 rm -f "$CLAVE"
 do_ cp -a "$AQUI/sentinel" "$AQUI/bin" "$AQUI/yara" "$AQUI/README.md" "$DEST.nuevo/"
 do_ find "$DEST.nuevo" -name __pycache__ -prune -exec rm -rf {} +
+# de qué forma se instaló: lo lee «sentinel status» y la actualización, que así usa siempre el mismo formato
+ORIGEN=tarball; [ -e "$AQUI/.git" ] && ORIGEN=git
+do_ install -m 644 /dev/stdin "$DEST.nuevo/origen" <<<"$ORIGEN"
 do_ chown -R root:root "$DEST.nuevo"; do_ chmod -R go-w "$DEST.nuevo"
 do_ rm -rf "$DEST.viejo"
 if [ -e "$DEST" ]; then do_ mv "$DEST" "$DEST.viejo"; fi

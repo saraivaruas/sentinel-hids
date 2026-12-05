@@ -202,7 +202,7 @@ class RegistroTests(InstallBase, unittest.TestCase):
         from sentinel import cli, servicio
         self.run_install(deb=b"alterado")
         buf = io.StringIO()
-        with contextlib.redirect_stdout(buf), mock.patch.object(servicio, "estado", return_value="active"):
+        with contextlib.redirect_stdout(buf), mock.patch.object(servicio, "estado", return_value="active"), mock.patch.object(update, "origen", return_value="deb"):
             cli.cmd_status(None)
         lin = [l for l in buf.getvalue().splitlines() if "última actualización" in l]
         self.assertEqual(len(lin), 1); self.assertIn("2.2.0", lin[0]); self.assertIn("huella", lin[0])

@@ -42,6 +42,7 @@ def cmd_status(a) -> int:
             continue                                   # señuelos sin activar
         st = servicio.estado(n)
         print(f"  {n:<24} {col(st, 'ok' if st == 'active' else 'fallo')}")
+    print("  instalado desde         " + update.origen_texto(update.origen()))
     ult = update.ultimo()
     if ult:
         print("  última actualización    " + col(update.describir(ult), "ok" if ult.get("ok") else "fallo"))
