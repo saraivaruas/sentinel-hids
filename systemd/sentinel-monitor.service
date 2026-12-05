@@ -11,6 +11,11 @@ ExecStart=/usr/bin/python3 -m sentinel monitor
 Restart=always
 RestartSec=5
 Nice=5
+# Topes de memoria: con pocas IPs el monitor usa unas decenas de MB, pero con miles de direcciones (memoria de ataques, bloqueos, ráfagas)
+# puede llegar a cientos. MemoryHigh frena y recupera memoria antes de matar; MemoryMax es el techo duro: ante una fuga, el kernel
+# reinicia solo al monitor (Restart=always) en vez de dejar sin memoria a todo el equipo.
+MemoryHigh=768M
+MemoryMax=1G
 NoNewPrivileges=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes

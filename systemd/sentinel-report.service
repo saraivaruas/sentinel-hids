@@ -6,3 +6,5 @@ Type=oneshot
 Environment=PYTHONPATH=/opt/sentinel
 ExecStart=/usr/bin/python3 -m sentinel report --lynis
 Nice=15
+# Si se atasca (disco lento, un archivo que no responde), systemd lo corta en vez de dejarlo colgado para siempre sin avisar
+TimeoutStartSec=25min

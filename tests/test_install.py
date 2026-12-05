@@ -101,6 +101,11 @@ class DebTests(unittest.TestCase):
         self.assertIn("disable --now sentinel-honeypot", post); self.assertNotIn("enable --now sentinel-honeypot", post)
         self.assertIn("/etc/systemd/system/sentinel-*.service", post)       # retira copias viejas que tapan las del paquete
         self.assertLess(post.index("rm -f"), post.index("daemon-reload"))
+        unidad = lambda n: open(os.path.join(ROOT, "systemd", n), encoding="utf-8").read()
+        self.assertIn("MemoryHigh=768M", unidad("sentinel-monitor.service"))        # tope de memoria del monitor
+        self.assertIn("MemoryMax=1G", unidad("sentinel-monitor.service"))
+        for n in ("sentinel-scan.service", "sentinel-report.service"):
+            self.assertIn("TimeoutStartSec=25min", unidad(n))                       # un oneshot atascado no se queda colgado
         self.assertNotIn("honeypot", open(os.path.join(ROOT, "systemd", "sentinel-monitor.service")).read())     # el monitor no los arrastra
 
 
