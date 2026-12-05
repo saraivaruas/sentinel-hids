@@ -19,6 +19,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **El monitor busca shells inversas en cada revisión:** las busca en cada revisión de procesos (cada 5 minutos por omisión), no solo en el informe del equipo unas veces al día. Un aviso alto por proceso; se apaga con `shell_reversa = no` en `[hostcheck]`. El informe del equipo en Linux y en macOS usa la misma comprobación.
 
 ### Cambiado
+- **macOS vigila los archivos en vivo con FSEvents:** antes recorría todo lo vigilado cada 10 s; ahora el sistema avisa de cada cambio al momento. Si FSEvents no está disponible o no arranca, Sentinel lo avisa una vez y vuelve a la revisión cada `[fim] poll_seconds`. Con `[fim] fsevents = no` se usa siempre esa revisión. El aviso de inicio dice cuál de las dos se usa.
 - **Leer los últimos eventos ya no carga el registro entero:** con un límite se lee por partes desde el final.
 - **Los registros rotan también por tamaño:** `events.jsonl` y el registro de los señuelos rotan al pasar de 50 MB, además de cada semana (logrotate en Linux, newsyslog en macOS).
 - **La base de incidentes guarda cada registro de una vez:** cada intento, bloqueo o liberación eran dos escrituras, más lentas y con riesgo de quedar a medias. Ahora es una sola transacción.
