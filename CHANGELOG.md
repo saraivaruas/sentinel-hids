@@ -17,6 +17,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **El monitor busca shells inversas en cada revisión:** las busca en cada revisión de procesos (cada 5 minutos por omisión), no solo en el informe del equipo unas veces al día. Un aviso alto por proceso; se apaga con `shell_reversa = no` en `[hostcheck]`. El informe del equipo en Linux y en macOS usa la misma comprobación.
 
 ### Cambiado
+- **La base de incidentes guarda cada registro de una vez:** cada intento, bloqueo o liberación eran dos escrituras, más lentas y con riesgo de quedar a medias. Ahora es una sola transacción.
 - **Una sola revisión completa de archivos:** se recorrían todos los archivos cada 15 minutos desde el monitor y además cada 30 desde el temporizador de respaldo. Ahora, si el monitor está en marcha y la hizo en los últimos 25 minutos, el temporizador no la repite; sí revisa el estado del equipo.
 - **Las ráfagas de avisos altos de archivos se agrupan:** más de 5 avisos altos en la misma carpeta y la misma revisión salen como un solo aviso con la lista de rutas (`agrupar_altos_desde` en `[ruido]`; 0 lo apaga). Lo crítico y las puertas traseras siguen saliendo de uno en uno.
 - **La vigilancia en vivo gasta mucha menos CPU con referencias grandes:** con 193 000 entradas, una tanda de 500 rutas costaba unos 25 s de CPU. Ahora tarda menos de 0,1 s, gracias a un índice ordenado en memoria que se rehace solo cuando cambia la referencia.
