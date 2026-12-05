@@ -1,6 +1,8 @@
 """Vigilante de integridad: compara el estado de archivos críticos contra una referencia (SHA-256, permisos, dueño) y busca puertas traseras web."""
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import fnmatch
 import glob
 import hashlib
@@ -135,6 +137,7 @@ NOMBRE_TIPO = {"f": "archivo", "d": "carpeta", "l": "enlace", "p": "tubo (FIFO)"
 
 
 PARCIAL_BLOQUE = 1 << 20
+ESPERA_CANDADO = 60            # segundos que se espera el candado de la referencia antes de rendirse
 
 
 def _huella_parcial(path: str, st: os.stat_result) -> str:
@@ -511,9 +514,47 @@ class Fim:
 
     def init(self) -> int:
         snap = snapshot(self.roots(), self.excludes, self.hash_max, max_files=self.max_files, rehash=True, codigo=self.codigo)
-        core.atomic_write_json(self.path, {"created": core.iso(), "epoch": core.now(), "files": snap, "codigo_en": self._codigo_en(), "persistencia": persistencia(self.cfg)[0]})
+        with self._candado():
+            core.atomic_write_json(self.path, {"created": core.iso(), "epoch": core.now(), "files": snap, "codigo_en": self._codigo_en(), "persistencia": persistencia(self.cfg)[0]})
         self._meta(core.iso(), len(snap))
         return len(snap)
+
+    @contextlib.contextmanager
+    def _candado(self):
+        """Candado entre procesos (monitor, «sentinel scan», «baseline accept»…) para todo el que escriba la referencia: de a uno.
+        Espera hasta un minuto; si otro la tiene tomada más tiempo, falla con OSError (cada quien decide si reintenta en la próxima pasada)."""
+        core.ensure_dir(core.state_dir(), 0o750)
+        fd = os.open(os.path.join(core.state_dir(), "fim_baseline.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            limite = time.monotonic() + ESPERA_CANDADO
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() > limite:
+                        raise OSError("la referencia de integridad está en uso por otro proceso")
+                    time.sleep(0.05)
+            yield
+        finally:
+            os.close(fd)          # al cerrar el descriptor se suelta el candado
+
+    def _actualizar(self, aplicar, crear: bool = False) -> dict | None:
+        """Único camino para escribir la referencia. Bajo el candado la vuelve a leer del disco, `aplicar(disco)` le cambia SOLO lo
+        de quien escribe (las rutas que absorbe, refresca o acepta) y se guarda. Así lo que otro proceso haya escrito mientras tanto
+        (un «baseline accept» durante una revisión) no se pierde. Si `aplicar` devuelve False no se escribe nada.
+        Devuelve la referencia escrita, o None si no había nada que escribir (o no hay referencia y `crear` es falso)."""
+        with self._candado():
+            disco = core.read_json(self.path)
+            if not isinstance(disco, dict) or not isinstance(disco.get("files"), dict):
+                if not crear:
+                    return None
+                disco = {"files": {}}
+            if aplicar(disco) is False:
+                return None
+            core.atomic_write_json(self.path, disco)
+            self._meta(disco.get("created", core.iso()), len(disco["files"]))
+            return disco
 
     def _codigo_en(self) -> list[str]:
         return core.csv(self.cfg.get("fim", "codigo_en", fallback=CODIGO_EN))
@@ -538,7 +579,7 @@ class Fim:
             roots = self.roots()
             new = snapshot(roots, self.excludes, self.hash_max, old=old, rehash=deep, max_files=self.max_files, codigo=self.codigo)
             scope = tuple(r.rstrip("/") for r in roots)
-            self._ampliar_referencia(base, new)
+            old.update(self._ampliar_referencia(base, new))
             old_view = {p: v for p, v in old.items() if p in new or any(p == r or p.startswith(r + "/") for r in scope)}
         found = diff(old_view, new, self.www)
         con_hallazgo = {f["path"] for f in found}
@@ -585,7 +626,7 @@ class Fim:
         callados -= {f["path"] for f, _, _, sigs, _ in pendientes if sigs or f["kind"] == "setuid"}
         pendientes = [x for x in pendientes if x[0]["path"] not in callados]
         if callados:
-            self._absorber(base, new, sorted(callados))
+            self._absorber(new, sorted(callados))
         no_rutina = {f["path"] for f, _, _, _, rutina in pendientes if not rutina}
         aceptadas = []
         avisos = []
@@ -601,7 +642,7 @@ class Fim:
             self.alerter.emit(sev, "fim", f["kind"], f"{f['path']}: {detail}", key=f"fim:{f['kind']}:{f['path']}:{clave}", path=f["path"], detail=detail, signatures=sigs)
         if aceptadas:
             lista = sorted(set(aceptadas))
-            self._absorber(base, new, lista)
+            self._absorber(new, lista)
             if en_trabajo:       # cada tanda queda anotada con sus rutas: es el registro de lo que cambió durante el trabajo
                 self.alerter.emit("info", "fim", "trabajo", f"Modo trabajo: {len(lista)} cambio(s) aceptados sin alertar", key=f"fim:trabajo:{core.now()}", paths=lista[:100])
                 self._refrescar(al_dia, new)
@@ -614,25 +655,25 @@ class Fim:
         """Completa en la referencia las entradas SIN hallazgo cuyos datos cambiaron sin que haya nada que avisar (una referencia de
         una versión anterior sin ctime, un ctime que cambió por un chmod de ida y vuelta...). Si no, cada pasada las recalcularía.
 
-        Vuelve a leer la referencia del disco y solo toca una ruta si su entrada sigue siendo la misma con la que se comparó
-        (así no pisa un «baseline accept» hecho mientras corría la revisión). Si no hay nada que refrescar, no escribe."""
+        Bajo el candado vuelve a leer la referencia del disco y solo toca una ruta si su entrada sigue siendo la misma con la que se
+        comparó (así no pisa un «baseline accept» hecho mientras corría la revisión). Si no hay nada que refrescar, no escribe."""
         if not al_dia:
             return
-        disco = self.load()
-        if not disco or not isinstance(disco.get("files"), dict):
-            return
-        archivos = disco["files"]
-        hechos = [p for p, viejo in al_dia.items() if archivos.get(p) == viejo]
-        if not hechos:
-            return
-        for p in hechos:
-            archivos[p] = new[p]
+
+        def aplicar(disco: dict):
+            archivos = disco["files"]
+            hechos = [p for p, viejo in al_dia.items() if archivos.get(p) == viejo]
+            if not hechos:
+                return False
+            for p in hechos:
+                archivos[p] = new[p]
+            disco["updated"] = core.iso()
         try:
-            core.atomic_write_json(self.path, dict(disco, files=archivos, updated=core.iso()))
+            self._actualizar(aplicar)
         except OSError:
             pass          # sin disco no se puede completar: la próxima pasada lo intenta otra vez
 
-    def _ampliar_referencia(self, base: dict, new: dict) -> None:
+    def _ampliar_referencia(self, base: dict, new: dict) -> dict:
         """Una ruta de persistencia que esta referencia aún no conocía (p. ej. tras actualizar Sentinel) entra en silencio la primera vez:
         sus archivos de hoy son el punto de partida, no «archivos nuevos». Desde la siguiente revisión cualquier cambio se avisa."""
         fijas, cuentas = persistencia(self.cfg)
@@ -642,30 +683,31 @@ class Fim:
         else:
             pendientes = [r for r in fijas if r not in conocidas]
             if not pendientes and conocidas == fijas:
-                return
-        files = base["files"]
-        añadidos = 0
+                return {}
+        añadidos: dict = {}
         scope = tuple(r.rstrip("/") for r in expand(pendientes))
-        for p, v in new.items():
-            if p not in files and any(p == r or p.startswith(r + "/") for r in scope):
-                files[p] = v
-                añadidos += 1
-        base["persistencia"] = fijas
+
+        def aplicar(disco: dict):
+            files = disco["files"]
+            for p, v in new.items():
+                if p not in files and any(p == r or p.startswith(r + "/") for r in scope):
+                    files[p] = v
+                    añadidos[p] = v
+            disco["persistencia"] = fijas
         try:
-            core.atomic_write_json(self.path, dict(base, files=files))
-            self._meta(base.get("created", core.iso()), len(files))
+            self._actualizar(aplicar)
         except OSError:
             pass
         if añadidos:
-            self.alerter.emit("info", "fim", "referencia_ampliada", f"Se empezaron a vigilar más lugares de persistencia: {añadidos} archivo(s) añadidos a la referencia sin alertar", key=f"fim:ampliada:{int(core.now())}")
+            self.alerter.emit("info", "fim", "referencia_ampliada", f"Se empezaron a vigilar más lugares de persistencia: {len(añadidos)} archivo(s) añadidos a la referencia sin alertar", key=f"fim:ampliada:{int(core.now())}")
+        return añadidos      # quien llama los suma a lo que conoce: no son «archivos nuevos»
 
     def _anotar_codigo_previo(self, base: dict, new: dict, pendientes: list) -> list:
         """Primera revisión completa con una referencia de antes de mirar «uploads», «cache» y «vendor»: lo que ya estaba ahí y no parece
         una puerta trasera se anota con un solo aviso (de uno en uno serían miles). Devuelve lo que sí se trata como cambio."""
         graves = {f["path"] for f, _, _, sigs, _ in pendientes if sigs or f["kind"] == "setuid"}
         previos = {f["path"] for f, _, _, _, _ in pendientes if f["kind"] == "added" and coincide(f["path"], self.excludes)} - graves
-        base["codigo_en"] = self._codigo_en()
-        self._absorber(base, new, sorted(previos))
+        self._absorber(new, sorted(previos), codigo_en=self._codigo_en())
         if previos:
             self.alerter.emit("medium", "fim", "codigo_previo", f"{len(previos)} archivo(s) de código que ya estaban en carpetas que antes no se revisaban (uploads, cache, vendor) quedaron anotados en la referencia: revisa que sean tuyos",
                               key="fim:codigo_previo", paths=sorted(previos)[:100])
@@ -746,30 +788,33 @@ class Fim:
             pass
         return sueltos
 
-    def _absorber(self, base: dict, new: dict, paths: list[str]) -> None:
-        """Pasa a la referencia el estado actual de esas rutas (sin tocar las demás)."""
-        files = base["files"]
-        for p in paths:
-            if p in new:
-                files[p] = new[p]
-            else:
-                files.pop(p, None)
+    def _absorber(self, new: dict, paths: list[str], **campos) -> None:
+        """Pasa a la referencia el estado actual de esas rutas (sin tocar las demás: lo que otro haya escrito desde que empezó la revisión se conserva)."""
+        def aplicar(disco: dict):
+            files = disco["files"]
+            for p in paths:
+                if p in new:
+                    files[p] = new[p]
+                else:
+                    files.pop(p, None)
+            disco.update(campos, epoch=core.now(), updated=core.iso())
         try:
-            core.atomic_write_json(self.path, dict(base, files=files, epoch=core.now(), updated=core.iso()))
-            self._meta(base.get("created", core.iso()), len(files))
+            self._actualizar(aplicar)
         except OSError:
             pass
 
     def accept(self, paths: list[str] | None = None) -> int:
         """Acepta el estado actual como nueva referencia (todo o solo algunas rutas)."""
-        base = self.load() or {"files": {}}
         if not paths:
             return self.init()
-        files = base["files"]
-        for p in list(files):
-            if any(p == r or p.startswith(r.rstrip("/") + "/") for r in paths):
-                del files[p]
-        files.update(snapshot([p for p in paths if os.path.lexists(p)], self.excludes, self.hash_max, rehash=True, max_files=self.max_files, codigo=self.codigo))
-        core.atomic_write_json(self.path, dict(base, created=base.get("created", core.iso()), epoch=core.now(), files=files, updated=core.iso()))
-        self._meta(base.get("created", core.iso()), len(files))
-        return len(files)
+        nuevo = snapshot([p for p in paths if os.path.lexists(p)], self.excludes, self.hash_max, rehash=True, max_files=self.max_files, codigo=self.codigo)
+
+        def aplicar(disco: dict):
+            files = disco["files"]
+            for p in list(files):
+                if any(p == r or p.startswith(r.rstrip("/") + "/") for r in paths):
+                    del files[p]
+            files.update(nuevo)
+            disco.setdefault("created", core.iso())
+            disco.update(epoch=core.now(), updated=core.iso())
+        return len(self._actualizar(aplicar, crear=True)["files"])
