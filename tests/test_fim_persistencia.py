@@ -65,6 +65,16 @@ class RutasTests(unittest.TestCase):
                   "/etc/modules-load.d/x.conf", "/etc/bash.bashrc", "/etc/profile"):
             self.assertEqual(fim.classify(r, []), "high", r)
 
+    def test_fedora_y_zsh(self):
+        """Fedora y RHEL guardan los módulos PAM en /usr/lib64/security y los perfiles globales en /etc; Debian, los de zsh en /etc/zsh."""
+        for r in ("/usr/lib64/security", "/lib64/security", "/etc/bashrc", "/etc/zsh", "/etc/zshrc", "/etc/zshenv", "/etc/zprofile", "/etc/zlogin"):
+            self.assertIn(r, fim.PERSISTENCIA_LINUX)
+        for r in ("/usr/lib64/security/pam_unix.so", "/lib64/security/pam_x.so"):
+            self.assertEqual(fim.classify(r, []), "critical", r)
+        for r in ("/etc/bashrc", "/etc/zsh/zshrc", "/etc/zshrc", "/etc/zshenv", "/etc/zprofile", "/etc/zlogin"):
+            self.assertEqual(fim.classify(r, []), "high", r)
+        self.assertNotEqual(fim.classify("/etc/bashrc.d-no", []), "high")
+
 
 class CargaTests(unittest.TestCase):
     """Una referencia hecha antes de estas rutas no debe llenarse de «archivo nuevo» al actualizar."""

@@ -16,10 +16,10 @@ from . import core, excepciones, malware, pkgcheck, plataforma, trabajo
 
 CRITICAL = [r"^/etc/(passwd|master\.passwd|shadow|gshadow|group|sudoers)(\.|$)", r"^/etc/sudoers\.d/", r"/\.ssh/authorized_keys2?$", r"^/etc/ld\.so\.preload$", r"^/etc/pam\.d/", r"^/root/\.ssh/",
             # módulos PAM (cargan en cada inicio de sesión) y configuración del cargador de librerías: equivalen a /etc/pam.d y a ld.so.preload
-            r"^/(usr/)?lib/([^/]+/)?security/", r"^/etc/ld\.so\.conf(\.d/|$)"]
+            r"^/(usr/)?lib(64)?/([^/]+/)?security/", r"^/etc/ld\.so\.conf(\.d/|$)"]
 HIGH = [r"^/etc/ssh/", r"^/usr/local/(s)?bin/", r"^/etc/systemd/system/", r"^/etc/cron", r"^/etc/rc\.local$", r"^/opt/sentinel", r"^/etc/profile", r"^/etc/environment$",
         r"/\.(bashrc|profile|bash_profile|bash_login|zshrc)$", r"/\.config/autostart/", r"/\.config/systemd/user/",
-        r"^/var/spool/cron/", r"^/etc/bash\.bashrc$", r"^/etc/xdg/autostart/", r"^/etc/init\.d/", r"^/etc/update-motd\.d/", r"^/etc/apt/apt\.conf\.d/",
+        r"^/var/spool/cron/", r"^/etc/(bash\.bashrc|bashrc|zshrc|zshenv|zprofile|zlogin)$", r"^/etc/zsh/", r"^/etc/xdg/autostart/", r"^/etc/init\.d/", r"^/etc/update-motd\.d/", r"^/etc/apt/apt\.conf\.d/",
         r"^/etc/udev/rules\.d/", r"^/etc/modprobe\.d/", r"^/etc/modules-load\.d/", r"^/etc/crowdsec/", r"^/etc/ufw/", r"^/etc/hosts$", r"^/etc/sentinel/", r"/\.ssh/",
         # macOS (ya normalizadas sin /private): programas de arranque, tareas programadas y la llave del administrador
         r"^/Library/Launch(Daemons|Agents)/", r"^/Users/[^/]+/Library/LaunchAgents/", r"^/var/at/tabs/", r"^/etc/periodic/", r"^/var/root/\.ssh/"]
@@ -41,12 +41,12 @@ SIGNATURES = {
 # Lugares de persistencia de Linux que se vigilan siempre (se suman a «paths» del usuario; no se reemplazan con él).
 PERSISTENCIA_LINUX = [
     "/var/spool/cron/crontabs", "/etc/cron.weekly", "/etc/cron.monthly",
-    "/etc/profile", "/etc/bash.bashrc",
+    "/etc/profile", "/etc/bash.bashrc", "/etc/bashrc", "/etc/zsh", "/etc/zshrc", "/etc/zshenv", "/etc/zprofile", "/etc/zlogin",      # Debian guarda los de zsh en /etc/zsh; Fedora, en /etc
     "/root/.bashrc", "/root/.profile", "/root/.bash_profile", "/root/.bash_login", "/root/.zshrc", "/root/.config/systemd/user", "/root/.config/autostart",
     "/home/*/.bashrc", "/home/*/.profile", "/home/*/.bash_profile", "/home/*/.bash_login", "/home/*/.zshrc", "/home/*/.config/systemd/user",
     "/etc/xdg/autostart", "/etc/init.d",
     "/etc/update-motd.d", "/etc/apt/apt.conf.d", "/etc/udev/rules.d", "/etc/modprobe.d", "/etc/modules-load.d", "/etc/ld.so.conf.d", "/etc/ld.so.conf",
-    "/lib/*/security", "/usr/lib/*/security", "/lib/security",
+    "/lib/*/security", "/usr/lib/*/security", "/lib/security", "/usr/lib64/security", "/lib64/security",      # las dos últimas: Fedora y RHEL
 ]
 SIN_VALOR = ("nologin", "false", "sync", "shutdown", "halt")
 
