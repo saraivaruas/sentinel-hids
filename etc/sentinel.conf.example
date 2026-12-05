@@ -95,6 +95,14 @@ refresh_seconds = 60
 ; Fragmentos diminutos (nmap -f) desde un mismo origen que se toman como intento de esquivar el cortafuegos:
 ;fragment_count = 20
 
+[weblog]
+; Si tus sitios están detrás de cloudflared, un proxy o una CDN, el registro muestra la IP del proxy y no la del visitante.
+; Anota aquí sus IP o redes (separadas por comas): Sentinel leerá al visitante real en X-Forwarded-For y bloqueará a ese, nunca al proxy.
+; Si el proxy es este mismo equipo (cloudflared, nginx local), declara también 127.0.0.1: sin declararlo solo se avisa, no se bloquea, porque cualquiera del equipo puede escribir ese encabezado.
+; Ojo: detrás de una CDN o un túnel, bloquear en el cortafuegos de este equipo no frena al visitante (no se conecta aquí); bloquéalo en la CDN.
+; En nginx hay que agregar al final del formato:  "$http_x_forwarded_for"   (en Apache:  "%{X-Forwarded-For}i")
+;proxies = 127.0.0.1, 173.245.48.0/20
+
 [honeypot]
 ports = 2222,2323,3390,5900,60009
 

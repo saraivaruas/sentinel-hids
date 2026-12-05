@@ -13,7 +13,7 @@ import urllib.parse
 from . import core
 
 # el usuario lo escribe quien se conecta y puede llevar espacios o corchetes, pero no comillas sin escapar (nginx y apache las escapan)
-LINE = re.compile(r'^(\S+) \S+ (?:""|(?:\\.|[^"\\])*?) \[[^\]]+\] "(\S+) (\S+)[^"]*" (\d{3}) \S+(?: "[^"]*" "([^"]*)")?')
+LINE = re.compile(r'^(\S+) \S+ (?:""|(?:\\.|[^"\\])*?) \[[^\]]+\] "(\S+) (\S+)[^"]*" (\d{3}) \S+(?: "[^"]*" "([^"]*)"((?: "[^"]*")*))?')
 
 SQLI = re.compile(r"union\s+(?:all\s+)?select|\bor\s+1\s*=\s*1|'\s*or\s*'|information_schema|sleep\s*\(\s*\d|benchmark\s*\(|load_file\s*\(|into\s+outfile|;\s*drop\s+table|extractvalue\s*\(|updatexml\s*\(")
 TRAVERSAL = re.compile(r"\.\./|\.\.\\|/etc/passwd|/etc/shadow|/proc/self|boot\.ini|win\.ini|%00")
@@ -65,13 +65,33 @@ def _sin_vhost(line: str) -> str:
     return line
 
 
+def _reenviadas(extras: str) -> list[str]:
+    """Las IP de X-Forwarded-For: es el último campo entre comillas de la línea que sea una lista de direcciones (nginx lo agrega al final).
+    Acepta «ip:puerto» y «[ipv6]:puerto». Devuelve [] si no hay, o si trae algo que no es una IP (como «unknown»)."""
+    for campo in reversed(re.findall(r'"([^"]*)"', extras or "")):
+        if not campo or campo == "-":
+            continue
+        ips = []
+        for x in campo.split(","):
+            x = x.strip()
+            if re.fullmatch(r"\[[^\]]+\]:\d+", x):
+                x = x[1:x.index("]")]
+            elif re.fullmatch(r"\d+\.\d+\.\d+\.\d+:\d+", x):
+                x = x.rsplit(":", 1)[0]
+            if not _ip_valida(x):
+                return []
+            ips.append(x.strip("[]"))
+        return ips
+    return []
+
+
 def parse(line: str) -> dict | None:
     m = LINE.match(_sin_vhost(line))
     if not m:
         return None
-    ip, method, raw, status, ua = m.groups()
+    ip, method, raw, status, ua, extras = m.groups()
     path = urllib.parse.unquote_plus(urllib.parse.unquote(raw)).lower()[:600]
-    return {"ip": ip, "method": method.upper(), "raw": raw[:300], "path": path, "status": int(status), "ua": (ua or "")[:200]}
+    return {"ip": ip, "method": method.upper(), "raw": raw[:300], "path": path, "status": int(status), "ua": (ua or "")[:200], "xff": _reenviadas(extras)}
 
 
 def classify(r: dict) -> list[str]:
@@ -114,6 +134,38 @@ class WebWatch:
         self.hits: dict[tuple, collections.deque] = collections.defaultdict(collections.deque)
         self.fired: dict[tuple, float] = {}
         self.pos: dict[str, tuple[int, int]] = {}
+        self.proxies = []
+        for x in core.csv(cfg.get("weblog", "proxies", fallback="")):
+            try:
+                self.proxies.append(ipaddress.ip_network(x, strict=False))
+            except ValueError:
+                pass          # una entrada mal escrita no debe tumbar la vigilancia
+
+    def es_proxy(self, ip: str) -> bool:
+        """¿Es un proxy en que se confía (el propio equipo o uno de «proxies»)? Su X-Forwarded-For es creíble y él nunca se bloquea."""
+        try:
+            a = ipaddress.ip_address(ip.split("%")[0].strip("[]"))
+        except ValueError:
+            return False
+        return a.is_loopback or any(a in n for n in self.proxies if n.version == a.version)
+
+    def declarado(self, ip: str) -> bool:
+        """¿El usuario lo escribió en «proxies»? Solo de esos se acepta bloquear al visitante que dicen."""
+        try:
+            a = ipaddress.ip_address(ip.split("%")[0].strip("[]"))
+        except ValueError:
+            return False
+        return any(a in n for n in self.proxies if n.version == a.version)
+
+    def cliente(self, r: dict) -> str | None:
+        """La IP del visitante real. Si la línea viene de un proxy en que se confía y trae X-Forwarded-For, es la última dirección de esa lista que no
+        sea otro proxy de confianza (las anteriores las puede inventar el visitante). Sin eso, un proxy no dice quién es el visitante: None."""
+        if not self.es_proxy(r["ip"]):
+            return r["ip"]
+        for ip in reversed(r.get("xff") or []):
+            if not self.es_proxy(ip):
+                return ip
+        return None
 
     def paths(self) -> list[str]:
         out = []
@@ -132,8 +184,14 @@ class WebWatch:
     def feed(self, line: str, t: float | None = None) -> list[str]:
         """Analiza una línea del registro; devuelve los tipos de ataque que disparó una alerta."""
         r = parse(line)
-        if not r or _es_loopback(r["ip"]):
+        if not r or _es_loopback(r["ip"]) and not r["xff"]:
             return []        # loopback: casi siempre es un proxy inverso local, y ahí se mezclan todos los visitantes bajo una sola dirección
+        cliente = self.cliente(r)
+        if cliente is None:
+            return []        # un proxy sin X-Forwarded-For: no se sabe quién es el visitante, y culpar al proxy bloquearía a todos
+        if cliente != r["ip"]:
+            r["via"], r["ip"] = r["ip"], cliente
+            r["sin_bloqueo"] = not self.declarado(r["via"])          # un loopback que el usuario no declaró: su X-Forwarded-For lo puede escribir cualquiera del equipo
         t = t if t is not None else core.now()
         fired = []
         for kind in classify(r):
@@ -154,10 +212,13 @@ class WebWatch:
              "web_login": "fuerza bruta de inicio de sesión", "web_404": "ráfaga de páginas inexistentes (escaneo)"}
 
     def _alert(self, r: dict, kind: str, n: int) -> None:
+        via = f" (a través del proxy {r['via']})" if r.get("via") else ""
+        if r.get("sin_bloqueo"):
+            via = f" (a través del proxy local {r['via']}; no se bloquea: para bloquear, decláralo en [weblog] proxies)"
         graves = kind in ("web_rce", "web_sqli", "web_traversal", "web_escaner", "web_login")
-        self.alerter.emit("high" if graves else "medium", "web", kind, f"{self.LABEL[kind].capitalize()} desde {r['ip']} ({n} vez/veces): {r['method']} {r['raw'][:100]} → {r['status']}{self.allow.nota_proteccion(r['ip'])}",
+        self.alerter.emit("high" if graves else "medium", "web", kind, f"{self.LABEL[kind].capitalize()} desde {r['ip']} ({n} vez/veces): {r['method']} {r['raw'][:100]} → {r['status']}{via}{self.allow.nota_proteccion(r['ip'])}",
                           key=f"web:{kind}:{r['ip']}:{int(core.now() // 3600)}", ip=r["ip"], path=r["raw"][:160], status=r["status"])
-        if self.ban_on:
+        if self.ban_on and not self.es_proxy(r["ip"]) and not r.get("sin_bloqueo"):          # nunca se bloquea un proxy: detrás de una CDN sería cortar el sitio a todos
             self.banner.ban(r["ip"], f"ataque web: {self.LABEL[kind]}")
 
     def follow(self, stop=lambda: False, poll: float = 1.0) -> None:
