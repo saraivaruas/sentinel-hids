@@ -42,6 +42,9 @@ def cmd_status(a) -> int:
             continue                                   # señuelos sin activar
         st = servicio.estado(n)
         print(f"  {n:<24} {col(st, 'ok' if st == 'active' else 'fallo')}")
+    ult = update.ultimo()
+    if ult:
+        print("  última actualización    " + col(update.describir(ult), "ok" if ult.get("ok") else "fallo"))
     hb = core.read_json(os.path.join(core.state_dir(), "heartbeat.json"))
     if hb:
         age = int(core.now() - hb["epoch"])

@@ -299,6 +299,8 @@ class Data:
         out = dict(base, **{k: v for k, v in c.items() if k in ("latest", "available", "notes", "release_url", "published", "checked_at", "error")}) if c.get("current") == core.VERSION else base
         out["available"] = bool(out.get("available")) and update.vtuple(out["latest"]) > update.vtuple(core.VERSION)
         out["checking"] = self._upd_running
+        ult = update.ultimo()
+        out["ultimo_intento"] = dict(ult, resumen=update.describir(ult)) if ult else None
         return out
 
     @staticmethod

@@ -75,7 +75,7 @@ class CheckTests(unittest.TestCase):
         self.assertIn("conexión", update.error_text("sin_conexion"))
 
 
-class InstallTests(unittest.TestCase):
+class InstallBase:
     def setUp(self):
         self.e = Env()
         self.info = {"current": "2.1.0", "latest": "2.2.0", "available": True, "enabled": True, "asset_urls": update.parse_release(release(), REPO)["assets"]}
@@ -84,6 +84,16 @@ class InstallTests(unittest.TestCase):
     def tearDown(self):
         self.e.close()
 
+    def run_install(self, deb=DEB, sums=SUMS, root=True, field="Package: sentinel\nVersion: 2.2.0\n", apt_rc=0):
+        get = lambda url, t=8, limit=0: sums.encode() if url.endswith("SHA256SUMS") else deb
+        apt = mock.Mock(return_value=mock.Mock(returncode=apt_rc, stdout="", stderr="error de apt"))
+        import subprocess
+        with mock.patch.object(core, "is_root", return_value=root), mock.patch.object(update, "check", return_value=self.info), mock.patch.object(update, "_get", side_effect=get), \
+             mock.patch.object(update.shutil, "which", side_effect=lambda n: f"/usr/bin/{n}"), mock.patch.object(core, "run", return_value=(0, field)), mock.patch.object(subprocess, "run", apt):
+            return update.install(self.e.cfg, log=lambda *a: None), apt
+
+
+class InstallTests(InstallBase, unittest.TestCase):
     def test_sin_clave_instalada_auto_y_yes_no_instalan_nada(self):
         for politica in ("auto", "yes"):
             self.e.cfg.set("update", "require_signature", politica)
@@ -106,14 +116,6 @@ class InstallTests(unittest.TestCase):
              mock.patch.object(subprocess, "run", mock.Mock(return_value=mock.Mock(returncode=0, stdout="", stderr=""))):
             ok, msg = update.install(self.e.cfg, log=avisos.append)
         self.assertTrue(ok, msg); self.assertTrue(any("require_signature = no" in a for a in avisos))
-
-    def run_install(self, deb=DEB, sums=SUMS, root=True, field="Package: sentinel\nVersion: 2.2.0\n", apt_rc=0):
-        get = lambda url, t=8, limit=0: sums.encode() if url.endswith("SHA256SUMS") else deb
-        apt = mock.Mock(return_value=mock.Mock(returncode=apt_rc, stdout="", stderr="error de apt"))
-        import subprocess
-        with mock.patch.object(core, "is_root", return_value=root), mock.patch.object(update, "check", return_value=self.info), mock.patch.object(update, "_get", side_effect=get), \
-             mock.patch.object(update.shutil, "which", side_effect=lambda n: f"/usr/bin/{n}"), mock.patch.object(core, "run", return_value=(0, field)), mock.patch.object(subprocess, "run", apt):
-            return update.install(self.e.cfg, log=lambda *a: None), apt
 
     def test_instala_cuando_todo_coincide(self):
         (ok, msg), apt = self.run_install()
@@ -144,6 +146,62 @@ class InstallTests(unittest.TestCase):
     def test_archivo_de_otro_servidor_en_la_publicacion_se_rechaza(self):
         self.info["asset_urls"]["sentinel_2.2.0_all.deb"] = "https://evil.example/sentinel_2.2.0_all.deb"
         (ok, msg), apt = self.run_install(); self.assertFalse(ok); self.assertFalse(apt.called)
+
+
+class RegistroTests(InstallBase, unittest.TestCase):
+    """Cada intento de instalar deja `update_ultimo.json` con la etapa en que terminó."""
+
+    def reg(self):
+        return update.ultimo()
+
+    def test_exito_deja_listo(self):
+        (ok, _), _ = self.run_install(); self.assertTrue(ok)
+        r = self.reg(); self.assertEqual((r["ok"], r["etapa"], r["desde"], r["hacia"], r["automatica"]), (True, "listo", "2.1.0", "2.2.0", False))
+        self.assertIsNone(r["vuelta_atras"]); self.assertEqual(os.stat(update.ultimo_path()).st_mode & 0o777, 0o644)
+
+    def test_fallos_dejan_su_etapa(self):
+        casos = [({"deb": b"alterado"}, "huella"), ({"field": "Package: otro\nVersion: 2.2.0\n"}, "paquete"), ({"apt_rc": 100}, "instalacion")]
+        for k, etapa in casos:
+            self.run_install(**k)
+            r = self.reg(); self.assertEqual((r["ok"], r["etapa"]), (False, etapa), etapa); self.assertTrue(r["motivo"])
+        self.e.cfg.set("update", "require_signature", "yes")
+        self.run_install(); self.assertEqual(self.reg()["etapa"], "clave")
+        clave = os.path.join(self.e.dir, "clave.asc"); open(clave, "w").write("x")
+        with mock.patch.dict(os.environ, {"SENTINEL_RELEASE_KEY": clave}):
+            self.run_install()
+        self.assertEqual(self.reg()["etapa"], "firma")
+
+    def test_descarga_que_falla(self):
+        with mock.patch.object(core, "is_root", return_value=True), mock.patch.object(update, "check", return_value=self.info), mock.patch.object(update, "_get", side_effect=OSError("sin red")), \
+             mock.patch.object(update.shutil, "which", side_effect=lambda n: f"/usr/bin/{n}"):
+            ok, _ = update.install(self.e.cfg, log=lambda *a: None)
+        self.assertFalse(ok); self.assertEqual(self.reg()["etapa"], "descarga")
+
+    def test_sin_version_nueva_o_sin_permiso_no_registra(self):
+        self.info["available"] = False; self.run_install(); self.assertIsNone(self.reg())
+        self.info["available"] = True; self.run_install(root=False); self.assertIsNone(self.reg())
+
+    def test_descripcion(self):
+        self.run_install(deb=b"alterado")
+        t = update.describir(self.reg()); self.assertIn("2.1.0", t); self.assertIn("2.2.0", t); self.assertIn("huella", t)
+        self.run_install(); self.assertIn("listo", update.describir(self.reg())); self.assertEqual(update.describir(None), "")
+
+    def test_automatica_sin_clave_se_registra_y_status_lo_muestra(self):
+        cfg = core.load_config()
+        with mock.patch.object(update, "check", lambda *a, **k: {"current": "2.1.0", "latest": "2.2.0", "available": True, "error": None}), mock.patch.dict(os.environ, {"SNAP": ""}), \
+             mock.patch.object(update.plataforma, "ES_MAC", False):
+            ok, _ = update.automatica(cfg)
+        r = self.reg(); self.assertFalse(ok); self.assertEqual((r["etapa"], r["automatica"], r["hacia"]), ("clave", True, "2.2.0"))
+
+    def test_status_muestra_la_ultima_actualizacion(self):
+        import contextlib, io
+        from sentinel import cli, servicio
+        self.run_install(deb=b"alterado")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf), mock.patch.object(servicio, "estado", return_value="active"):
+            cli.cmd_status(None)
+        lin = [l for l in buf.getvalue().splitlines() if "última actualización" in l]
+        self.assertEqual(len(lin), 1); self.assertIn("2.2.0", lin[0]); self.assertIn("huella", lin[0])
 
 
 class InstallMacTests(unittest.TestCase):
@@ -211,6 +269,14 @@ class UiUpdateTests(unittest.TestCase):
         core.atomic_write_json(update.cache_path(), {"current": core.VERSION, "latest": core.VERSION, "available": True, "checked_at": core.now()}, 0o644)
         self.assertFalse(self.call("GET", "/api/update")[1]["available"])      # igual o menor que la actual: nunca se ofrece
 
+    def test_api_incluye_el_ultimo_intento(self):
+        os.path.exists(update.ultimo_path()) and os.remove(update.ultimo_path())
+        self.assertIsNone(self.call("GET", "/api/update")[1]["ultimo_intento"])
+        core.atomic_write_json(update.ultimo_path(), {"ts": core.now(), "desde": "1.0.0", "hacia": "9.0.0", "ok": False, "etapa": "huella", "motivo": "no coincide", "automatica": True, "vuelta_atras": None}, 0o644)
+        u = self.call("GET", "/api/update")[1]["ultimo_intento"]
+        self.assertEqual((u["etapa"], u["ok"]), ("huella", False)); self.assertIn("huella", u["resumen"])
+        self.assertIn("upd-last", self.call("GET", "/")[1].decode()); self.assertIn("ultimo_intento", self.call("GET", "/static/app.js")[1].decode())
+
     def test_accion_actualizar(self):
         self.assertEqual(ui.build_action({"name": "update"}), ["update", "--instalar"])
         with mock.patch.object(ui, "run_action", return_value={"ok": True, "out": "listo"}), mock.patch.object(ui.Server, "schedule_restart") as sr:
@@ -246,7 +312,7 @@ class AutomaticaTests(unittest.TestCase):
         cfg.read_string(extra or "[update]\n")
         with mock.patch.dict(os.environ, {"SENTINEL_RELEASE_KEY": self.clave, "SNAP": ""}), \
              mock.patch.object(update, "check", lambda *a, **k: {"current": "1.0.0", "available": disponible, "error": None}), \
-             mock.patch.object(update, "install", lambda c, log=print: (self.hechos.append(c.get("update", "require_signature")) or (True, "Sentinel actualizado a la versión 9.9.9."))):
+             mock.patch.object(update, "install", lambda c, log=print, automatica=False: (self.hechos.append(c.get("update", "require_signature")) or (True, "Sentinel actualizado a la versión 9.9.9."))):
             return update.automatica(cfg)
 
     def test_instala_sola_exigiendo_la_firma(self):

@@ -162,8 +162,8 @@ class UpdateTests(Base):
             update.automatica(core.load_config(), log=lambda *a: None)
 
     def test_actualizacion_automatica_retira_el_permiso(self):
-        for nombre, fn in (("correcta", lambda *a: (True, "Sentinel actualizado a la versión 9.")), ("fallida", lambda *a: (False, "falló")),
-                           ("al día", lambda *a: (True, "Ya tienes la última versión (9)."))):
+        for nombre, fn in (("correcta", lambda *a, **k: (True, "Sentinel actualizado a la versión 9.")), ("fallida", lambda *a, **k: (False, "falló")),
+                           ("al día", lambda *a, **k: (True, "Ya tienes la última versión (9)."))):
             with self.subTest(nombre):
                 self.auto(True, fn)
                 self.assertFalse(pin.stop_authorized(), nombre)

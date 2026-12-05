@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import tempfile
+import time
 import urllib.error
 import urllib.request
 
@@ -109,9 +110,8 @@ SIN_CLAVE = ("Este equipo no tiene la clave de firma de Sentinel (release-key.as
              "Si de verdad quieres actualizar sin firma, pon «require_signature = no» en la sección [update] de sentinel.conf (no se recomienda).")
 
 
-def install(cfg=None, log=print) -> tuple[bool, str]:
-    """Descarga, verifica e instala la versión nueva. Devuelve (éxito, mensaje)."""
-    cfg = cfg or core.load_config()
+def _instalar(cfg, log, est: dict) -> tuple[bool, str]:
+    """El trabajo de `install`. Va anotando en `est` en qué etapa está, para que quien llama deje el registro del intento."""
     if not core.is_root():
         return False, "Instalar una actualización necesita permisos de administrador (usa sudo o el botón del panel)."
     info = check(cfg, force=True)
@@ -120,6 +120,7 @@ def install(cfg=None, log=print) -> tuple[bool, str]:
     if not info.get("available"):
         return True, f"Ya tienes la última versión ({info['current']})."
     ver, urls = info["latest"], info.get("asset_urls", {})
+    est.update(desde=info["current"], hacia=ver, etapa="descarga")
     prefix = f"https://github.com/{repo_of(cfg)}/releases/download/"
     deb_name, sums_name, tgz_name = f"sentinel_{ver}_all.deb", "SHA256SUMS", f"sentinel-{ver}.tar.gz"
     use_deb = bool(shutil.which("dpkg-deb") and shutil.which("apt-get") and deb_name in urls)
@@ -139,8 +140,10 @@ def install(cfg=None, log=print) -> tuple[bool, str]:
         # «auto» y «yes» exigen firma. Sin la clave pública no hay con qué comprobarla, y la huella SHA-256 de la misma publicación no sirve de
         # autenticación (quien escriba en GitHub controla ambas): se rechaza. Solo «no», decisión explícita del usuario, se conforma con la huella.
         need = sigcheck.policy(cfg) != "no"
+        est["etapa"] = "clave"
         if need and not os.path.exists(sigcheck.key_path()):
             return False, SIN_CLAVE
+        est["etapa"] = "firma"
         if need:
             sig_url = urls.get(sums_name + ".asc")
             if not sig_url or not sig_url.startswith(prefix):
@@ -151,15 +154,18 @@ def install(cfg=None, log=print) -> tuple[bool, str]:
             log("Firma verificada ✔")
         else:
             log("Aviso: [update] require_signature = no: no se exige firma; solo se verifica la huella SHA-256, que controla quien publica en GitHub.")
+        est["etapa"] = "huella"
         want, got = expected_hash(sums, name), _sha256(path)
         if not want or want != got:
             return False, "La huella SHA-256 NO coincide: el archivo descargado no es el publicado. No se instaló nada."
         log("Huella verificada ✔")
+        est["etapa"] = "paquete"
         if use_deb:
             rc, out = core.run(["dpkg-deb", "--field", path, "Package", "Version"], 20)
             f = dict(ln.split(": ", 1) for ln in out.splitlines() if ": " in ln)
             if f.get("Package") != "sentinel" or f.get("Version") != ver:
                 return False, "El paquete descargado no es Sentinel " + ver + ". No se instaló nada."
+            est["etapa"] = "instalacion"
             log("Instalando el paquete…")
             env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
             import subprocess
@@ -174,15 +180,67 @@ def install(cfg=None, log=print) -> tuple[bool, str]:
             instalador = [os.path.join(d, "install-mac.sh")] if plataforma.ES_MAC else [os.path.join(d, "install.sh"), "--sin-limpiar"]
             if plataforma.ES_MAC and not os.path.isfile(instalador[0]):
                 return False, f"La publicación {ver} todavía no trae el instalador de macOS. No se instaló nada."
+            est["etapa"] = "instalacion"
             r = subprocess.run(instalador, capture_output=True, text=True, timeout=900, check=False)
             if r.returncode != 0:
                 return False, "La instalación falló:\n" + (r.stdout + r.stderr)[-600:]
         core.atomic_write_json(cache_path(), dict(info, current=ver, available=False), 0o644)
+        est["etapa"] = "listo"
         return True, f"Sentinel actualizado a la versión {ver}."
     except Exception as e:
         return False, f"No se pudo actualizar: {type(e).__name__}: {e}"
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+ETAPAS = ("descarga", "clave", "firma", "huella", "paquete", "comprobacion", "instalacion", "arranque", "vuelta_atras", "listo")
+ETAPA_TEXTO = {"descarga": "la descarga", "clave": "la clave de firma", "firma": "la comprobación de la firma", "huella": "la comprobación de la huella",
+               "paquete": "la revisión del paquete", "comprobacion": "la prueba del código nuevo", "instalacion": "la instalación",
+               "arranque": "el arranque del monitor", "vuelta_atras": "la vuelta a la versión anterior"}
+
+
+def ultimo_path() -> str:
+    return os.path.join(core.state_dir(), "update_ultimo.json")
+
+
+def ultimo() -> dict | None:
+    """El registro del último intento de instalar una versión nueva (None si nunca hubo uno)."""
+    r = core.read_json(ultimo_path())
+    return r if isinstance(r, dict) and r.get("etapa") else None
+
+
+def describir(r: dict | None) -> str:
+    """El último intento en una frase, para `sentinel status` y el panel."""
+    if not r:
+        return ""
+    fecha = time.strftime("%Y-%m-%d %H:%M", time.localtime(r.get("ts", 0)))
+    ruta = f"de la {r.get('desde') or '?'} a la {r.get('hacia') or '?'}"
+    auto = " (automática)" if r.get("automatica") else ""
+    if r.get("ok"):
+        return f"{fecha}{auto}: {ruta}, listo."
+    return f"{fecha}{auto}: {ruta}, falló en {ETAPA_TEXTO.get(r.get('etapa'), r.get('etapa'))}: {r.get('motivo') or 'sin detalle'}"
+
+
+def _registrar(cfg, est: dict, ok: bool, msg: str, automatica: bool) -> None:
+    """Deja `update_ultimo.json`. Un fallo al escribirlo nunca estropea la actualización."""
+    reg = {"ts": int(core.now()), "desde": est.get("desde"), "hacia": est.get("hacia"), "ok": bool(ok), "etapa": "listo" if ok else est.get("etapa") or "descarga",
+           "motivo": (msg or "")[:600], "automatica": bool(automatica), "vuelta_atras": est.get("vuelta_atras")}
+    try:
+        core.atomic_write_json(ultimo_path(), reg, 0o644)
+    except OSError:
+        pass
+
+
+def install(cfg=None, log=print, automatica: bool = False) -> tuple[bool, str]:
+    """Descarga, verifica e instala la versión nueva. Devuelve (éxito, mensaje).
+
+    Cada intento que llega a haber una versión nueva deja su resultado en `update_ultimo.json`."""
+    cfg = cfg or core.load_config()
+    est: dict = {}
+    ok, msg = _instalar(cfg, log, est)
+    if est.get("hacia"):
+        _registrar(cfg, est, ok, msg, automatica)
+    return ok, msg
 
 
 def automatica(cfg=None, log=print) -> tuple[bool, str]:
@@ -196,6 +254,9 @@ def automatica(cfg=None, log=print) -> tuple[bool, str]:
         return True, "En macOS todavía no hay actualización automática: usa el botón «Actualizar» del panel o «sudo sentinel update --instalar»."
     from . import pin, sigcheck
     if not os.path.exists(sigcheck.key_path()):
+        info = check(cfg, force=True)
+        if info.get("available"):          # solo cuenta como intento si de verdad había algo que instalar
+            _registrar(cfg, {"desde": info["current"], "hacia": info.get("latest"), "etapa": "clave"}, False, SIN_CLAVE, True)
         return False, SIN_CLAVE
     info = check(cfg, force=True)
     if not info.get("available"):
@@ -203,7 +264,7 @@ def automatica(cfg=None, log=print) -> tuple[bool, str]:
     cfg.set("update", "require_signature", "yes")
     # la publicación firmada es la autorización para reiniciar el servicio al instalarla; el permiso se retira al terminar, salga como salga
     with pin.permiso_temporal() if pin.required() else contextlib.nullcontext():
-        return install(cfg, log)
+        return install(cfg, log, automatica=True)
 
 
 ERRORES = {"sin_publicaciones": "todavía no hay versiones publicadas", "sin_conexion": "no hay conexión con GitHub"}

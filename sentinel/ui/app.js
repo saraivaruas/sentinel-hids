@@ -760,6 +760,8 @@
   async function loadUpdate(force) {
     try { upd = force ? await api("/api/update/refresh", {}) : await api("/api/update"); } catch (e) { return; }
     $("#upd-ver").textContent = "v" + upd.current;
+    const ul = upd.ultimo_intento;
+    $("#upd-last").hidden = !ul; $("#upd-last").textContent = ul ? "Último intento de actualizar: " + ul.resumen : ""; $("#upd-last").className = ul && !ul.ok ? "upd-bad" : "";
     const show = upd.available && dismissed() !== upd.latest;
     $("#upd").hidden = !show;
     if (!show) return;
