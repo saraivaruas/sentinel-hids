@@ -1,3 +1,4 @@
+import threading
 import unittest
 from unittest import mock
 
@@ -20,7 +21,7 @@ class RaicesQueAparecenTests(unittest.TestCase):
         with mock.patch.object(self.m.fim, "roots", return_value=["/a", "/etc/sudoers.d"]):
             self.m._revisar_raices()
         self.assertEqual(self.m._generacion, 1)
-        proc.terminate.assert_called_once()
+        proc.terminate.assert_not_called()                  # el vigilante viejo sigue: lo suelta el relevo cuando el nuevo esté listo
         self.assertEqual(self.m.q.get_nowait(), "/etc/sudoers.d")
         self.assertEqual(self.m._vigiladas, {"/a", "/etc/sudoers.d"})
 
@@ -50,7 +51,19 @@ class RaicesQueAparecenTests(unittest.TestCase):
             args_vistos.append(args)
             if len(args_vistos) == 1:
                 estado["roots"] = ["/uno", "/dos"]                           # aparece una raíz mientras el vigilante corre
-        self.m._watch = vigila
+        class V:
+            def __init__(self):
+                self.listo, self.fin = threading.Event(), threading.Event()
+                self.listo.set()
+
+            def detener(self):
+                pass
+
+        def lanza(args, keep):
+            vigila(args, keep)
+            v = V(); v.fin.set()
+            return v
+        self.m._lanzar_inotify = lanza
         with mock.patch.object(monitor.shutil, "which", return_value="/usr/bin/inotifywait"), mock.patch.object(monitor.threading, "Thread", Hilo), \
              mock.patch.object(self.m.fim, "roots", side_effect=lambda: list(estado["roots"])), mock.patch.object(monitor.os.path, "isdir", return_value=True), \
              mock.patch.object(monitor.os.path, "islink", return_value=False):

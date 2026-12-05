@@ -17,12 +17,29 @@ from . import authwatch, core, endurecer, fsevents, heartbeat, weblogs, firewall
 PROFUNDA_CADA = 86400        # una revisión profunda al día
 PROFUNDA_MARGEN = 600        # tras arrancar, una revisión profunda atrasada espera 10 min: deja pasar el arranque del equipo (discos, red, servicios) y aun así corre antes de que el portátil se apague
 PROFUNDA_REINTENTO = 3600    # si una revisión profunda falla, se reintenta en una hora
+LISTO_PLAZO = 120.0          # relevo de vigilantes: lo más que se espera a que el nuevo avise «listo» (inotifywait -r en un árbol enorme tarda en poner sus watches).
+                             # Pasado el plazo se da por listo (otra versión de inotifywait que no escribe «Watches established.»): un hueco corto es mejor que un viejo que nunca se suelta
 
 def ruta_del_evento(linea: str) -> str:
     """Ruta de una línea de inotifywait. Con «--format %w%f», un evento sobre la propia carpeta (un chmod en /etc/sudoers.d) llega como
     «/etc/sudoers.d/», con barra final: sin quitarla no coincide con la referencia y se tomaría por una carpeta nueva."""
     ruta = linea.rstrip("\n")
     return (ruta.rstrip("/") or "/") if ruta else ruta
+
+
+class VigilanteInotify:
+    """Un inotifywait en marcha: `listo` se activa con «Watches established.» y `fin` cuando el proceso terminó y se leyó todo lo que dijo."""
+
+    def __init__(self, proc):
+        self.proc = proc
+        self.listo = threading.Event()
+        self.fin = threading.Event()
+
+    def detener(self) -> None:
+        try:
+            self.proc.terminate()
+        except OSError:
+            pass
 
 
 class Monitor:
@@ -52,6 +69,11 @@ class Monitor:
         self._arranque_fs = threading.Event()                # FSEvents ya arrancó o ya se cayó al sondeo
         self._fs_caido = False
         self._sondeo_activo = False
+        self._relevo: dict[str, object] = {}                 # vigilante viejo pendiente de soltar (por ciclo): función que lo detiene. Se suelta cuando el nuevo avisa que está listo
+        self._cierre_relevo = threading.Lock()
+        self._nuevas: list[tuple[int, str]] = []             # (generación, raíz) de las raíces que aparecieron: se vuelven a encolar cuando el vigilante nuevo queda listo
+        self._gen_viva: dict[str, int] = {}                  # ciclo -> generación con que arrancó su vigilante activo
+        self._plazo_listo = LISTO_PLAZO
 
     # ---------- latido: permite saber si Sentinel sigue vivo
     def heartbeat(self) -> None:
@@ -104,18 +126,74 @@ class Monitor:
                 return
 
     # ---------- vigilante en vivo
-    def _watch(self, args: list[str], keep) -> None:
-        cmd = ["inotifywait", "-m", "-q", "-e", "close_write,create,delete,move,attrib", "--format", "%w%f", *args]
-        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="surrogateescape")
+    def _lanzar_inotify(self, args: list[str], keep) -> "VigilanteInotify":
+        """Lanza un inotifywait y vuelve en seguida (no bloquea): un hilo lee los eventos de stdout y otro el stderr, donde
+        «Watches established.» avisa que ya vigila (por eso va SIN «-q»: con él ese mensaje no sale). El vigilante se retira solo al terminar."""
+        cmd = ["inotifywait", "-m", "-e", "close_write,create,delete,move,attrib", "--format", "%w%f", *args]
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="surrogateescape")
+        v = VigilanteInotify(p)
         self.procs.append(p)
-        try:
-            for ln in p.stdout:  # type: ignore[union-attr]
-                path = ruta_del_evento(ln)
-                if path and keep(path):
-                    self.q.put(path)
-        finally:
-            p.wait()                     # inotifywait terminó: «_guard» avisa y lo vuelve a arrancar
-            self.procs.remove(p)
+
+        def leer_eventos() -> None:
+            try:
+                for ln in p.stdout:  # type: ignore[union-attr]
+                    path = ruta_del_evento(ln)
+                    if path and keep(path):
+                        self.q.put(path)
+            finally:
+                p.wait()                 # inotifywait terminó: el ciclo lo nota y «_guard» lo vuelve a arrancar
+                if p in self.procs:
+                    self.procs.remove(p)
+                v.fin.set()
+
+        def leer_mensajes() -> None:     # siempre se vacía: si el tubo se llena, inotifywait se bloquearía
+            for ln in p.stderr:  # type: ignore[union-attr]
+                if "Watches established" in ln:
+                    v.listo.set()
+        threading.Thread(target=leer_eventos, daemon=True).start()
+        threading.Thread(target=leer_mensajes, daemon=True).start()
+        return v
+
+    def _esperar_listo(self, v) -> bool:
+        """¿El vigilante nuevo ya vigila? Espera su aviso; falso si murió antes o el monitor se detiene. Con el plazo `_plazo_listo` se da por listo."""
+        limite = time.monotonic() + self._plazo_listo
+        while not (v.listo.is_set() or v.fin.is_set() or self.stop.is_set()):
+            if time.monotonic() >= limite:
+                return True
+            v.listo.wait(0.25)
+        return v.listo.is_set() and not self.stop.is_set()
+
+    # ---------- relevo: el vigilante nuevo arranca con el viejo aún activo, y solo cuando avisa «listo» se suelta el viejo (sin hueco sin vigilancia)
+    def _listo_nuevo(self, que: str, gen: int) -> None:
+        """El vigilante nuevo de `que` ya vigila: suelta al viejo y vuelve a encolar las raíces que aparecieron desde que el viejo arrancó
+        (lo que cambió dentro de ellas antes de este momento no lo veía nadie)."""
+        with self._cierre_relevo:
+            viejo = self._relevo.pop(que, None)
+            previa = self._gen_viva.get(que)
+            self._gen_viva[que] = gen
+            repetir = sorted({r for g, r in self._nuevas if previa is not None and g > previa})
+        if viejo:
+            viejo()
+        for r in repetir:
+            self.q.put(r)
+
+    def _dejar_relevo(self, que: str, detener) -> None:
+        """El ciclo `que` termina para relanzarse sin parar su vigilante: lo detendrá el ciclo siguiente cuando el suyo esté listo."""
+        with self._cierre_relevo:
+            anterior = self._relevo.get(que)
+            self._relevo[que] = detener
+        if anterior:
+            anterior()                   # (no debería haber otro pendiente: nunca queda un vigilante sin dueño)
+
+    def _soltar_relevos(self) -> None:
+        """Detiene todos los vigilantes pendientes (al parar el monitor)."""
+        with self._cierre_relevo:
+            pendientes, self._relevo = list(self._relevo.values()), {}
+        for detener in pendientes:
+            try:
+                detener()
+            except Exception:
+                pass
 
     def _sondeo(self, keep) -> None:
         """Vigilancia en vivo sin inotify (macOS): cada pocos segundos compara los metadatos de lo vigilado y encola lo que cambió."""
@@ -208,16 +286,33 @@ class Monitor:
             return dirs, files, sorted({os.path.dirname(f) for f in files})
 
         def ciclo(que) -> str | None:
-            """Una vida del vigilante: las raíces se leen en cada arranque, así los vigilantes relanzados ven las que aparecieron después."""
+            """Una vida del vigilante: las raíces se leen en cada arranque, así los vigilantes relanzados ven las que aparecieron después.
+            Relevo: si cambian las raíces, este ciclo termina SIN detener su inotifywait; lo detiene el ciclo siguiente cuando el suyo avisa que ya vigila."""
             gen = self._generacion
             dirs, files, parents = planes()
             args, keep = (["-r", *dirs], ok) if que == "dirs" else (parents, lambda p: p in files and ok(p))
             if not (dirs if que == "dirs" else parents):
                 self.stop.wait(30)                       # no hay nada que vigilar hoy (se borró la carpeta): se espera a que vuelva
                 return "cambio"
-            self._watch(args, keep)
-            self._revisar_raices()                       # si inotifywait terminó porque las raíces cambiaron, no es una caída
-            return "cambio" if self._generacion != gen else None
+            v = self._lanzar_inotify(args, keep)
+            relevado = False
+            try:
+                if self._esperar_listo(v):
+                    self._listo_nuevo(que, gen)
+                    while not v.fin.wait(1):
+                        if self.stop.is_set():
+                            return None
+                        if self._generacion != gen:
+                            self._dejar_relevo(que, v.detener)
+                            relevado = True
+                            return "cambio"
+                self._revisar_raices()                   # si inotifywait terminó porque las raíces cambiaron, no es una caída
+                return "cambio" if self._generacion != gen else None
+            finally:
+                if not relevado:
+                    v.detener()                          # murió, no llegó a estar listo o el monitor se detiene (si el viejo sigue pendiente, sigue vigilando)
+                if self.stop.is_set():
+                    self._soltar_relevos()
 
         for que in ("dirs", "archivos"):
             threading.Thread(target=self._guard, args=("de archivos en vivo (si se repite, revisa fs.inotify.max_user_watches)", lambda q=que: ciclo(q)), daemon=True).start()
@@ -225,8 +320,9 @@ class Monitor:
         return True
 
     def _revisar_raices(self) -> None:
-        """Si aparecieron o desaparecieron raíces vigiladas (un /etc/sudoers.d que se crea después, una carpeta web borrada), relanza los
-        vigilantes de inotify (o el stream de FSEvents) para que las vean, y manda a revisar las nuevas. Con el sondeo (macOS) no hace nada: ya las relee."""
+        """Si aparecieron o desaparecieron raíces vigiladas (un /etc/sudoers.d que se crea después, una carpeta web borrada), sube la
+        generación (los ciclos de inotify o de FSEvents lo notan y relevan su vigilante por uno con las raíces de hoy, sin detener el viejo antes de
+        tiempo) y manda a revisar las nuevas. Con el sondeo (macOS) no hace nada: ya las relee."""
         if self._vigiladas is None:
             return
         with self._cierre_raices:
@@ -236,13 +332,10 @@ class Monitor:
             nuevas = sorted(actuales - self._vigiladas)
             self._vigiladas = actuales
             self._generacion += 1
+            self._nuevas = (self._nuevas + [(self._generacion, r) for r in nuevas])[-1000:]
         for r in nuevas:
             self.q.put(r)                                # lo que trae la raíz nueva se compara con la referencia como cualquier cambio
-        for p in list(self.procs):
-            try:
-                p.terminate()                            # cada vigilante termina y «_guard» lo arranca de nuevo, ya con las raíces de hoy
-            except OSError:
-                pass
+        # los vigilantes NO se detienen aquí: cada ciclo nota la nueva generación, arranca el suyo y solo entonces suelta el viejo (sin hueco)
 
     def _consume(self) -> None:
         while not self.stop.is_set():
@@ -424,6 +517,7 @@ class Monitor:
         while not self.stop.is_set():
             self._vuelta()
             self.stop.wait(min(10, every))
-        for p in self.procs:
+        self._soltar_relevos()
+        for p in list(self.procs):
             p.terminate()
         self.alerter.emit("info", "monitor", "detenido", "Sentinel se detuvo", key=f"mon:stop:{int(core.now())}")

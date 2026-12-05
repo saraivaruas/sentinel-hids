@@ -23,7 +23,7 @@ class RutaDelEventoTests(unittest.TestCase):
             return real([sys.executable, "-c", "import sys; sys.stdout.write('/etc/sudoers.d/\\n/etc/sudoers.d/ops\\n\\n')"], **k)
 
         with mock.patch.object(monitor.subprocess, "Popen", falso):
-            m._watch(["/etc/sudoers.d"], lambda ruta: True)
+            m._lanzar_inotify(["/etc/sudoers.d"], lambda ruta: True).fin.wait(10)
         self.assertEqual(vistos, ["/etc/sudoers.d", "/etc/sudoers.d/ops"])
 
 

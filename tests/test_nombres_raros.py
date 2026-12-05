@@ -68,7 +68,7 @@ class NombresRarosTests(unittest.TestCase):
             return real([sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'/w/x\\xff\\n/w/b\\n')"], **k)
 
         with mock.patch.object(monitor.subprocess, "Popen", falso):
-            m._watch(["/w"], lambda ruta: True)
+            m._lanzar_inotify(["/w"], lambda ruta: True).fin.wait(10)
         self.assertEqual(vistos, ["/w/" + RARO, "/w/b"])
         self.assertEqual(m.procs, [])                       # al terminar se retira de la lista
 
