@@ -235,8 +235,8 @@ def coincide(p: str, patrones) -> bool:
     return any(fnmatch.fnmatch(p, x) or fnmatch.fnmatch(p + "/", x) for x in patrones)
 
 
-def snapshot(roots: list[str], excludes: list[str], hash_max: int, old: dict | None = None, rehash: bool = False, max_files: int = 300000, codigo=None) -> dict:
-    """Recorre las rutas sin seguir enlaces simbólicos y devuelve {ruta: atributos}.
+def snapshot(roots: list[str], excludes: list[str], hash_max: int, old: dict | None = None, rehash: bool = False, max_files: int = 300000, codigo=None, recursivo: bool = True) -> dict:
+    """Recorre las rutas sin seguir enlaces simbólicos y devuelve {ruta: atributos}. Con `recursivo=False` una carpeta se anota sola, sin lo que tiene dentro.
 
     `codigo(ruta, es_carpeta)`: dentro de lo excluido, qué se mira igualmente (las carpetas se recorren pero no se anotan)."""
     snap: dict[str, dict] = {}
@@ -282,7 +282,7 @@ def snapshot(roots: list[str], excludes: list[str], hash_max: int, old: dict | N
                 continue
 
     for r in roots:
-        if os.path.isdir(r) and not os.path.islink(r):
+        if recursivo and os.path.isdir(r) and not os.path.islink(r):
             walk(r)
         else:
             add(r)
@@ -868,16 +868,19 @@ class Fim:
         except OSError:
             pass
 
-    def accept(self, paths: list[str] | None = None) -> int:
-        """Acepta el estado actual como nueva referencia (todo o solo algunas rutas)."""
+    def accept(self, paths: list[str] | None = None, exacto: bool = False) -> int:
+        """Acepta el estado actual como nueva referencia (todo o solo algunas rutas).
+
+        Con `exacto`, cada ruta es solo ella misma: una carpeta se acepta sin lo que tiene dentro (lo de dentro sigue avisando por su cuenta).
+        Es lo que usa «Esto es normal»: aceptar lo que figura en el aviso y nada más."""
         if not paths:
             return self.init()
-        nuevo = snapshot([p for p in paths if os.path.lexists(p)], self.excludes, self.hash_max, rehash=True, max_files=self.max_files, codigo=self.codigo)
+        nuevo = snapshot([p for p in paths if os.path.lexists(p)], self.excludes, self.hash_max, rehash=True, max_files=self.max_files, codigo=self.codigo, recursivo=not exacto)
 
         def aplicar(disco: dict):
             files = disco["files"]
             for p in list(files):
-                if any(p == r or p.startswith(r.rstrip("/") + "/") for r in paths):
+                if p in paths if exacto else any(p == r or p.startswith(r.rstrip("/") + "/") for r in paths):
                     del files[p]
             files.update(nuevo)
             disco.setdefault("created", core.iso())

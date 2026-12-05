@@ -104,9 +104,14 @@ def cmd_baseline(a) -> int:
         hostcheck.HostCheck(cfg, al, allow).init()
         print(f"Referencia creada: {n} elementos de integridad + estado del equipo")
     else:
-        n = f.accept(a.paths or None)
+        solo = getattr(a, "solo", None) or []
+        n = 0
+        if a.paths or not solo:              # sin rutas ni «--solo» se acepta todo, como siempre
+            n = f.accept(a.paths or None)
+        if solo:
+            n = f.accept(solo, exacto=True)
         print(f"Referencia actualizada ({n} elementos)")
-        if not a.paths:
+        if not a.paths and not solo:
             hostcheck.HostCheck(cfg, al, allow).init()
     return 0
 
@@ -1072,7 +1077,7 @@ def main(argv=None) -> int:
     sub.add_parser("status", help="estado de los servicios y últimos eventos").set_defaults(fn=cmd_status)
     s = sub.add_parser("scan", help="revisa ahora integridad y estado del equipo"); s.add_argument("--deep", action="store_true", help="revisión profunda (recalcula todas las huellas, SUID, procesos ocultos)")
     s.add_argument("--json", action="store_true"); s.add_argument("--quiet", action="store_true", help="sin notificaciones"); s.add_argument("--watchdog", action="store_true", help="avisa si el monitor dejó de latir"); s.set_defaults(fn=cmd_scan)
-    s = sub.add_parser("baseline", help="crea o actualiza la referencia de integridad"); s.add_argument("action", choices=["init", "accept", "host"]); s.add_argument("paths", nargs="*"); s.set_defaults(fn=cmd_baseline)
+    s = sub.add_parser("baseline", help="crea o actualiza la referencia de integridad"); s.add_argument("action", choices=["init", "accept", "host"]); s.add_argument("paths", nargs="*"); s.add_argument("--solo", nargs="+", metavar="RUTA", help="con «accept»: acepta exactamente esas rutas, sin lo que haya dentro de las carpetas"); s.set_defaults(fn=cmd_baseline)
     s = sub.add_parser("events", help="muestra eventos"); s.add_argument("-n", type=int, default=30); s.add_argument("--horas", type=int, default=24); s.add_argument("--min", default="info", choices=list(core.SEV)); s.set_defaults(fn=cmd_events)
     s = sub.add_parser("despedida", help="lo usan los desinstaladores: quita los bloqueos y guarda las copias para deshacer los cambios"); s.set_defaults(fn=cmd_despedida)
     s = sub.add_parser("bans", help="lista, agrega o quita bloqueos"); s.add_argument("action", nargs="?", default="list", choices=["list", "ban", "unban"]); s.add_argument("ip", nargs="?"); s.add_argument("--horas", type=int, default=24); s.add_argument("--motivo", default=""); s.set_defaults(fn=cmd_bans)
