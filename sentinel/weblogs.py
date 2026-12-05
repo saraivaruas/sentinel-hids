@@ -43,8 +43,30 @@ def _acceso(path: str, status: int) -> str:
 ESCANERES = re.compile(r"sqlmap|nikto|nmap|masscan|zgrab|dirbuster|gobuster|wpscan|nuclei|acunetix|nessus|openvas|havij|hydra|fuzz faster|ffuf|feroxbuster|burp|w3af|netsparker|metasploit|jaeles", re.I)
 
 
+VHOST = re.compile(r"^\S+:\d{1,5} (?=\S+ \S+ )")        # formato vhost_combined de Apache: «sitio:puerto» antes de la dirección
+
+
+def _ip_valida(texto: str) -> bool:
+    try:
+        ipaddress.ip_address(texto.split("%")[0].strip("[]"))
+        return True
+    except ValueError:
+        return False
+
+
+def _sin_vhost(line: str) -> str:
+    """Quita el «sitio:puerto» del principio (vhost_combined). Una dirección IPv6 también tiene «:», así que solo se quita si lo primero no es
+    una IP y lo segundo sí."""
+    m = VHOST.match(line)
+    if m:
+        primero, resto = m.group(0).strip(), line[m.end():]
+        if not _ip_valida(primero) and _ip_valida(resto.split(" ", 1)[0]):
+            return resto
+    return line
+
+
 def parse(line: str) -> dict | None:
-    m = LINE.match(line)
+    m = LINE.match(_sin_vhost(line))
     if not m:
         return None
     ip, method, raw, status, ua = m.groups()
