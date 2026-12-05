@@ -19,6 +19,18 @@ FLAGS = ((0x01, "FIN"), (0x02, "SYN"), (0x04, "RST"), (0x08, "PSH"), (0x10, "ACK
 ETH_P_ALL = 0x0003
 
 
+def podar(tabla: dict, vencida, ultimo, tope: int) -> int:
+    """Libera memoria de una tabla «por IP»: quita lo que ya venció (vencida(clave, valor)) y, si aún pasa de `tope` entradas, lo más viejo
+    (ultimo(valor) = cuándo se vio por última vez) hasta dejar el 90 %. Devuelve cuántas quitó. Sin esto, cada IP que pasa se queda en memoria para siempre."""
+    antes = len(tabla)
+    for k in [k for k, v in tabla.items() if vencida(k, v)]:
+        del tabla[k]
+    if len(tabla) > tope:
+        for k in sorted(tabla, key=lambda k: ultimo(tabla[k]))[:len(tabla) - tope * 9 // 10]:
+            del tabla[k]
+    return antes - len(tabla)
+
+
 def flag_str(b: int) -> str:
     names = [n for m, n in FLAGS if b & m]
     return "+".join(names) if names else "NULL"
@@ -173,6 +185,8 @@ class Detector:
         self.src: dict[str, collections.deque] = {}
         self.redes: dict[str, collections.deque] = {}      # las mismas cuentas, pero por /64 de IPv6
         self.done: dict[tuple, float] = {}
+        self.tope = max(100, g("max_sources", 20000))          # orígenes (o /64) distintos que se recuerdan a la vez; pasado esto se olvidan los más viejos
+        self._limpio = 0.0
 
     @staticmethod
     def red64(ip: str) -> str | None:
@@ -191,13 +205,17 @@ class Detector:
         red = self.red64(ip)
         if red:
             found += self._grupo(self.redes, red, fila + (ip,), t, red)
-        if len(self.src) > 20000:                     # memoria acotada
-            for k in sorted(self.src, key=lambda x: self.src[x][-1][0] if self.src[x] else 0)[:5000]:
-                self.src.pop(k, None)
-        if len(self.redes) > 20000:
-            for k in sorted(self.redes, key=lambda x: self.redes[x][-1][0] if self.redes[x] else 0)[:5000]:
-                self.redes.pop(k, None)
+        self._limpiar(t)
         return found
+
+    def _limpiar(self, t: float) -> None:
+        """Cada minuto olvida a los orígenes cuya ventana ya venció; y si hay más de `max_sources`, a los más viejos."""
+        if t - self._limpio < 60 and len(self.src) <= self.tope and len(self.redes) <= self.tope:
+            return
+        self._limpio = t
+        for tabla in (self.src, self.redes):
+            podar(tabla, lambda k, q: not q or t - q[-1][0] > self.window, lambda q: q[-1][0] if q else 0, self.tope)
+        podar(self.done, lambda k, ts: t - ts > self.cool, lambda ts: ts, self.tope * 2)
 
     def _grupo(self, tabla: dict, clave: str, fila: tuple, t: float, red: str | None = None) -> list[dict]:
         q = tabla.setdefault(clave, collections.deque(maxlen=2000))

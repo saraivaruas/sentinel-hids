@@ -94,6 +94,8 @@ refresh_seconds = 60
 ; Captura de paquetes (necesita root). Valores por omisión; quita el «;» solo para cambiarlos.
 ; Fragmentos diminutos (nmap -f) desde un mismo origen que se toman como intento de esquivar el cortafuegos:
 ;fragment_count = 20
+; Orígenes distintos que la captura recuerda a la vez (lo vencido se olvida solo; pasado el tope, se descartan los más viejos):
+;max_sources = 20000
 
 [weblog]
 ; Si tus sitios están detrás de cloudflared, un proxy o una CDN, el registro muestra la IP del proxy y no la del visitante.

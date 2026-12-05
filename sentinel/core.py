@@ -172,6 +172,8 @@ flood_ping = 100
 udp_scan_ports = 20
 ; fragmentos diminutos (nmap -f) desde un mismo origen que se toman como intento de esquivar el cortafuegos
 fragment_count = 20
+; orígenes distintos que se recuerdan a la vez (lo vencido se olvida solo; pasado el tope, se descartan los más viejos)
+max_sources = 20000
 cooldown = 600
 max_pps = 30000
 
