@@ -11,7 +11,7 @@ import tempfile
 import unittest
 import unittest.mock as mock
 
-from helpers import Env, core  # noqa: F401
+from helpers import Env, core, requiere_gpg  # noqa: F401
 from sentinel import openpgp, sigcheck, update
 
 SUMS = b"abc123  sentinel_2.2.0_all.deb\n"
@@ -32,7 +32,7 @@ def firmar(home, fpr, data):
     return gpg(home, "--pinentry-mode", "loopback", "--passphrase", "", "--armor", "--detach-sign", "--local-user", fpr, data=data).stdout
 
 
-@unittest.skipUnless(shutil.which("gpg"), "falta gpg")
+@requiere_gpg
 class FirmaTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -124,7 +124,7 @@ class VerificadorPropioTests(unittest.TestCase):
             self.assertTrue(sigcheck.verify(self.sums, self.firma, os.path.join(DATOS, "clave.asc"))[0])
 
 
-@unittest.skipUnless(shutil.which("gpg"), "falta gpg")
+@requiere_gpg
 class VerificadorPropioContraGpgTests(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp(); os.chmod(self.d, 0o700)
@@ -161,7 +161,7 @@ class VerificadorPropioContraGpgTests(unittest.TestCase):
         self.assertFalse(openpgp.verificar(SUMS, firma, gpg(otro, "--armor", "--export", fpr).stdout)[0])
 
 
-@unittest.skipUnless(shutil.which("gpg"), "falta gpg")
+@requiere_gpg
 class MismoVeredictoQueGpgTests(unittest.TestCase):
     """En Linux, `sigcheck.verify` exige gpg Y el verificador propio. Aquí se comprueba que en los casos difíciles los dos dicen lo mismo."""
 
@@ -265,7 +265,7 @@ def _gpg_dos_firmas(home, fprs, data):
     return gpg(home, *args, data=data).stdout
 
 
-@unittest.skipUnless(shutil.which("gpg"), "falta gpg")
+@requiere_gpg
 class VariasClavesYFirmasTests(unittest.TestCase):
     """Transición de clave: el archivo puede traer la vieja y la nueva, y el .asc una o las dos firmas. gpg (Linux) y openpgp.py (Mac) deben coincidir."""
 

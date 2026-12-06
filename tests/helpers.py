@@ -1,7 +1,9 @@
+import functools
 import os
 import shutil
 import sys
 import tempfile
+import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from sentinel import core  # noqa: E402
@@ -38,3 +40,23 @@ class Env:
 
     def close(self):
         shutil.rmtree(self.dir, ignore_errors=True)
+
+
+def requiere_gpg(obj):
+    """Decorador de pruebas (clase o función) que necesitan gpg. Sin gpg se saltan; pero con SENTINEL_EXIGIR_GPG=1 (la CI de Ubuntu) FALLAN,
+    para que una máquina sin gpg no deje la firma sin probar sin que nadie lo note."""
+    if shutil.which("gpg"):
+        return obj
+    if os.environ.get("SENTINEL_EXIGIR_GPG") != "1":
+        return unittest.skip("falta gpg")(obj)
+    mensaje = "falta gpg y SENTINEL_EXIGIR_GPG=1 lo exige"
+    if isinstance(obj, type):
+        def setUpClass(cls):
+            raise AssertionError(mensaje)
+        obj.setUpClass = classmethod(setUpClass)
+        return obj
+
+    @functools.wraps(obj)
+    def fallar(*args, **kwargs):
+        raise AssertionError(mensaje)
+    return fallar

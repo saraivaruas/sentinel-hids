@@ -25,7 +25,10 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Dependencias del sistema
         run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends inotify-tools fakeroot dpkg-dev procps iproute2
+      # En Ubuntu gpg viene en la máquina: las pruebas de firma no se pueden saltar (si falta gpg, fallan). En macOS no se exige: allí Sentinel verifica con su verificador propio.
       - name: Pruebas
+        env:
+          SENTINEL_EXIGIR_GPG: "1"
         run: cd tests && python -W ignore -m unittest discover -s . -v
 
   macos:

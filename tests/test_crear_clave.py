@@ -5,6 +5,8 @@ import subprocess
 import tempfile
 import unittest
 
+from helpers import requiere_gpg
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -13,7 +15,7 @@ def huellas(archivo, env):
     return [ln.split(":")[9] for ln in out.splitlines() if ln.startswith("fpr:")]
 
 
-@unittest.skipUnless(shutil.which("gpg"), "falta gpg")
+@requiere_gpg
 class CrearClaveTests(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.d, True)

@@ -7,12 +7,14 @@ import tempfile
 import time
 import unittest
 
+from helpers import requiere_gpg
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 from sentinel import openpgp  # noqa: E402
 
 
-@unittest.skipUnless(shutil.which("gpg"), "falta gpg")
+@requiere_gpg
 class RenovarClaveTests(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, self.d, True)

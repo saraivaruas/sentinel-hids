@@ -10,7 +10,7 @@ import time
 import unittest
 import unittest.mock as mock
 
-from helpers import Env, core  # noqa: F401
+from helpers import Env, core, requiere_gpg  # noqa: F401
 from sentinel import doctor, sigcheck, update
 
 DIA = 86400
@@ -27,7 +27,7 @@ def clave_publica(home, correo, duracion):
     return gpg(home, "--armor", "--export", fpr).stdout
 
 
-@unittest.skipUnless(shutil.which("gpg"), "falta gpg")
+@requiere_gpg
 class AvisoCaducidadTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

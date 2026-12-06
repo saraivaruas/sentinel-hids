@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import unittest
 
-from helpers import Env, core  # noqa: F401
+from helpers import Env, core, requiere_gpg  # noqa: F401
 from sentinel import openpgp
 from test_sigcheck import armar, clave_a_mano, gpg, leer, _firma_v4, _paquete
 
@@ -155,7 +155,7 @@ class AutofirmasAMano(unittest.TestCase):
             self.assertFalse(ok); self.assertTrue(motivo)
 
 
-@unittest.skipUnless(shutil.which("gpg"), "falta gpg")
+@requiere_gpg
 class ConGpgTests(unittest.TestCase):
     """Claves hechas por gpg. Todo en carpetas temporales: nunca se toca el llavero del usuario."""
 
