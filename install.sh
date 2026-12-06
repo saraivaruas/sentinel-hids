@@ -194,7 +194,7 @@ if hay_adm; then echo "  el grupo adm ya existe"; else
 fi
 # Tu usuario de escritorio tiene que estar en «adm» para que el panel lea el estado. Esto NUNCA se hace por ti: dar acceso a un grupo es decisión tuya.
 if [ "$USUARIO" != root ] && id "$USUARIO" >/dev/null 2>&1 && ! id -nG "$USUARIO" 2>/dev/null | tr ' ' '\n' | grep -qx adm; then
-  echo "  Aviso: «$USUARIO» no está en el grupo adm, y sin eso el panel no podrá leer el estado de Sentinel. Si quieres que pueda, ejecuta:"
+  echo "  Aviso: «${USUARIO}» no está en el grupo adm, y sin eso el panel no podrá leer el estado de Sentinel. Si quieres que pueda, ejecuta:"
   echo "    sudo usermod -aG adm $USUARIO"
   echo "  y vuelve a iniciar sesión. El instalador no lo hace por ti."
 fi
