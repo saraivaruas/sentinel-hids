@@ -55,8 +55,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - name: shellcheck
+      # Todos los scripts de shell (se buscan por su primera línea), sin ningún aviso: la configuración está en .shellcheckrc
+      - name: shellcheck y sintaxis (falla con cualquier aviso)
         run: |
           sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends shellcheck
-          shellcheck -S warning -e SC2086,SC2046,SC2015,SC2034 install.sh uninstall.sh install-gui.sh packaging/*.sh packaging/debian/postinst packaging/debian/prerm packaging/debian/postrm || true
-          bash -n install.sh && bash -n uninstall.sh && bash -n install-gui.sh
+          shellcheck --version
+          cd tests && SENTINEL_EXIGIR_SHELLCHECK=1 python3 -W ignore -m unittest test_shellcheck test_scripts_bash_mac -v
