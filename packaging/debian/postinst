@@ -11,6 +11,16 @@ if [ "$1" = "configure" ]; then
   install -d -m 755 /etc/sentinel
   [ -f /etc/sentinel/sentinel.conf ] || sed 's/^desktop_user = .*/desktop_user =/' /usr/share/sentinel/sentinel.conf.example > /etc/sentinel/sentinel.conf
   chown root:adm /etc/sentinel/sentinel.conf 2>/dev/null || true; chmod 640 /etc/sentinel/sentinel.conf
+  # --- programa solo de root: inicio ---
+  # El código lo ejecuta root: nadie más puede poder escribir en /opt/sentinel. dpkg solo pone al día lo que trae el paquete; lo que quedó de una
+  # instalación anterior (el instalador del .tar.gz, cachés de Python de otra versión) o los permisos extendidos (ACL) heredados de la carpeta de
+  # arriba se corrigen aquí. Las cachés se borran: Python las vuelve a crear como root la próxima vez. Nunca se sigue un enlace.
+  if [ -d /opt/sentinel ] && [ ! -L /opt/sentinel ]; then
+    find /opt/sentinel -xdev -name __pycache__ -type d -prune -exec rm -rf {} + || true
+    { chown -R root:root /opt/sentinel && chmod -R go-w /opt/sentinel; } || echo "Aviso: no se pudieron dejar los permisos de /opt/sentinel solo para root." >&2
+    if command -v setfacl >/dev/null 2>&1; then setfacl -R -b /opt/sentinel 2>/dev/null || true; fi
+  fi
+  # --- programa solo de root: fin ---
   # llavero de APT: quien configuró el repositorio con apt/LEEME.txt tiene una copia en /etc/apt/keyrings. Se pone al día con la del paquete
   # (ya verificada al instalar este .deb), para que cuando se cambie de clave los usuarios de APT ya tengan la nueva. Solo si esa copia es un archivo
   # normal (no un enlace) de root: nunca se sigue un enlace ni se crea el archivo si no estaba.
