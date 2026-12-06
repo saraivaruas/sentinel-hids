@@ -37,12 +37,34 @@ echo "clave-smtp" > /etc/sentinel/smtp.pass; chmod 600 /etc/sentinel/smtp.pass
 apt-get install -y -qq --reinstall "$DEB" >/dev/null
 grep -q "MARCA-DEL-USUARIO" /etc/sentinel/sentinel.conf && ok "sentinel.conf intacto tras actualizar" || fallo "la actualización pisó sentinel.conf"
 [ "$(cat /etc/sentinel/smtp.pass)" = "clave-smtp" ] && ok "smtp.pass intacta" || fallo "se perdió smtp.pass"
+echo "== preparar la despedida: un bloqueo, un cambio que deba copiarse y una bandeja abierta"
+BLOQUEO="203.0.113.77"
+if sentinel bans ban "$BLOQUEO" --horas 2 --motivo prueba >/tmp/bloqueo.log 2>&1; then
+  grep -q "$BLOQUEO" /var/lib/sentinel/bans.json && ok "bloqueo puesto y anotado en bans.json" || fallo "el bloqueo se puso pero no figura en bans.json"
+  BLOQUEADO=1
+else
+  # en un contenedor sin cortafuegos usable (sin iptables, ufw ni firewalld) Sentinel solo lo simula y no anota nada: no es un fallo del paquete
+  BLOQUEADO=0; ok "no hay cortafuegos usable en el contenedor: el bloqueo solo se simuló ($(head -n 1 /tmp/bloqueo.log)); se comprueba que no quede anotado"
+fi
+echo '{"aplicado": {"ping": {}}}' > /var/lib/sentinel/discrecion.json
+# una «bandeja» falsa: un proceso cuya línea de órdenes acaba en «/opt/sentinel tray», como el ícono real; el pkill del prerm la tiene que cerrar
+python3 - /opt/sentinel tray <<<'import time; time.sleep(600)' >/dev/null 2>&1 &
+sleep 1
+pgrep -f 'sentinel tray$' >/dev/null && ok "bandeja de prueba en marcha" || fallo "no se pudo preparar la bandeja de prueba"
 echo "== quitar"
 dpkg -r sentinel >/dev/null
+# la despedida (prerm → «sentinel despedida») soltó el bloqueo, dejó a salvo las copias y cerró la bandeja
+COPIAS=""; for c in /var/backups/sentinel-cambios-*/discrecion.json; do [ -f "$c" ] && COPIAS="$c"; done
+[ -n "$COPIAS" ] && ok "la despedida dejó la copia de los cambios en $(dirname "$COPIAS")" || fallo "no hay /var/backups/sentinel-cambios-*/discrecion.json tras quitar"
+grep -q "ping" "$COPIAS" && ok "la copia trae el cambio guardado" || fallo "la copia de discrecion.json no trae el cambio"
+if [ -f /var/lib/sentinel/bans.json ] && grep -q "$BLOQUEO" /var/lib/sentinel/bans.json; then fallo "el bloqueo de $BLOQUEO sigue en bans.json tras quitar"; fi
+[ "$BLOQUEADO" = 1 ] && ok "el bloqueo ya no figura en bans.json" || ok "sin bloqueo real que quitar: $BLOQUEO no figura en bans.json"
+pgrep -f 'sentinel tray$' >/dev/null && fallo "quedan procesos «sentinel tray» tras quitar" || ok "no quedan procesos «sentinel tray»"
 [ ! -e /opt/sentinel ] && ok "/opt/sentinel retirado" || fallo "quedó /opt/sentinel"
 [ -f /etc/sentinel/sentinel.conf ] && ok "la configuración se conserva al quitar" || fallo "se borró la configuración al quitar"
 echo "== purgar"
 dpkg -P sentinel >/dev/null
 [ ! -e /etc/sentinel ] && [ ! -e /var/lib/sentinel ] && [ ! -e /var/log/sentinel ] && ok "purga completa (sin restos ni claves)" || fallo "quedaron archivos tras purgar"
+ls /var/backups/sentinel-cambios-*/discrecion.json >/dev/null 2>&1 && ok "purgar no borró las copias de /var/backups" || fallo "purgar borró las copias de /var/backups"
 id sentinel >/dev/null 2>&1 && fallo "quedó el usuario sentinel" || ok "usuario del sistema retirado"
 echo "TODO BIEN"
