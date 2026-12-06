@@ -37,6 +37,22 @@ jobs:
           SENTINEL_EXIGIR_GPG: "1"
         run: cd tests && python -W ignore -m unittest discover -s . -v
 
+  fedora:
+    # GitHub no tiene máquinas con Fedora: la suite corre en un contenedor con el Python de la distribución y, como en Ubuntu, con un usuario normal
+    name: Python de Fedora (fedora:latest)
+    runs-on: ubuntu-24.04
+    container: fedora:latest
+    steps:
+      - name: Dependencias del sistema
+        run: dnf install -y -q --setopt=install_weak_deps=False git python3 gnupg2 procps-ng iproute inotify-tools findutils util-linux which diffutils file tar gzip shadow-utils
+      - uses: actions/checkout@v7
+      - name: Pruebas (con un usuario normal, no como root)
+        run: |
+          useradd -m prueba
+          chown -R prueba "$GITHUB_WORKSPACE"
+          python3 --version
+          su prueba -c 'cd tests && SENTINEL_EXIGIR_GPG=1 python3 -W ignore -m unittest discover -s . -v'
+
   macos:
     name: Python ${{ matrix.python }} en macOS (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

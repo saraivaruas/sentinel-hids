@@ -29,6 +29,18 @@ class SistemasDeLaCITests(unittest.TestCase):
         for v in ("3.13", "3.14"):
             self.assertIn(f'python: "{v}"', t)
 
+    def test_fedora_con_su_python_y_un_usuario_normal(self):
+        t = trabajo("fedora")
+        self.assertIn("container: fedora:latest", t)
+        self.assertIn("dnf install", t)
+        self.assertNotIn("continue-on-error", t)
+        self.assertIn("SENTINEL_EXIGIR_GPG=1", t)
+        self.assertIn("su prueba -c", t)                  # no como root: como en Ubuntu, las pruebas no deben correr con permisos de administrador
+        self.assertIn("unittest discover", t)
+        # las dependencias se instalan antes de bajar el código (sin git, actions/checkout no deja un repositorio y hay pruebas que lo usan)
+        self.assertLess(t.index("dnf install"), t.index("actions/checkout"))
+        self.assertIn(" git ", t[t.index("dnf install"):t.index("actions/checkout")])
+
     def test_el_yaml_es_valido(self):
         try:
             import yaml
