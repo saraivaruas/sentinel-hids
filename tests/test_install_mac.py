@@ -116,5 +116,38 @@ class InstalarMacTests(unittest.TestCase):
         self.assertNotIn("runtime", s); self.assertIn("precompilar", s)
 
 
+class DesinstalarMacPermisoTests(unittest.TestCase):
+    def setUp(self):
+        with open(os.path.join(ROOT, "uninstall-mac.sh"), encoding="utf-8") as f:
+            self.s = f.read()
+
+    def test_solo_resetea_el_permiso_de_sentinel(self):
+        resets = [ln for ln in self.s.splitlines() if "tccutil" in ln and not ln.lstrip().startswith("#")]
+        self.assertEqual(len(resets), 1)
+        self.assertIn("tccutil reset SystemPolicyAllFiles io.github.saraivaruas.sentinel ", resets[0])
+        self.assertNotIn("org.python", self.s)
+        with open(os.path.join(ROOT, "packaging", "macos", "Info.plist"), "rb") as f:
+            self.assertEqual(plistlib.load(f)["CFBundleIdentifier"], "io.github.saraivaruas.sentinel")      # el identificador del reset es el de Sentinel.app
+
+    def test_lee_el_python_antes_de_borrar_el_programa(self):
+        self.assertLess(self.s.index('PY_ANOTADO="$(head'), self.s.index('rm -rf "$DEST"'))
+        self.assertLess(self.s.index('rm -rf "$DEST"'), self.s.index("tccutil reset"))
+        self.assertEqual(subprocess.run(["bash", "-n", os.path.join(ROOT, "uninstall-mac.sh")]).returncode, 0)
+
+    def mensaje(self, anotado):
+        tramo = self.s[self.s.index("echo\necho \"Falta un paso"):]
+        r = subprocess.run(["bash", "-c", f'DEST=/opt/sentinel; PY_ANOTADO="{anotado}"\n' + tramo], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def test_explica_que_quitar_a_mano(self):
+        propio = self.mensaje("/opt/sentinel/runtime/bin/python3")
+        self.assertIn("Acceso total al disco", propio); self.assertIn("«−»", propio); self.assertIn("ya apunta a un programa borrado", propio)
+        sistema = self.mensaje("/usr/bin/python3")
+        self.assertIn("/usr/bin/python3", sistema); self.assertIn("salvo que lo uses para otra cosa", sistema); self.assertNotIn("borrado", sistema)
+        general = self.mensaje("")
+        self.assertIn("Acceso total al disco", general); self.assertNotIn("Era ", general)
+
+
 if __name__ == "__main__":
     unittest.main()
