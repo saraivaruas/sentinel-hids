@@ -26,7 +26,7 @@ Revisión completa del código en cuatro frentes: motor de detección, panel y l
 | A.8 | ✅ | Publicación desde la etiqueta | Tarball con `git archive` desde lo versionado y un único `.deb` por versión: el repositorio APT usa el de la Release, con `tools/publicar-apt.sh`. Estrenado en la 2.12.6. |
 | A.9 | ✅ | Publicar 2.12.6 | Publicada el 2026-12-05, con A.1–A.8 y los arreglos de falsas alarmas. Antes se probó en un equipo real la actualización desde la 2.12.5, tal como la hace la actualización automática. |
 
-### Fase B: detección más completa (Linux y macOS)
+### Fase B: detección más completa (Linux y macOS) (versión 2.12.7)
 
 | N.º | Estado | Pieza | Detalle |
 |---|---|---|---|
@@ -42,7 +42,7 @@ Revisión completa del código en cuatro frentes: motor de detección, panel y l
 | B.10 | 🟡 | Captura y registros web | Fragmentos e IPv6 con cabeceras de extensión, escaneos repartidos en una /64, registros detrás de un proxy (`X-Forwarded-For` de proxies conocidos) y formato `vhost_combined`; tope de memoria por IP. Hecho y probado con simulaciones; falta verlo con tráfico real (`nmap -f`, IPv6) y detrás de un proxy real. Bloquear la /64 entera queda pendiente: hoy se bloquean las direcciones vistas. |
 | B.11 | 🟡 | Robustez del bucle principal | Ningún error de un paso (disco lleno, por ejemplo) detiene el monitor; cursor del journal entre reinicios. Hecho y probado con simulaciones y con el journalctl real; falta verlo en una actualización real del paquete. |
 
-### Fase C: instalación y actualización confiables
+### Fase C: instalación y actualización confiables (versión 2.12.8)
 
 | N.º | Estado | Pieza | Detalle |
 |---|---|---|---|
@@ -57,7 +57,7 @@ Revisión completa del código en cuatro frentes: motor de detección, panel y l
 | C.9 | 🟡 | Desinstalar del todo | Autoarranque de la bandeja y polkit en Linux; gancho de desinstalación en el Snap; pf y permisos en macOS. Hecho: `uninstall.sh` borra el autoarranque de la bandeja y la política de polkit, y al desinstalar (también con `apt remove`) se cierran los íconos de la bandeja; quitar el snap quita los bloqueos y guarda las copias con un gancho `remove` (con PIN, `sentinel-hids pin verificar` antes; si no, solo las copias) que nunca hace fallar la desinstalación; en macOS se sueltan las referencias que Sentinel tomó de pf (`pfctl -X`, solo las del arranque actual) y se borra el permiso «Acceso total al disco» de Sentinel.app, explicando cómo quitar a mano el del Python. Probado con simulaciones; la CI quitará el snap de verdad (falta ver su primera corrida) y falta probarlo en un Mac real. |
 | C.10 | 🟡 | Topes de tiempo en las revisiones programadas | Y revisar el latido del monitor antes que el resto. Hecho: la revisión periódica mira el latido antes de cargar nada más y avisa también si falta o está dañado durante 10 minutos; la revisión, el informe y el informe del equipo llevan un tope propio (20, 20 y 12 min) que avisa y las cierra, antes que el corte silencioso de systemd y también en macOS, donde launchd no tiene tope; el snap revisa el latido cada 30 minutos (tarea `revision`) y sus tareas llevan `start-timeout`. La actualización y el cambio de MAC/IP no llevan tope propio (cortarlas a la mitad sería peor). Probado con simulaciones; falta ver el snap armado en la CI y un Mac real. |
 
-### Fase D: pruebas automáticas que cubran lo importante
+### Fase D: pruebas automáticas que cubran lo importante (versión 2.12.8)
 
 | N.º | Estado | Pieza | Detalle |
 |---|---|---|---|

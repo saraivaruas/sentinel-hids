@@ -4,6 +4,18 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+## [2.12.8] - 2026-12-05
+
+Tercera parte del plan de corrección que salió de la revisión completa del 2026-12-05. Trae la fase C, instalación y actualización confiables, y la fase D, que lleva a la integración continua las pruebas de lo importante: actualizar desde la versión publicada, la firma real, la desinstalación y más sistemas. Está firmada con la misma clave que la 2.12.7. Se recomienda actualizar.
+
+**Al actualizar:**
+- Un equipo con la 2.12.6 o la 2.12.7 la acepta sin hacer nada, porque ya conoce la clave con que está firmada. Si usas el repositorio APT, tampoco tienes que hacer nada.
+- Un equipo con la 2.12.5 o anterior que se actualiza solo, sin el repositorio APT, no conoce esa clave y no la instalará: reinstálalo una vez con el `.deb` o con el instalador del `.tar.gz`.
+- Esta actualización todavía la hace el actualizador de la versión que tienes. Las mejoras del actualizador rigen desde la actualización siguiente: la prueba antes de instalar, la vuelta atrás si la versión nueva no arranca, la comprobación de una clave nueva y el uso de la misma forma de instalación.
+- Si instalaste con el `.tar.gz` en Debian o Ubuntu, el actualizador de la 2.12.7 pone encima el paquete `.deb`. Después, `sentinel doctor` te dice si quedaron restos de la instalación anterior, y `sudo sentinel doctor --reparar` los quita.
+- Si tenías los señuelos encendidos con puertos propios en `[honeypot]`, ejecuta una vez `sudo sentinel senuelos activar` para que se apliquen. Hasta ahora el servicio usaba siempre los de fábrica.
+- En macOS se actualiza con el botón «Actualizar» del panel o con `sudo sentinel update --instalar`.
+
 ### Agregado
 - En macOS, la CI corre las pruebas también con el Python que va dentro del instalador .pkg, que es con el que funciona Sentinel en un Mac. Lo hace en Apple Silicon y en Intel, y antes de usarlo comprueba que su huella coincide con la anotada en `packaging/macos/python-runtime.txt`.
 - La CI corre todas las pruebas también en Fedora, con el Python de la distribución. Como GitHub no tiene máquinas con Fedora, se usa un contenedor, y las pruebas corren con un usuario normal, igual que en Ubuntu.
