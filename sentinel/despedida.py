@@ -9,7 +9,7 @@ import os
 import shutil
 import time
 
-from . import core
+from . import core, plataforma
 
 # (qué es, archivos o carpetas del estado de Sentinel, orden que lo deshace)
 CAMBIOS = (("endurecimiento", ("endurecer/*/manifiesto.json",), "endurecer", "sentinel endurecer revertir"),
@@ -56,4 +56,8 @@ def despedir(banner) -> list[str]:
     activos = list(banner.bans)
     for ip in activos:
         banner.unban(ip, "desinstalación")
-    return ([f"Se quitaron {len(activos)} bloqueo(s) de Sentinel."] if activos else []) + guardar_copias()
+    lineas = [f"Se quitaron {len(activos)} bloqueo(s) de Sentinel."] if activos else []
+    if plataforma.ES_MAC:       # con los bloqueos ya quitados, se suelta la referencia que Sentinel le pidió a pf («pfctl -E»)
+        from . import pf
+        lineas += pf.soltar(core.run, core.state_dir())
+    return lineas + guardar_copias()
