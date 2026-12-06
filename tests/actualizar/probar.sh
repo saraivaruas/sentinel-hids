@@ -44,6 +44,19 @@ esperar_monitor() {
 }
 # --- latido: fin ---
 
+# El código de /opt/sentinel lo ejecuta root: solo root puede poder escribir en él (dueño root:root, sin escritura para el grupo ni para otros,
+# sin permisos extendidos). Imprime lo que no cumple; los enlaces no cuentan (su modo siempre es 777 y no se usa).
+ajenos_en_el_programa() {
+  find /opt/sentinel -xdev ! -type l \( ! -user root -o ! -group root -o -perm /022 \) -printf '%M %u:%g %p\n' 2>/dev/null | head -n 20 || true
+  if command -v getfacl >/dev/null 2>&1; then getfacl -R -s -p /opt/sentinel 2>/dev/null | sed -n 's/^# file: /con permisos extendidos (ACL): /p' | head -n 20 || true; fi
+}
+# Para el diagnóstico: los permisos de /opt/sentinel y de las carpetas de arriba
+mostrar_permisos() {
+  local r
+  for r in / /opt /opt/sentinel /opt/sentinel/sentinel /opt/sentinel/sentinel/__pycache__; do [ -e "$r" ] && stat -c '%A %U:%G %n' "$r"; done
+  command -v getfacl >/dev/null 2>&1 && getfacl -p /opt /opt/sentinel 2>/dev/null | grep -v '^$' || true
+}
+
 DESDE="${1:-}"
 case "$DESDE" in
   deb|tarball) ;;
@@ -116,6 +129,11 @@ if [ "$BLOQUEO" = 1 ]; then sentinel bans | grep -q "203.0.113.77" && ok "el blo
 HUELLA_ANTES=""
 if [ -f "${ESTADO}/fim_baseline.json" ]; then HUELLA_ANTES="$(sha256sum "${ESTADO}/fim_baseline.json" | cut -d' ' -f1)"; ok "huella de la referencia de integridad guardada"; else aviso "todavía no hay fim_baseline.json"; fi
 
+echo "   -- justo antes de actualizar: permisos del programa con la versión anterior (solo informa)"
+mostrar_permisos | sangrar
+AJENOS_ANTES="$(ajenos_en_el_programa)"
+if [ -z "$AJENOS_ANTES" ]; then ok "con la ${ANTERIOR}, solo root puede escribir en /opt/sentinel"; else aviso "con la ${ANTERIOR}, en /opt/sentinel puede escribir alguien más que root:"; printf '%s\n' "$AJENOS_ANTES" | sangrar; fi
+
 paso "4. actualizar al .deb nuevo (${NUEVA}) como lo hace el actualizador de la 2.12.7"
 apt-get install -y -o Dpkg::Options::=--force-confold "$DEB_NUEVO" >/tmp/actualizar.log 2>&1 && ok "apt-get install del .deb nuevo" || { cat /tmp/actualizar.log; fallo "la actualización falló"; }
 
@@ -151,10 +169,19 @@ else
   ok "no hay /usr/local/bin/sentinel (solo /usr/bin/sentinel)"
 fi
 
+echo "   -- el programa solo lo puede cambiar root"
+AJENOS="$(ajenos_en_el_programa)"
+[ -z "$AJENOS" ] && ok "solo root puede escribir en /opt/sentinel" || { printf '%s\n' "$AJENOS" | sangrar; mostrar_permisos | sangrar; fallo "en /opt/sentinel puede escribir alguien más que root (su código lo ejecuta root)"; }
+
 echo "   -- integridad: el .deb nuevo acepta solo sus archivos (C.5)"
 sentinel scan --json >/tmp/scan.json 2>/tmp/scan.err || true
 PROPIOS="$(python3 -I "${AQUI}/elegir.py" propios </tmp/scan.json)" || { cat /tmp/scan.err; head -c 600 /tmp/scan.json; fallo "no se pudo leer la salida de sentinel scan --json"; }
-[ -z "$PROPIOS" ] && ok "sentinel scan no informa cambios en rutas de Sentinel" || { printf '%s\n' "$PROPIOS" | sangrar; fallo "sentinel scan informa cambios de integridad en archivos de Sentinel"; }
+if [ -n "$PROPIOS" ]; then
+  printf '%s\n' "$PROPIOS" | sangrar
+  printf '%s\n' "$PROPIOS" | while IFS= read -r r; do stat -c '%A %U:%G %y %n' "$r" "$(dirname "$r")" 2>/dev/null || true; done | sangrar
+  fallo "sentinel scan informa cambios de integridad en archivos de Sentinel"
+fi
+ok "sentinel scan no informa cambios en rutas de Sentinel"
 
 paso "RESUMEN"
 echo "  ${DESDE} ${ANTERIOR} → .deb ${NUEVA}: ${N_OK} comprobaciones bien (monitor, señuelos, temporizadores, clave, configuración, bloqueo, integridad)"

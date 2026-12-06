@@ -4,6 +4,7 @@ La CI encontró el caso: tras pasar de una instalación con el .tar.gz al .deb, 
 (/opt/sentinel/sentinel/__pycache__/toast.cpython-312.pyc). El postinst ahora borra las cachés que quedaron, deja todo de root:root sin
 escritura para el grupo ni para otros y quita los permisos extendidos (ACL). Aquí se prueba ese bloque con sustitutos de chown, chmod y setfacl."""
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -74,6 +75,15 @@ class ProgramaSoloRootTests(unittest.TestCase):
         prog, ordenes = self.correr(preparar)
         self.assertTrue(os.path.isdir(os.path.join(os.path.realpath(prog), "__pycache__")))
         self.assertEqual(ordenes, "")
+
+    def test_la_prueba_de_la_ci_exige_que_solo_root_escriba(self):
+        with open(os.path.join(ROOT, "tests", "actualizar", "probar.sh"), encoding="utf-8") as f:
+            t = f.read()
+        self.assertIn(r"find /opt/sentinel -xdev ! -type l \( ! -user root -o ! -group root -o -perm /022 \)", t)
+        despues = t[t.index('paso "5. comprobar el resultado"'):]
+        self.assertIn('fallo "en /opt/sentinel puede escribir alguien más que root', despues)
+        self.assertLess(despues.index("ajenos_en_el_programa"), despues.index("sentinel scan --json"))
+        self.assertTrue(re.search(r"getfacl -R -s -p /opt/sentinel", t))
 
 
 if __name__ == "__main__":
