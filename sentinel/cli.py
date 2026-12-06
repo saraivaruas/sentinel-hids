@@ -228,7 +228,11 @@ def cmd_despedida(a) -> int:
         print("Necesita administrador.", file=sys.stderr); return 1
     from . import despedida
     try:
-        lineas = despedida.despedir(build()[3])
+        if getattr(a, "solo_copias", False):
+            # solo copia lo necesario para deshacer los cambios: no quita bloqueos ni toca la protección (por eso no pide PIN y lo puede usar el gancho de desinstalación del snap)
+            lineas = despedida.guardar_copias() + ["Los bloqueos de Sentinel siguen puestos: para quitarlos hay que ejecutar  sudo sentinel despedida  (con PIN, si lo hay) antes de desinstalar."]
+        else:
+            lineas = despedida.despedir(build()[3])
     except OSError as err:
         print(f"No pude dejar a salvo las copias: {err}", file=sys.stderr); return 1
     print("\n".join(lineas))
@@ -958,7 +962,9 @@ def _senuelos_mac(a) -> int:
 def _protected(a) -> bool:
     """¿Este comando debilita o cambia la protección? Entonces exige el PIN (si hay uno)."""
     n = a.fn.__name__
-    if n in ("cmd_allow", "cmd_config", "cmd_baseline", "cmd_detener", "cmd_aprender", "cmd_resolver", "cmd_despedida"):
+    if n == "cmd_despedida":
+        return not getattr(a, "solo_copias", False)        # «--solo-copias» solo guarda copias: no quita bloqueos ni cambia la protección, así que no pide PIN
+    if n in ("cmd_allow", "cmd_config", "cmd_baseline", "cmd_detener", "cmd_aprender", "cmd_resolver"):
         return True
     if (n == "cmd_trabajo" and a.accion == "iniciar") or (n == "cmd_excepciones" and a.accion == "claude") or (n == "cmd_historial" and a.accion == "borrar"):
         return True
@@ -1231,7 +1237,7 @@ def main(argv=None) -> int:
     s.add_argument("--json", action="store_true"); s.add_argument("--quiet", action="store_true", help="sin notificaciones"); s.add_argument("--watchdog", action="store_true", help="avisa si el monitor dejó de latir"); s.set_defaults(fn=cmd_scan)
     s = sub.add_parser("baseline", help="crea o actualiza la referencia de integridad"); s.add_argument("action", choices=["init", "accept", "host", "paquete"]); s.add_argument("paths", nargs="*"); s.add_argument("--manifiesto", metavar="RUTA", help="con «paquete»: manifiesto del .deb (por omisión /usr/share/sentinel/paquete.json)"); s.add_argument("--solo", nargs="+", metavar="RUTA", help="con «accept»: acepta exactamente esas rutas, sin lo que haya dentro de las carpetas"); s.add_argument("--usb", action="append", help="con «host»: acepta solo este dispositivo USB (usa --usb=NOMBRE)"); s.add_argument("--modulo", action="append", help="con «host»: acepta solo este módulo del kernel (usa --modulo=NOMBRE)"); s.set_defaults(fn=cmd_baseline)
     s = sub.add_parser("events", help="muestra eventos"); s.add_argument("-n", type=int, default=30); s.add_argument("--horas", type=int, default=24); s.add_argument("--min", default="info", choices=list(core.SEV)); s.set_defaults(fn=cmd_events)
-    s = sub.add_parser("despedida", help="lo usan los desinstaladores: quita los bloqueos y guarda las copias para deshacer los cambios"); s.set_defaults(fn=cmd_despedida)
+    s = sub.add_parser("despedida", help="lo usan los desinstaladores: quita los bloqueos y guarda las copias para deshacer los cambios"); s.add_argument("--solo-copias", action="store_true", help="solo guarda las copias (sin quitar bloqueos ni pedir PIN); lo usa el gancho de desinstalación del snap"); s.set_defaults(fn=cmd_despedida)
     s = sub.add_parser("bans", help="lista, agrega o quita bloqueos"); s.add_argument("action", nargs="?", default="list", choices=["list", "ban", "unban"]); s.add_argument("ip", nargs="?"); s.add_argument("--horas", type=int, default=24); s.add_argument("--motivo", default=""); s.set_defaults(fn=cmd_bans)
     s = sub.add_parser("attackers", help="lista los atacantes registrados con su riesgo"); s.add_argument("--q", default=""); s.add_argument("-n", type=int, default=30); s.set_defaults(fn=cmd_attackers)
     s = sub.add_parser("attacker", help="expediente de una IP, explicado de forma sencilla"); s.add_argument("ip"); s.add_argument("--tecnico", action="store_true", help="datos sin explicaciones"); s.set_defaults(fn=cmd_attacker)

@@ -85,6 +85,13 @@ jobs:
           sentinel-hids --help >/dev/null
           sentinel-hids requisitos --json | python3 -c "import json,sys; assert json.load(sys.stdin)['requisitos']"
           sentinel-hids endurecer plan --json | python3 -c "import json,sys; assert json.load(sys.stdin)"
+      - name: Quitar el snap (gancho remove)
+        run: |
+          # un cambio falso que deba copiarse al desinstalar
+          sudo sh -c 'echo "{\"aplicado\": {\"ping\": {}}}" > /var/lib/sentinel/discrecion.json'
+          sudo snap remove sentinel-hids
+          sudo sh -c "ls /var/backups/sentinel-cambios-*/discrecion.json"      # las copias van en una carpeta 0700: solo root la ve
+          if snap list sentinel-hids 2>/dev/null; then echo "el snap sigue instalado"; exit 1; fi
       - uses: actions/upload-artifact@v7
         with:
           name: sentinel-snap-${{ matrix.arch }}
@@ -113,6 +120,8 @@ jobs:
           sudo snap install --dangerous --devmode "${{ steps.build.outputs.snap }}"
           sentinel-hids --help >/dev/null
           sentinel-hids requisitos --json | python3 -c "import json,sys; assert json.load(sys.stdin)['requisitos']"
+      - name: Quitar el snap (gancho remove)
+        run: sudo snap remove sentinel-hids
       - uses: actions/upload-artifact@v7
         with:
           name: sentinel-snap-beta-${{ matrix.arch }}

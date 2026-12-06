@@ -1,0 +1,10 @@
+#!/bin/sh
+# Al quitar el snap (snap remove): quita los bloqueos de IP y deja a salvo las copias para deshacer los cambios, igual que los demás desinstaladores.
+# Aquí no hay terminal y la desinstalación del snap no se puede impedir, así que este gancho NUNCA debe hacerla fallar:
+#  1. Intenta la despedida completa (quita bloqueos y guarda copias). Si hay PIN y no se demostró antes (sudo sentinel-hids pin verificar, que vale 5 minutos),
+#     se pide en una ventana de la sesión de escritorio si la hay (como mucho 2 minutos); sin PIN correcto, falla.
+#  2. Si falló, guarda al menos las copias (--solo-copias no pide PIN ni quita bloqueos: los bloqueos quedan puestos).
+#  3. Retira el permiso temporal del PIN, si lo hubo.
+"$SNAP/bin/sentinel-snap" despedida || "$SNAP/bin/sentinel-snap" despedida --solo-copias || true
+"$SNAP/bin/sentinel-snap" pin revocar >/dev/null 2>&1 || true
+exit 0
