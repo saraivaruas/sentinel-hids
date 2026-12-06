@@ -66,7 +66,7 @@ Revisión completa del código en cuatro frentes: motor de detección, panel y l
 | D.3 | 🟡 | Firma real en la CI | Verificar un `SHA256SUMS.asc` de prueba con `gpg` y con el verificador propio. Hecho: un trabajo de la CI baja la firma de la última publicación y la verifica con `gpg` y con el verificador propio por separado; los dos deben aceptarla y rechazar el archivo alterado. Además, las pruebas de firma ya no se saltan en la CI si falta `gpg`: fallan. Falta ver la primera corrida en la CI. |
 | D.4 | ⬜ | Más sistemas | Python 3.13 y 3.14; Fedora; macOS sin «continuar aunque falle» y con el Python incluido. |
 | D.5 | ⬜ | Exigir el flujo de paquetes para fusionar a `main` | |
-| D.6 | ⬜ | Pruebas de `despedida` | |
+| D.6 | 🟡 | Pruebas de `despedida` | Hecho: la prueba del .deb en la CI (Debian 12, Ubuntu 22.04 y 24.04) pone un bloqueo, un cambio que deshacer y un ícono de bandeja falso; al quitar el paquete comprueba las copias en `/var/backups`, que el bloqueo ya no figura y que no queda la bandeja, y al purgar, que las copias siguen. En el contenedor no hay cortafuegos, así que el bloqueo solo se simula. Falta ver la primera corrida en la CI. |
 
 ### Fase E: macOS a la par
 
