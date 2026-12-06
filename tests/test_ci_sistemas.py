@@ -41,6 +41,12 @@ class SistemasDeLaCITests(unittest.TestCase):
         self.assertLess(t.index("dnf install"), t.index("actions/checkout"))
         self.assertIn(" git ", t[t.index("dnf install"):t.index("actions/checkout")])
 
+    def test_macos_bloquea_como_los_demas(self):
+        # antes era informativo («continue-on-error»): el flujo salía bien aunque fallaran las pruebas en macOS
+        for nombre in ("macos", "shell-mac"):
+            self.assertNotIn("continue-on-error", trabajo(nombre))
+        self.assertIn("os: [macos-26, macos-26-intel, macos-15, macos-15-intel]", trabajo("macos"))
+
     def test_el_yaml_es_valido(self):
         try:
             import yaml

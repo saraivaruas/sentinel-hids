@@ -56,8 +56,7 @@ jobs:
   macos:
     name: Python ${{ matrix.python }} en macOS (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # Informativo mientras se porta Sentinel a macOS: no bloquea el resto de la CI.
-    continue-on-error: true
+    # Ya no es informativo: si falla en macOS, la CI falla.
     strategy:
       fail-fast: false
       matrix:
