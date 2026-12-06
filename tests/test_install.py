@@ -77,7 +77,10 @@ class InstallTests(unittest.TestCase):
         _, out = simular("arch", "python3"); self.assertIn("python", out)
 
     def test_motor_de_bloqueo_por_defecto_segun_la_familia(self):
-        self.assertIn("ufw", simular("ubuntu", "firewall")[1]); self.assertIn("firewalld", simular("fedora", "firewall")[1])
+        self.assertIn("ufw", simular("ubuntu", "firewall")[1])
+        for familia, orden in (("fedora", "dnf install -y iptables"), ("opensuse-leap", "zypper --non-interactive install iptables"), ("arch", "pacman -S --noconfirm --needed iptables-nft")):
+            salida = simular(familia, "firewall")[1]
+            self.assertIn(orden, salida, familia); self.assertNotIn("firewalld", salida.replace("firewalld,", ""), familia)
 
     def test_sin_terminal_y_sin_si_no_se_instala_ningun_paquete(self):
         """El actualizador de la 2.12.7 llama a install.sh sin terminal y sin --si: nadie pidió instalar paquetes del sistema."""

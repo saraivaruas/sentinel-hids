@@ -157,7 +157,7 @@ After installing: `sentinel status`, `sentinel test` (a notification should appe
 | inotify-tools | yes | live file watching |
 | libnotify, polkit | yes | desktop alerts and dashboard actions that ask for your password |
 | logrotate | yes | log rotation |
-| ufw / firewalld / iptables | only if there is no blocking engine | block attackers (installed, **not** enabled) |
+| ufw (Debian/Ubuntu) or iptables (others) | only if there is no blocking engine (firewalld is never installed) | block attackers (installed, **not** enabled) |
 | lynis | yes (where available) | weekly report |
 | CrowdSec | no (optional, [official instructions](https://docs.crowdsec.net/)) | collaborative blocking; if active, Sentinel prefers it |
 

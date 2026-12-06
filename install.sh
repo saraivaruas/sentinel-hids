@@ -52,7 +52,10 @@ paquete() {
     apt:ps|zypper:ps) echo procps;; dnf:ps|pacman:ps) echo procps-ng;;
     *:runuser) echo util-linux;;
     *:logrotate) echo logrotate;;
-    apt:firewall) echo ufw;; dnf:firewall|zypper:firewall) echo firewalld;; pacman:firewall) echo iptables-nft;;
+    # Cortafuegos: Sentinel bloquea con CrowdSec, ufw o iptables, y con firewalld solo si ya lo tenías activo. En Fedora/RHEL y openSUSE se instala
+    # «iptables» y no «firewalld»: un firewalld recién instalado no aporta nada a Sentinel y, al activarse en el siguiente arranque, podría cerrar
+    # puertos de un servidor.
+    apt:firewall) echo ufw;; dnf:firewall|zypper:firewall) echo iptables;; pacman:firewall) echo iptables-nft;;
     *:lynis) echo lynis;;
   esac
 }
@@ -60,7 +63,7 @@ faltan() {   # comandos que no están instalados (SENTINEL_FAKE_MISSING fuerza l
   local c out=""
   if [ -n "${SENTINEL_FAKE_MISSING:-}" ]; then echo "$SENTINEL_FAKE_MISSING"; return; fi
   for c in python3 inotifywait notify-send pkexec ss ps runuser logrotate lynis; do command -v "$c" >/dev/null 2>&1 || out="$out $c"; done
-  # motor de bloqueo: basta con tener alguno (CrowdSec, ufw, firewalld o iptables)
+  # motor de bloqueo: basta con tener alguno (CrowdSec, ufw, firewalld o iptables); el que se instala a falta de todos es ufw o iptables, nunca firewalld
   if ! command -v cscli >/dev/null && ! command -v ufw >/dev/null && ! command -v firewall-cmd >/dev/null && ! command -v iptables >/dev/null; then out="$out firewall"; fi
   echo "$out"
 }
@@ -69,7 +72,7 @@ nombre_de() {   # nombre entendible de cada requisito
     python3) echo "Python 3";; inotifywait) echo "inotify-tools (vigilancia de archivos en vivo)";; notify-send) echo "libnotify (avisos en la pantalla)";;
     pkexec) echo "polkit (pide tu contraseña de administrador desde el panel)";; ss) echo "iproute2 (ver puertos y conexiones)";; ps) echo "procps (lista de procesos)";;
     runuser) echo "util-linux";; logrotate) echo "logrotate (rotar los registros)";; lynis) echo "Lynis (auditoría complementaria)";;
-    firewall) echo "un cortafuegos (ufw, firewalld o iptables)";; *) echo "$1";;
+    firewall) echo "un cortafuegos (ufw o iptables)";; *) echo "$1";;
   esac
 }
 mostrar_requisitos() {   # $1 = lista de lo que falta; marca cada requisito con ✔ (lo tienes) o ✖ (falta)

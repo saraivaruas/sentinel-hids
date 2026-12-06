@@ -215,7 +215,7 @@ Después de instalar: `sentinel status`, `sentinel test` (debería salir una not
 | inotify-tools | sí | vigilancia de archivos en vivo |
 | libnotify, polkit | sí | avisos de escritorio y acciones del panel con clave |
 | logrotate | sí | rotación de registros |
-| ufw / firewalld / iptables | solo si no hay ningún motor de bloqueo | bloquear atacantes (se instala, **no** se activa) |
+| ufw (Debian/Ubuntu) o iptables (el resto) | solo si no hay ningún motor de bloqueo (nunca se instala firewalld) | bloquear atacantes (se instala, **no** se activa) |
 | lynis | sí (donde existe) | informe semanal |
 | CrowdSec | no (opcional, [instrucciones oficiales](https://docs.crowdsec.net/)) | bloqueo colaborativo; si está activo, Sentinel lo prefiere |
 
