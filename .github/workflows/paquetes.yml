@@ -38,6 +38,25 @@ jobs:
       - name: Probar en una distribución limpia
         run: docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/tests/paquete:/t:ro" "${{ matrix.imagen }}" bash /t/probar.sh
 
+  instalador:
+    name: Instalar con install.sh (${{ matrix.imagen }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        # install.sh fuera de Ubuntu y Debian. Leap se deja fuera a propósito: trae Python 3.6 y Sentinel necesita 3.8 o superior.
+        # Rocky 9 no trae EPEL: el instalador debe terminar bien y explicar EPEL. En Debian 12 se borra antes el grupo «adm» (que Debian sí trae).
+        include:
+          - {imagen: "fedora:latest", sin_adm: "0"}
+          - {imagen: "rockylinux:9", sin_adm: "0"}
+          - {imagen: "archlinux:latest", sin_adm: "0"}
+          - {imagen: "opensuse/tumbleweed", sin_adm: "0"}
+          - {imagen: "debian:12", sin_adm: "1"}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Probar install.sh en una distribución limpia
+        run: docker run --rm -e SENTINEL_SIN_ADM="${{ matrix.sin_adm }}" -v "$PWD:/src:ro" "${{ matrix.imagen }}" bash /src/tests/instalador/probar.sh
+
   appstream:
     name: AppStream y lanzador de escritorio
     runs-on: ubuntu-24.04
