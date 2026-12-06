@@ -47,6 +47,20 @@ class SistemasDeLaCITests(unittest.TestCase):
             self.assertNotIn("continue-on-error", trabajo(nombre))
         self.assertIn("os: [macos-26, macos-26-intel, macos-15, macos-15-intel]", trabajo("macos"))
 
+    def test_macos_con_el_python_incluido_en_el_pkg(self):
+        t = trabajo("macos")
+        for os_ in ("macos-15", "macos-15-intel"):         # Apple Silicon (arm64) e Intel (x86_64): los dos Python del .pkg
+            self.assertIn(f"- os: {os_}\n            python: incluido", t)
+        self.assertIn("if: matrix.python != 'incluido'", t)      # setup-python no se usa con el incluido
+        self.assertIn("packaging/macos/python-runtime.txt", t)
+        self.assertIn("shasum -a 256 -c -", t)                     # solo con la huella anotada
+        self.assertLess(t.index("shasum -a 256 -c -"), t.index("GITHUB_PATH"))
+        self.assertIn("python3 -W ignore -m unittest discover", t)
+        # las dos arquitecturas que se bajan están anotadas en python-runtime.txt
+        with open(os.path.join(ROOT, "packaging", "macos", "python-runtime.txt"), encoding="utf-8") as f:
+            arqs = {ln.split()[0] for ln in f if ln.strip() and not ln.startswith("#")}
+        self.assertEqual(arqs, {"arm64", "x86_64"})
+
     def test_el_yaml_es_valido(self):
         try:
             import yaml

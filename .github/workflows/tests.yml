@@ -66,13 +66,30 @@ jobs:
         include:
           - os: macos-26
             python: "3.10"
+          # el Python que va dentro del .pkg (packaging/macos/python-runtime.txt), uno por tipo de procesador: es con el que corre Sentinel en un Mac
+          - os: macos-15
+            python: incluido
+          - os: macos-15-intel
+            python: incluido
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
+        if: matrix.python != 'incluido'
         with:
           python-version: ${{ matrix.python }}
+      - name: Bajar el Python incluido y comprobar su huella
+        if: matrix.python == 'incluido'
+        run: |
+          set -euo pipefail
+          linea="$(grep "^$(uname -m) " packaging/macos/python-runtime.txt)"
+          huella="$(echo "$linea" | awk '{print $2}')"; url="$(echo "$linea" | awk '{print $3}')"
+          curl -fsSL --retry 3 -o "${RUNNER_TEMP}/python.tar.gz" "$url"
+          # el mismo control que hace packaging/macos/build-pkg.sh: si la huella no coincide, no se usa
+          echo "${huella}  ${RUNNER_TEMP}/python.tar.gz" | shasum -a 256 -c -
+          tar -xzf "${RUNNER_TEMP}/python.tar.gz" -C "$RUNNER_TEMP"
+          echo "${RUNNER_TEMP}/python/bin" >> "$GITHUB_PATH"
       - name: Pruebas
-        run: cd tests && python -W ignore -m unittest discover -s . -v
+        run: cd tests && command -v python3 && python3 --version && python3 -W ignore -m unittest discover -s . -v
 
   shell:
     name: Scripts de shell
