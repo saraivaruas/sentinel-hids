@@ -11,7 +11,10 @@ TRABAJO=/tmp/sentinel-prueba
 ok() { echo "  ✔ $*"; }
 fallo() { echo "  ✖ $*" >&2; exit 1; }
 
-ID=""; [ -r /etc/os-release ] && ID="$(. /etc/os-release; echo "${ID:-}")"
+ID=""
+# shellcheck source=/dev/null # /etc/os-release es el del contenedor
+[ -r /etc/os-release ] && ID="$(. /etc/os-release; echo "${ID:-}")"
+# shellcheck source=/dev/null
 echo "== preparar ($(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-desconocida}"))"
 # El código llega montado de solo lectura: se trabaja sobre una copia (y sin .git, para que cuente como instalación desde un tarball)
 rm -rf "$TRABAJO"; mkdir -p "$TRABAJO"; cp -a "$ORIGEN/." "$TRABAJO/"; rm -rf "$TRABAJO/.git" "$TRABAJO/.claude"
@@ -51,6 +54,7 @@ fi
 
 echo "== segunda vez, sin terminal y sin --si: no debe llamar al gestor de paquetes (como el actualizador de la 2.12.7)"
 FALSOS="$(mktemp -d)"; MARCA="$FALSOS/llamado"
+# shellcheck disable=SC2016 # «$0 $*» va escrito tal cual en los gestores falsos: se expande cuando ellos corren
 for g in apt-get apt dnf yum pacman zypper; do printf '#!/bin/sh\necho "$0 $*" >> "%s"\nexit 1\n' "$MARCA" > "$FALSOS/$g"; chmod +x "$FALSOS/$g"; done
 # SENTINEL_FAKE_MISSING hace que «falte» algo: si el instalador instalara paquetes sin que nadie lo pida, llamaría a un gestor falso
 PATH="$FALSOS:$PATH" SENTINEL_FAKE_MISSING="inotifywait" ./install.sh --sin-limpiar </dev/null >/tmp/segunda.log 2>&1 && ok "la segunda ejecución termina con 0" || { cat /tmp/segunda.log; fallo "la segunda ejecución falló"; }

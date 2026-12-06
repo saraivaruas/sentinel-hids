@@ -15,7 +15,7 @@ if ! command -v zenity >/dev/null 2>&1; then
   command -v zenity >/dev/null 2>&1 || { echo "No hay entorno gráfico disponible. Usa:  sudo $AQUI/install.sh"; exec sudo "$AQUI/install.sh" "$@"; }
 fi
 
-zenity --question $TO --title "$TIT" --width=560 --ok-label="Continuar" --cancel-label="Cancelar" --icon-name=security-high --no-markup --text="Sentinel vigila este equipo: detecta intrusiones, cambios en archivos importantes, ataques en vivo y procesos sospechosos, y te avisa con ventanas.
+zenity --question ${TO:+"$TO"} --title "$TIT" --width=560 --ok-label="Continuar" --cancel-label="Cancelar" --icon-name=security-high --no-markup --text="Sentinel vigila este equipo: detecta intrusiones, cambios en archivos importantes, ataques en vivo y procesos sospechosos, y te avisa con ventanas.
 
 Para instalarlo el sistema te pedirá la autorización de administrador (una ventana con tu clave).
 
@@ -25,7 +25,7 @@ Qué hará:
   • Crear la referencia de integridad de los archivos importantes
   • Dejar un acceso «Sentinel» en tu menú de aplicaciones" || exit 0
 
-SEL="$(zenity --list --checklist $TO --title "$TIT" --width=560 --height=330 --text="Elige las opciones y pulsa Aceptar:" --separator="|" --hide-header \
+SEL="$(zenity --list --checklist ${TO:+"$TO"} --title "$TIT" --width=560 --height=330 --text="Elige las opciones y pulsa Aceptar:" --separator="|" --hide-header \
   --column="" --column="Opción" \
   TRUE "Instalar las dependencias que falten" \
   TRUE "Retirar la versión 1 de Sentinel (con copia de respaldo)")" || exit 0
@@ -56,7 +56,7 @@ zenity --info --no-markup --title "$TIT" --width=500 --ok-label="Seguir" --text=
 A continuación verás una ventana de alerta de PRUEBA: así es como Sentinel te avisará cuando detecte algo." >/dev/null 2>&1
 sentinel test >/dev/null 2>&1 &
 sleep 3
-if zenity --question $TO --title "$TIT" --width=460 --ok-label="Abrir panel" --cancel-label="Más tarde" --no-markup --text="¿Quieres abrir el panel de Sentinel ahora?"; then
+if zenity --question ${TO:+"$TO"} --title "$TIT" --width=460 --ok-label="Abrir panel" --cancel-label="Más tarde" --no-markup --text="¿Quieres abrir el panel de Sentinel ahora?"; then
   nohup sentinel ui >/dev/null 2>&1 &
 fi
 exit 0

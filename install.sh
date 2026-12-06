@@ -27,6 +27,7 @@ HAY_SYSTEMD=0; [ -d /run/systemd/system ] && HAY_SYSTEMD=1
 detectar_gestor() {
   local id like
   id="${SENTINEL_FAKE_OS:-}"; like="${SENTINEL_FAKE_LIKE:-}"
+  # shellcheck source=/dev/null # /etc/os-release es del sistema donde se instala, no del proyecto
   if [ -z "$id" ] && [ -r /etc/os-release ]; then . /etc/os-release; id="${ID:-}"; like="${ID_LIKE:-}"; fi
   case " $id $like " in
     *" debian "*|*" ubuntu "*) PM=apt;;
@@ -140,6 +141,7 @@ if [ "$DEPS" = 0 ]; then echo "  omitido (--sin-dependencias)"; else
     if [ "$SIN_RESPUESTA" = 1 ]; then echo "  No se instalará ningún paquete: no hay terminal para preguntarte y no pasaste --si."; else echo "  no se instalarán las dependencias"; fi
     echo "  faltan:$FALTA"
     PAQS=""; for c in $FALTA; do p="$(paquete "$c")"; [ -n "$p" ] && PAQS="$PAQS $p"; done
+    # shellcheck disable=SC2086 # $PAQS se separa en palabras a propósito: es la lista de paquetes, uno por línea para ordenarla
     PAQS="$(echo $PAQS | tr ' ' '\n' | sort -u | tr '\n' ' ')"
     echo "  Para instalarlos después:  sudo ./install.sh --si"
     if [ -n "$PM" ] && [ -n "${PAQS// /}" ]; then echo "  o con tu gestor de paquetes:  sudo $(orden_instalar "$PAQS")"; fi
@@ -148,6 +150,7 @@ if [ "$DEPS" = 0 ]; then echo "  omitido (--sin-dependencias)"; else
   fi
   if [ -z "${FALTA// /}" ]; then [ "$INSTALAR" = 0 ] || echo "  todo está instalado"; else
     PAQS=""; for c in $FALTA; do p="$(paquete "$c")"; [ -n "$p" ] && PAQS="$PAQS $p"; done
+    # shellcheck disable=SC2086 # $PAQS se separa en palabras a propósito: es la lista de paquetes, uno por línea para ordenarla
     PAQS="$(echo $PAQS | tr ' ' '\n' | sort -u | tr '\n' ' ')"
     echo "  faltan:$FALTA"
     if [ -z "$PM" ]; then echo "  No reconozco el gestor de paquetes de esta distribución: instala a mano el equivalente de:$FALTA"

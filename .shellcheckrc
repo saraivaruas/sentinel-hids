@@ -1,0 +1,4 @@
+# shellcheck para todo el proyecto: la CI falla con cualquier aviso (tests/test_shellcheck.py).
+# SC2015 («A && B || C» no es un si-entonces-si-no): aquí se usa a propósito, casi siempre como «A && B || true» para ignorar
+# un error sin que «set -e» corte el script, o como «comprobar && ok … || fallo …» en las pruebas, donde B no puede fallar.
+disable=SC2015

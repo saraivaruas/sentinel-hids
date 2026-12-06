@@ -150,6 +150,7 @@ comprobar "es Python 3.12" sh -c "$PROPIO --version | grep -q ' 3\.12'"
 comprobar "ese Python se conecta por https" "$PROPIO" -I -c 'import urllib.error, urllib.request
 try: urllib.request.urlopen("https://api.github.com", timeout=30)
 except urllib.error.HTTPError: pass'
+# shellcheck disable=SC2016 # el código entre comillas simples lo ejecuta «sh -c»: se expande allí
 comprobar "el icono viene compilado para los dos procesadores" sh -c 'a="$(lipo -archs /opt/sentinel/bin/sentinel-barra)"; echo "$a" | grep -q arm64 && echo "$a" | grep -q x86_64'
 comprobar "el icono queda en la barra" esperar 30 pgrep -u "$SUDO_USER" -f /opt/sentinel/bin/sentinel-barra
 sudo -u "$SUDO_USER" /opt/sentinel/bin/sentinel-barra --una-vez

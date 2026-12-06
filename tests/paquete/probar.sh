@@ -3,11 +3,12 @@
 # instalar con sus dependencias → comprobar → actualizar sin perder la configuración → quitar → purgar.
 # Uso:  docker run --rm -v "$PWD/dist:/dist:ro" -v "$PWD/tests/paquete:/t:ro" debian:12 bash /t/probar.sh
 set -euo pipefail
-DEB="$(ls /dist/sentinel_*_all.deb | tail -1)"
+DEB=""; for d in /dist/sentinel_*_all.deb; do DEB="$d"; done      # el último por orden alfabético, como hacía «ls | tail -1»
 ok() { echo "  ✔ $*"; }
 fallo() { echo "  ✖ $*" >&2; exit 1; }
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
+# shellcheck source=/dev/null # /etc/os-release es el del contenedor
 echo "== instalar ($(. /etc/os-release; echo "$PRETTY_NAME"))"
 apt-get install -y -qq --no-install-recommends "$DEB" >/dev/null
 sentinel --help >/dev/null && ok "el comando sentinel funciona"
@@ -28,7 +29,7 @@ su -s /bin/sh sentinel -c 'echo prueba >> /var/log/sentinel/decoy/prueba' && rm 
 su -s /bin/sh sentinel -c 'ls /var/log/sentinel' >/dev/null 2>&1 && fallo "el usuario de los señuelos puede listar los registros" || ok "los señuelos no pueden listar los registros"
 if command -v logrotate >/dev/null; then
   echo x > /var/log/sentinel/decoy/honeypot.jsonl; chown sentinel:sentinel /var/log/sentinel/decoy/honeypot.jsonl
-  logrotate -f -s /tmp/rotado /etc/logrotate.d/sentinel && [ -e /var/log/sentinel/decoy/honeypot.jsonl.1.gz -o -e /var/log/sentinel/decoy/honeypot.jsonl.1 ] && ok "el registro de los señuelos se rota" || fallo "no se rota el registro de los señuelos"
+  logrotate -f -s /tmp/rotado /etc/logrotate.d/sentinel && { [ -e /var/log/sentinel/decoy/honeypot.jsonl.1.gz ] || [ -e /var/log/sentinel/decoy/honeypot.jsonl.1 ]; } && ok "el registro de los señuelos se rota" || fallo "no se rota el registro de los señuelos"
 fi
 echo "== actualizar sin perder la configuración"
 echo "# MARCA-DEL-USUARIO" >> /etc/sentinel/sentinel.conf
