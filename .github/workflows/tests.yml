@@ -18,6 +18,12 @@ jobs:
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04]
         python: ["3.8", "3.10", "3.12"]
+        # las versiones más nuevas de Python, en el Ubuntu más nuevo
+        include:
+          - os: ubuntu-24.04
+            python: "3.13"
+          - os: ubuntu-24.04
+            python: "3.14"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
