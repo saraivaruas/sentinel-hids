@@ -183,12 +183,14 @@ PYV=$(python3 -c 'import sys;print("%d%d"%sys.version_info[:2])' 2>/dev/null || 
 paso "1/8 Grupo adm y usuario sin privilegios para los señuelos"
 # Sentinel deja el estado y la configuración legibles por el grupo «adm» (core.share_with_adm), así el panel, que corre con tu usuario, puede leerlos.
 # Algunas distribuciones (Fedora, RHEL, Arch, openSUSE, Alpine) no traen ese grupo: se crea como grupo del sistema.
+# En la simulación (--dry-run) no se para: avisa de que la instalación de verdad se detendría aquí y sigue, para mostrar el resto.
+parar_aqui() { if [ "$DRY" = 1 ]; then echo "  [simulación] la instalación de verdad se detendría aquí"; else exit 1; fi; }
 hay_adm() { if command -v getent >/dev/null 2>&1; then getent group adm >/dev/null 2>&1; else grep -q '^adm:' /etc/group 2>/dev/null; fi; }   # sin getent, se mira /etc/group
 if hay_adm; then echo "  el grupo adm ya existe"; else
   echo "  El grupo «adm» no existe en esta distribución: se crea (grupo del sistema). Sentinel lo usa para que el panel, que corre con tu usuario, pueda leer el estado."
   if command -v groupadd >/dev/null 2>&1; then do_ groupadd -r adm
   elif command -v addgroup >/dev/null 2>&1; then do_ addgroup -S adm
-  else echo "  No encuentro cómo crear grupos (groupadd o addgroup): crea el grupo «adm» a mano y vuelve a ejecutar el instalador."; exit 1; fi
+  else echo "  No encuentro cómo crear grupos (groupadd o addgroup): crea el grupo «adm» a mano y vuelve a ejecutar el instalador."; parar_aqui; fi
 fi
 # Tu usuario de escritorio tiene que estar en «adm» para que el panel lea el estado. Esto NUNCA se hace por ti: dar acceso a un grupo es decisión tuya.
 if [ "$USUARIO" != root ] && id "$USUARIO" >/dev/null 2>&1 && ! id -nG "$USUARIO" 2>/dev/null | tr ' ' '\n' | grep -qx adm; then
@@ -202,7 +204,7 @@ for n in /usr/sbin/nologin /sbin/nologin /usr/bin/nologin; do if [ -x "$n" ]; th
 if id sentinel >/dev/null 2>&1; then echo "  el usuario sentinel ya existe"
 elif command -v useradd >/dev/null 2>&1; then do_ useradd --system --no-create-home --shell "$NOLOGIN" sentinel
 elif command -v adduser >/dev/null 2>&1; then do_ adduser -S -D -H -s "$NOLOGIN" sentinel      # BusyBox (Alpine): no trae useradd
-else echo "  No encuentro cómo crear el usuario sentinel (useradd o adduser): créalo a mano como usuario del sistema sin shell y vuelve a ejecutar el instalador."; exit 1; fi
+else echo "  No encuentro cómo crear el usuario sentinel (useradd o adduser): créalo a mano como usuario del sistema sin shell y vuelve a ejecutar el instalador."; parar_aqui; fi
 
 paso "2/8 Programa en $DEST (solo root puede modificarlo)"
 ANTERIOR="$(sed -n 's/^VERSION = "\([0-9.]*\)"/\1/p' "$DEST/sentinel/core.py" 2>/dev/null || true)"

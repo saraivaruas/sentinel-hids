@@ -62,7 +62,7 @@ def correr_paso_de_dependencias(os_id, faltan, like="", si=False, respuesta="", 
     return r, llamadas
 
 
-def correr_paso_de_usuario(con_adm=False, herramientas=("groupadd", "useradd"), grupos_del_usuario="ana", usuario="ana", existe_sentinel=False):
+def correr_paso_de_usuario(con_adm=False, herramientas=("groupadd", "useradd"), grupos_del_usuario="ana", usuario="ana", existe_sentinel=False, simulacion=False):
     """Ejecuta de verdad el paso 1 (grupo adm y usuario sentinel) con getent, groupadd, useradd, adduser, addgroup e id falsos: es lo único que hay en el PATH
     (más tr y grep), así que lo que no se pone aquí «no existe» en la distribución simulada. Devuelve (resultado, llamadas)."""
     with open(os.path.join(ROOT, "install.sh"), encoding="utf-8") as f:
@@ -77,7 +77,7 @@ def correr_paso_de_usuario(con_adm=False, herramientas=("groupadd", "useradd"), 
         guion(h, 'echo "${0##*/} $*" >> "%s"' % anotado)
     for h in ("tr", "grep"):
         os.symlink(shutil.which(h), os.path.join(d, h))
-    prelude = f'set -euo pipefail; DRY=0; USUARIO={usuario}; do_() {{ "$@"; }}; paso() {{ echo "== $*"; }}\n'
+    prelude = f'set -euo pipefail; DRY={1 if simulacion else 0}; USUARIO={usuario}; do_() {{ "$@"; }}; paso() {{ echo "== $*"; }}\n'
     env = dict(os.environ, PATH=d, SENTINEL_TEST_ADM="1" if con_adm else "0", SENTINEL_TEST_GRUPOS=grupos_del_usuario, SENTINEL_TEST_NO_EXISTE="0" if existe_sentinel else "1")
     r = subprocess.run([shutil.which("bash"), "-c", prelude + paso1 + "\necho SIGUIO"], capture_output=True, text=True, env=env, timeout=60, stdin=subprocess.DEVNULL)
     llamadas = open(anotado).read().splitlines() if os.path.exists(anotado) else []
@@ -185,6 +185,13 @@ class InstallTests(unittest.TestCase):
     def test_sin_forma_de_crear_el_usuario_se_detiene_con_explicacion(self):
         r, _ = correr_paso_de_usuario(con_adm=True, herramientas=())
         self.assertNotEqual(r.returncode, 0); self.assertIn("useradd o adduser", r.stdout)
+
+    def test_en_la_simulacion_sin_herramientas_avisa_que_pararia_y_sigue(self):
+        # macOS no trae getent, groupadd ni useradd: la simulación de install.sh no debe cortarse ahí
+        r, llamadas = correr_paso_de_usuario(con_adm=False, herramientas=(), simulacion=True)
+        self.assertEqual(r.returncode, 0, r.stderr); self.assertIn("SIGUIO", r.stdout); self.assertEqual(llamadas, [])
+        self.assertIn("groupadd o addgroup", r.stdout); self.assertIn("useradd o adduser", r.stdout)
+        self.assertEqual(r.stdout.count("[simulación] la instalación de verdad se detendría aquí"), 2)
 
     def correr_tramo(self, inicio, fin, reemplazos=(), prelude="", hay_systemd=0):
         with open(os.path.join(ROOT, "install.sh"), encoding="utf-8") as f:
