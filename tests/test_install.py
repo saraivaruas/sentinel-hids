@@ -62,6 +62,29 @@ def correr_paso_de_dependencias(os_id, faltan, like="", si=False, respuesta="", 
     return r, llamadas
 
 
+def correr_paso_de_usuario(con_adm=False, herramientas=("groupadd", "useradd"), grupos_del_usuario="ana", usuario="ana", existe_sentinel=False):
+    """Ejecuta de verdad el paso 1 (grupo adm y usuario sentinel) con getent, groupadd, useradd, adduser, addgroup e id falsos: es lo único que hay en el PATH
+    (más tr y grep), así que lo que no se pone aquí «no existe» en la distribución simulada. Devuelve (resultado, llamadas)."""
+    with open(os.path.join(ROOT, "install.sh"), encoding="utf-8") as f:
+        texto = f.read()
+    paso1 = texto[texto.index('paso "1/8'):texto.index('paso "2/8')]
+    d = tempfile.mkdtemp()
+    anotado = os.path.join(d, "llamadas")
+    guion = lambda nombre, cuerpo: (open(os.path.join(d, nombre), "w").write("#!/bin/sh\n" + cuerpo + "\n"), os.chmod(os.path.join(d, nombre), 0o755))
+    guion("getent", '[ "$SENTINEL_TEST_ADM" = 1 ]')
+    guion("id", 'case "$1" in sentinel) exit "$SENTINEL_TEST_NO_EXISTE";; -nG) echo "$SENTINEL_TEST_GRUPOS";; *) exit 0;; esac')
+    for h in herramientas:
+        guion(h, 'echo "${0##*/} $*" >> "%s"' % anotado)
+    for h in ("tr", "grep"):
+        os.symlink(shutil.which(h), os.path.join(d, h))
+    prelude = f'set -euo pipefail; DRY=0; USUARIO={usuario}; do_() {{ "$@"; }}; paso() {{ echo "== $*"; }}\n'
+    env = dict(os.environ, PATH=d, SENTINEL_TEST_ADM="1" if con_adm else "0", SENTINEL_TEST_GRUPOS=grupos_del_usuario, SENTINEL_TEST_NO_EXISTE="0" if existe_sentinel else "1")
+    r = subprocess.run([shutil.which("bash"), "-c", prelude + paso1 + "\necho SIGUIO"], capture_output=True, text=True, env=env, timeout=60, stdin=subprocess.DEVNULL)
+    llamadas = open(anotado).read().splitlines() if os.path.exists(anotado) else []
+    shutil.rmtree(d, True)
+    return r, llamadas
+
+
 class InstallTests(unittest.TestCase):
     def test_comando_por_distribucion(self):
         esperado = {"ubuntu": "apt-get install -y --no-install-recommends", "debian": "apt-get install -y", "fedora": "dnf install -y", "rocky": None, "arch": "pacman -S --noconfirm --needed", "opensuse-leap": "zypper --non-interactive install"}
@@ -129,6 +152,39 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0); self.assertEqual([c for c in llamadas if " update" in c], ["apt-get update -qq"])
         self.assertIn("apt-get install -y --no-install-recommends inotify-tools", llamadas)
         self.assertIn("libnotify (avisos en la pantalla)", r.stdout)
+
+    def test_sin_grupo_adm_se_crea_como_grupo_del_sistema(self):
+        r, llamadas = correr_paso_de_usuario(con_adm=False)
+        self.assertEqual(r.returncode, 0, r.stderr); self.assertIn("SIGUIO", r.stdout)
+        self.assertIn("groupadd -r adm", llamadas); self.assertIn("El grupo «adm» no existe", r.stdout)
+
+    def test_con_grupo_adm_no_se_crea_otro(self):
+        r, llamadas = correr_paso_de_usuario(con_adm=True, grupos_del_usuario="ana adm")
+        self.assertEqual(r.returncode, 0, r.stderr); self.assertNotIn("groupadd -r adm", llamadas); self.assertIn("ya existe", r.stdout)
+        self.assertNotIn("usermod", r.stdout)                              # ya está en adm: nada que avisar
+
+    def test_sin_groupadd_se_usa_addgroup(self):
+        r, llamadas = correr_paso_de_usuario(con_adm=False, herramientas=("addgroup", "adduser"))
+        self.assertEqual(r.returncode, 0, r.stderr); self.assertIn("addgroup -S adm", llamadas)
+
+    def test_si_el_usuario_de_escritorio_no_esta_en_adm_solo_se_avisa(self):
+        r, llamadas = correr_paso_de_usuario(con_adm=True, grupos_del_usuario="ana sudo")
+        self.assertIn("sudo usermod -aG adm ana", r.stdout); self.assertIn("panel", r.stdout)
+        self.assertFalse([c for c in llamadas if "usermod" in c])           # nunca lo agrega el instalador
+        r, _ = correr_paso_de_usuario(con_adm=True, usuario="root", grupos_del_usuario="root"); self.assertNotIn("usermod", r.stdout)
+
+    def test_el_usuario_sentinel_se_crea_con_useradd_o_con_adduser(self):
+        r, llamadas = correr_paso_de_usuario(con_adm=True, herramientas=("useradd",))
+        self.assertTrue(any(c.startswith("useradd --system --no-create-home --shell ") and c.endswith(" sentinel") for c in llamadas), llamadas)
+        r, llamadas = correr_paso_de_usuario(con_adm=True, herramientas=("adduser",))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(any(c.startswith("adduser -S -D -H -s ") and c.endswith(" sentinel") for c in llamadas), llamadas)
+        r, llamadas = correr_paso_de_usuario(con_adm=True, herramientas=("useradd",), existe_sentinel=True)
+        self.assertEqual(llamadas, []); self.assertIn("ya existe", r.stdout)
+
+    def test_sin_forma_de_crear_el_usuario_se_detiene_con_explicacion(self):
+        r, _ = correr_paso_de_usuario(con_adm=True, herramientas=())
+        self.assertNotEqual(r.returncode, 0); self.assertIn("useradd o adduser", r.stdout)
 
     def test_nada_que_instalar(self):
         _, out = simular("ubuntu", " "); self.assertIn("todo está instalado", out); self.assertNotIn("apt-get install", out)
