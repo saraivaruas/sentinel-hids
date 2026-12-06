@@ -5,6 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Agregado
+- En macOS, la CI corre las pruebas también con el Python que va dentro del instalador .pkg, que es con el que funciona Sentinel en un Mac. Lo hace en Apple Silicon y en Intel, y antes de usarlo comprueba que su huella coincide con la anotada en `packaging/macos/python-runtime.txt`.
 - La CI corre todas las pruebas también en Fedora, con el Python de la distribución. Como GitHub no tiene máquinas con Fedora, se usa un contenedor, y las pruebas corren con un usuario normal, igual que en Ubuntu.
 - La CI prueba Sentinel también con Python 3.13 y 3.14, además de 3.8, 3.10 y 3.12.
 - La CI prueba la actualización que hará un usuario real, en máquinas Ubuntu 22.04 y 24.04 con systemd. Baja la última versión publicada, verifica su firma y sus huellas, y la instala con su .deb o con el `install.sh` de su .tar.gz. Después instala encima el .deb nuevo como lo hace el actualizador y comprueba: que el monitor arranca con la versión nueva, que los señuelos y los temporizadores siguen igual, la clave de firma y el llavero de APT, que la configuración del usuario y los bloqueos se conservan, que no quedan copias viejas de los servicios y que la revisión de integridad no avisa de los archivos de Sentinel. Si la versión del código todavía es la misma que la publicada, la CI construye el paquete como `<versión>.1` para que sea de verdad una actualización.
