@@ -63,7 +63,7 @@ Revisión completa del código en cuatro frentes: motor de detección, panel y l
 |---|---|---|---|
 | D.1 | 🟡 | Shellcheck que falle de verdad | Incluidos los scripts de macOS. Hecho: los 28 scripts de shell (se buscan por su primera línea) pasan shellcheck sin avisos y la CI falla con cualquiera; su sintaxis se comprueba también con el bash 3.2 de macOS en un trabajo que bloquea, y una prueba rechaza lo que ese bash no entiende. Falta ver la primera corrida en la CI (con su shellcheck 0.9, más nuevo que el 0.8 local). |
 | D.2 | ⬜ | Actualizar de la versión anterior a la nueva | En un contenedor con systemd: .deb a .deb y tarball a .deb, revisando servicios, señuelos y clave. |
-| D.3 | ⬜ | Firma real en la CI | Verificar un `SHA256SUMS.asc` de prueba con `gpg` y con el verificador propio. |
+| D.3 | 🟡 | Firma real en la CI | Verificar un `SHA256SUMS.asc` de prueba con `gpg` y con el verificador propio. Hecho: un trabajo de la CI baja la firma de la última publicación y la verifica con `gpg` y con el verificador propio por separado; los dos deben aceptarla y rechazar el archivo alterado. Además, las pruebas de firma ya no se saltan en la CI si falta `gpg`: fallan. Falta ver la primera corrida en la CI. |
 | D.4 | ⬜ | Más sistemas | Python 3.13 y 3.14; Fedora; macOS sin «continuar aunque falle» y con el Python incluido. |
 | D.5 | ⬜ | Exigir el flujo de paquetes para fusionar a `main` | |
 | D.6 | ⬜ | Pruebas de `despedida` | |
