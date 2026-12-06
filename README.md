@@ -67,6 +67,8 @@ Sentinel **bloquea direcciones IP, nada más**. Todo lo demás lo detecta y te a
 | **Snap** (`sentinel-hids`, *classic*) | Todo, con servicios del snap. Requiere aprobación de Canonical para *classic*. | Se compila y prueba en la CI |
 | **Flatpak** | Solo el panel, en modo lectura (el motor necesita ser root y Flatpak no lo permite). | Se compila en la CI |
 
+**Revisión del snap:** el snap revisa cada 30 minutos que el monitor siga latiendo, como el temporizador de Linux (y corta con aviso las revisiones que se traben).
+
 **Quitar el snap:** `sudo snap remove sentinel-hids` quita los bloqueos de IP y guarda en `/var/backups/sentinel-cambios-*` las copias para deshacer los cambios. Si tienes PIN, primero ejecuta `sudo sentinel-hids pin verificar` (da un permiso de 5 minutos) y luego `sudo snap remove sentinel-hids`. Sin ese paso, el PIN solo se puede pedir en una ventana de tu sesión de escritorio (si la hay); si no se escribe, se guardan las copias pero los bloqueos quedan puestos, porque la desinstalación del snap no se puede impedir.
 
 Cada cambio se prueba instalando, actualizando, quitando y purgando el `.deb` en Debian 12, Ubuntu 22.04 y Ubuntu 24.04 (`tests/paquete/probar.sh`). Pasos para publicar en cada tienda: [`packaging/PUBLICAR.md`](packaging/PUBLICAR.md).

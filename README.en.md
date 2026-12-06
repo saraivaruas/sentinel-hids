@@ -121,6 +121,8 @@ Limits, on purpose:
 | **Snap** (`sentinel-hids`, *classic*) | Everything, with the snap's services. Requires Canonical's approval for *classic*. | Built and tested in CI |
 | **Flatpak** | Only the dashboard, read-only (the engine needs root and Flatpak doesn't allow it). | Built in CI |
 
+**Snap checks:** the snap checks every 30 minutes that the monitor is still beating, like the Linux timer (and cuts, with a warning, any check that gets stuck).
+
 **Removing the snap:** `sudo snap remove sentinel-hids` lifts the IP bans and saves, in `/var/backups/sentinel-cambios-*`, the copies needed to undo Sentinel's changes. With a PIN, first run `sudo sentinel-hids pin verificar` (it grants a 5-minute permission) and then `sudo snap remove sentinel-hids`. Without that step, the PIN can only be asked in a window of your desktop session (if there is one); if it is not entered, the copies are saved but the bans stay in place, because a snap removal cannot be blocked.
 
 Each change is tested by installing, upgrading, removing and purging the `.deb` on Debian 12, Ubuntu 22.04 and Ubuntu 24.04 (`tests/paquete/probar.sh`). Steps to publish to each store (in Spanish): [`packaging/PUBLICAR.md`](packaging/PUBLICAR.md).

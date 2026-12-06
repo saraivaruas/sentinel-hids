@@ -35,6 +35,12 @@ apps:
     command: bin/sentinel-snap equipo --programado
     daemon: oneshot
     timer: 08:00,16:00,23:00
+    start-timeout: 15m
+  revision:
+    command: bin/sentinel-snap scan --watchdog
+    daemon: oneshot
+    timer: 00:00-24:00/48
+    start-timeout: 25m
 
 parts:
   sentinel:
