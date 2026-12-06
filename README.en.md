@@ -163,7 +163,7 @@ After installing: `sentinel status`, `sentinel test` (a notification should appe
 
 Blocking engine (`[ban] backend = auto`): CrowdSec → firewalld → ufw (active) → iptables. All with expiry (24 h).
 
-Installer options: `--sin-dependencias` (skip dependencies), `--sin-limpiar` (don't touch v1).
+Installer options: `--si` (don't ask: install what is missing), `--sin-dependencias` (skip dependencies), `--sin-limpiar` (don't touch v1). System packages are only installed if you answer yes at the terminal or pass `--si`: without a terminal (cron, an automatic update) Sentinel is still installed, but the installer only lists what is missing and how to install it.
 Uninstall: `sudo apt purge sentinel` or `sudo ./uninstall.sh` (`--todo` also deletes logs and baselines).
 Build a release (package + tarball + fingerprints): `packaging/make-release.sh` → `dist/`.
 

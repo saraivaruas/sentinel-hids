@@ -6,6 +6,8 @@
 #   --si                 no preguntar: instalar lo que falte (para automatizar)
 #   --sin-dependencias   no instala paquetes (solo copia Sentinel)
 #   --sin-limpiar        no retira los restos de la versión 1 (scripts antiguos y la línea de rc.local)
+#   Los paquetes del sistema solo se instalan si lo aceptas (respondes «sí» en la terminal) o pasas --si. Sin terminal y sin --si
+#   (por ejemplo, una actualización automática) Sentinel se instala igual, pero no se instala ningún paquete: se te dice qué falta y cómo ponerlo.
 set -euo pipefail
 
 DRY=0; LIMPIAR=1; DEPS=1; SI=0
@@ -72,14 +74,21 @@ mostrar_requisitos() {   # $1 = lista de lo que falta; marca cada requisito con 
     case " $1 " in *" $c "*) echo "   ✖ $(nombre_de "$c")  — falta";; *) echo "   ✔ $(nombre_de "$c")";; esac
   done
 }
+orden_instalar() {   # $1 = paquetes; la orden con la que se instalan a mano en esta familia
+  case "$PM" in
+    apt) echo "apt-get install -y $1";; dnf) echo "dnf install -y $1";; pacman) echo "pacman -S --needed $1";; zypper) echo "zypper install $1";;
+  esac
+}
 preguntar() {   # $1 = pregunta; devuelve 0 si aceptas (Enter = sí). Sin terminal no se pregunta: se sigue (para automatizar). SENTINEL_FAKE_ANSWER sirve para las pruebas.
+  # RESPUESTA_REAL queda en 1 solo si el «sí» vino de alguien: --si, una respuesta o la terminal. El «sí» por falta de terminal no cuenta.
   local r="${SENTINEL_FAKE_ANSWER:-}"
+  RESPUESTA_REAL=0
   if [ -z "$r" ]; then
-    [ "$SI" = 1 ] && return 0
+    [ "$SI" = 1 ] && { RESPUESTA_REAL=1; return 0; }
     [ -t 0 ] || return 0
     read -r -p "$1 [S/n]: " r || r="n"
   fi
-  case "${r:-s}" in n|N|no|NO|No) return 1;; *) return 0;; esac
+  case "${r:-s}" in n|N|no|NO|No) return 1;; *) RESPUESTA_REAL=1; return 0;; esac
 }
 
 # Sin permisos de administrador: primero se detecta y se pregunta; la contraseña de sudo solo se pide si aceptas
@@ -91,7 +100,9 @@ if [ "$DRY" = 0 ] && [ "$(id -u)" -ne 0 ]; then
   echo
   if [ -n "${FALTA_INICIAL// /}" ]; then PREG="¿Instalar lo que falta y después Sentinel? Te pedirá tu contraseña de administrador."; else PREG="Todo está listo. ¿Instalar Sentinel? Te pedirá tu contraseña de administrador."; fi
   preguntar "$PREG" || { echo "No se instaló nada."; exit 0; }
-  exec sudo env SENTINEL_ACEPTADO=1 SENTINEL_FAKE_ANSWER="" "$0" "$@"
+  # La marca «ya aceptaste instalar paquetes» solo se pasa si alguien dijo que sí de verdad; sin terminal y sin --si se sigue sin ella (no se instala ningún paquete).
+  if [ "$RESPUESTA_REAL" = 1 ]; then exec sudo env SENTINEL_ACEPTADO=1 SENTINEL_FAKE_ANSWER="" "$0" "$@"; fi
+  exec sudo env SENTINEL_FAKE_ANSWER="" "$0" "$@"
 fi
 
 paso "0/8 Dependencias"
@@ -99,10 +110,27 @@ if [ "$DEPS" = 0 ]; then echo "  omitido (--sin-dependencias)"; else
   detectar_gestor
   FALTA="$(faltan)"
   [ -n "${SENTINEL_ACEPTADO:-}" ] || mostrar_requisitos "$FALTA"        # si vienes de la pregunta anterior, ya los viste
-  if [ -n "${FALTA// /}" ] && [ -z "${SENTINEL_ACEPTADO:-}" ] && [ "$DRY" = 0 ]; then
-    preguntar "¿Instalar lo que falta?" || { case " $FALTA " in *" python3 "*) echo "Sin Python 3 Sentinel no puede funcionar."; exit 1;; esac; echo "  no se instalarán las dependencias"; FALTA=""; }
+  # Instalar paquetes del sistema exige un «sí» de verdad: la marca de la pregunta anterior, --si, o una respuesta en la terminal.
+  # Sin terminal y sin --si (la actualización automática de versiones viejas, p. ej.) no se instala ningún paquete.
+  INSTALAR=1; SIN_RESPUESTA=0
+  if [ -n "${FALTA// /}" ] && [ -z "${SENTINEL_ACEPTADO:-}" ] && [ "$DRY" = 0 ] && [ "$SI" = 0 ]; then
+    r="${SENTINEL_FAKE_ANSWER:-}"
+    if [ -z "$r" ]; then
+      if [ -t 0 ]; then read -r -p "¿Instalar lo que falta? [S/n]: " r || r="n"; else r="n"; SIN_RESPUESTA=1; fi
+    fi
+    case "${r:-s}" in n|N|no|NO|No) INSTALAR=0;; esac
   fi
-  if [ -z "${FALTA// /}" ]; then echo "  todo está instalado"; else
+  if [ "$INSTALAR" = 0 ]; then
+    if [ "$SIN_RESPUESTA" = 1 ]; then echo "  No se instalará ningún paquete: no hay terminal para preguntarte y no pasaste --si."; else echo "  no se instalarán las dependencias"; fi
+    echo "  faltan:$FALTA"
+    PAQS=""; for c in $FALTA; do p="$(paquete "$c")"; [ -n "$p" ] && PAQS="$PAQS $p"; done
+    PAQS="$(echo $PAQS | tr ' ' '\n' | sort -u | tr '\n' ' ')"
+    echo "  Para instalarlos después:  sudo ./install.sh --si"
+    if [ -n "$PM" ] && [ -n "${PAQS// /}" ]; then echo "  o con tu gestor de paquetes:  sudo $(orden_instalar "$PAQS")"; fi
+    case " $FALTA " in *" python3 "*) echo "Sin Python 3 Sentinel no puede funcionar."; exit 1;; esac
+    FALTA=""
+  fi
+  if [ -z "${FALTA// /}" ]; then [ "$INSTALAR" = 0 ] || echo "  todo está instalado"; else
     PAQS=""; for c in $FALTA; do p="$(paquete "$c")"; [ -n "$p" ] && PAQS="$PAQS $p"; done
     PAQS="$(echo $PAQS | tr ' ' '\n' | sort -u | tr '\n' ' ')"
     echo "  faltan:$FALTA"

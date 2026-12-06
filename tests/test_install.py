@@ -36,6 +36,32 @@ def correr_cambio_de_carpeta(script, aqui, extra=""):
     return r, dest
 
 
+def correr_paso_de_dependencias(os_id, faltan, like="", si=False, respuesta="", aceptado=False, fallan=()):
+    """Ejecuta de verdad el paso 0 (dependencias) con un gestor de paquetes falso en el PATH que anota cada llamada y falla con los paquetes de «fallan».
+    Devuelve (resultado, lista de llamadas al gestor)."""
+    with open(os.path.join(ROOT, "install.sh"), encoding="utf-8") as f:
+        texto = f.read()
+    funciones = texto[texto.index("# ---------- dependencias"):texto.index("# Sin permisos de administrador")]
+    paso0 = texto[texto.index('paso "0/8'):texto.index("command -v python3 >/dev/null || [")]
+    d = tempfile.mkdtemp()
+    anotado = os.path.join(d, "llamadas")
+    for nombre in ("apt-get", "dnf", "yum", "pacman", "zypper"):
+        falso = os.path.join(d, nombre)
+        with open(falso, "w") as f:
+            f.write('#!/bin/sh\necho "$(basename "$0") $*" >> "%s"\nfor a in "$@"; do case " $SENTINEL_TEST_FALLAN " in *" $a "*) exit 1;; esac; done\nexit 0\n' % anotado)
+        os.chmod(falso, 0o755)
+    prelude = f'set -euo pipefail; DRY=0; DEPS=1; SI={1 if si else 0}; do_() {{ "$@"; }}; paso() {{ echo "== $*"; }}\n'
+    env = dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"], SENTINEL_FAKE_OS=os_id, SENTINEL_FAKE_LIKE=like, SENTINEL_FAKE_MISSING=faltan,
+               SENTINEL_FAKE_ANSWER=respuesta, SENTINEL_TEST_FALLAN=" ".join(fallan))
+    env.pop("SENTINEL_ACEPTADO", None)
+    if aceptado:
+        env["SENTINEL_ACEPTADO"] = "1"
+    r = subprocess.run(["bash", "-c", prelude + funciones + paso0 + "\necho SIGUIO"], capture_output=True, text=True, env=env, timeout=60, stdin=subprocess.DEVNULL)
+    llamadas = open(anotado).read().splitlines() if os.path.exists(anotado) else []
+    shutil.rmtree(d, True)
+    return r, llamadas
+
+
 class InstallTests(unittest.TestCase):
     def test_comando_por_distribucion(self):
         esperado = {"ubuntu": "apt-get install -y --no-install-recommends", "debian": "apt-get install -y", "fedora": "dnf install -y", "rocky": None, "arch": "pacman -S --noconfirm --needed", "opensuse-leap": "zypper --non-interactive install"}
@@ -52,6 +78,27 @@ class InstallTests(unittest.TestCase):
 
     def test_motor_de_bloqueo_por_defecto_segun_la_familia(self):
         self.assertIn("ufw", simular("ubuntu", "firewall")[1]); self.assertIn("firewalld", simular("fedora", "firewall")[1])
+
+    def test_sin_terminal_y_sin_si_no_se_instala_ningun_paquete(self):
+        """El actualizador de la 2.12.7 llama a install.sh sin terminal y sin --si: nadie pidió instalar paquetes del sistema."""
+        r, llamadas = correr_paso_de_dependencias("ubuntu", "inotifywait lynis")
+        self.assertEqual(r.returncode, 0, r.stderr); self.assertIn("SIGUIO", r.stdout)
+        self.assertEqual(llamadas, [])
+        self.assertIn("No se instalará ningún paquete", r.stdout); self.assertIn("inotifywait", r.stdout)
+        self.assertIn("sudo ./install.sh --si", r.stdout); self.assertIn("apt-get install -y inotify-tools lynis", r.stdout)
+
+    def test_con_si_o_con_una_respuesta_afirmativa_se_instala(self):
+        for kw in ({"si": True}, {"respuesta": "s"}, {"aceptado": True}):
+            r, llamadas = correr_paso_de_dependencias("ubuntu", "inotifywait", **kw)
+            self.assertEqual(r.returncode, 0, r.stderr); self.assertTrue(any("apt-get install" in c and "inotify-tools" in c for c in llamadas), (kw, llamadas))
+
+    def test_con_una_respuesta_negativa_no_se_instala(self):
+        r, llamadas = correr_paso_de_dependencias("ubuntu", "inotifywait", respuesta="n")
+        self.assertEqual(llamadas, []); self.assertIn("no se instalarán las dependencias", r.stdout)
+
+    def test_sin_python_y_sin_permiso_para_instalar_se_detiene_con_aviso(self):
+        r, llamadas = correr_paso_de_dependencias("ubuntu", "python3 inotifywait")
+        self.assertNotEqual(r.returncode, 0); self.assertEqual(llamadas, []); self.assertIn("Sin Python 3", r.stdout)
 
     def test_nada_que_instalar(self):
         _, out = simular("ubuntu", " "); self.assertIn("todo está instalado", out); self.assertNotIn("apt-get install", out)
@@ -251,9 +298,14 @@ class InstalarSinAdministradorTests(unittest.TestCase):
         self.assertNotIn("✖", out); self.assertIn("SUDO_LLAMADO", out)
         rc, out = self.correr(" ", "n"); self.assertNotIn("SUDO_LLAMADO", out)
 
-    def test_sin_terminal_y_sin_respuesta_sigue_solo_para_poder_automatizar(self):
+    def test_sin_terminal_y_sin_respuesta_sigue_pero_sin_la_marca_de_aceptado(self):
+        """Se sigue con sudo (la instalación de Sentinel es automatizable), pero nadie aceptó instalar paquetes: no va SENTINEL_ACEPTADO."""
         rc, out = self.correr("inotifywait", "")
-        self.assertIn("SUDO_LLAMADO", out)
+        self.assertIn("SUDO_LLAMADO", out); self.assertNotIn("SENTINEL_ACEPTADO", out)
+
+    def test_con_si_sin_terminal_si_va_la_marca_de_aceptado(self):
+        rc, out = self.correr("inotifywait", "", "--si")
+        self.assertIn("SUDO_LLAMADO: env SENTINEL_ACEPTADO=1", out); self.assertIn("--si", out)
 
     def test_los_argumentos_viajan_al_script_que_corre_con_sudo(self):
         rc, out = self.correr("inotifywait", "s", "--sin-limpiar")

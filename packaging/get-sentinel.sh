@@ -2,6 +2,8 @@
 # Descarga, verifica e instala Sentinel (con todas sus dependencias) en un solo paso.
 #   sudo SENTINEL_URL=https://tu-servidor/sentinel-2.0.0.tar.gz SENTINEL_SHA256=<huella> bash get-sentinel.sh
 # La huella es obligatoria: no se instala nada que no coincida con ella.
+# Los argumentos van al instalador (./install.sh). Sin terminal (cron, una orquestación, «curl | sudo bash») el instalador NO instala paquetes
+# del sistema por su cuenta: añade --si para que instale las dependencias que falten:  sudo ... bash get-sentinel.sh --si
 set -euo pipefail
 [ "$(id -u)" -eq 0 ] || { echo "Ejecútalo con sudo"; exit 1; }
 : "${SENTINEL_URL:?Falta SENTINEL_URL}"; : "${SENTINEL_SHA256:?Falta SENTINEL_SHA256}"

@@ -31,7 +31,8 @@ SEL="$(zenity --list --checklist $TO --title "$TIT" --width=560 --height=330 --t
   TRUE "Retirar la versión 1 de Sentinel (con copia de respaldo)")" || exit 0
 
 flags=()
-case "$SEL" in *"dependencias"*) ;; *) flags+=(--sin-dependencias);; esac
+# Sin terminal el instalador no instala paquetes por su cuenta: si marcaste «Instalar las dependencias», aquí es donde das ese «sí» (--si)
+case "$SEL" in *"dependencias"*) flags+=(--si);; *) flags+=(--sin-dependencias);; esac
 case "$SEL" in *"versión 1"*) ;; *) flags+=(--sin-limpiar);; esac
 
 # pkexec muestra la ventana de autorización del sistema; el avance se ve en la barra de progreso

@@ -47,11 +47,13 @@ echo "== 1/8 Dependencias"; echo "== 8/8 Cortafuegos"; exit "${PKEXEC_RC:-0}"'''
         self.assertIn(os.path.join(ROOT, "install.sh"), calls)
         self.assertIn("zenity --progress", calls); self.assertIn("sentinel test", calls)   # avance y alerta de prueba
         self.assertNotIn("--sin-dependencias", calls)
+        self.assertIn("--si", [l for l in calls.splitlines() if l.startswith("pkexec")][0].split())      # sin terminal, este es el «sí» a instalar las dependencias
 
     def test_opciones_elegidas_se_traducen_a_banderas(self):
         rc, calls = self.run_gui(ZENITY_LIST="Retirar la versión 1 de Sentinel (con copia de respaldo)")
         line = [l for l in calls.splitlines() if l.startswith("pkexec")][0]
         self.assertIn("--sin-dependencias", line); self.assertNotIn("--sin-limpiar", line)
+        self.assertNotIn("--si", line.split())
 
     def test_cancelar_en_la_bienvenida_no_pide_nada(self):
         rc, calls = self.run_gui(ZENITY_QUESTION_RC="1")
