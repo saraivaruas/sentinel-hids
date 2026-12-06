@@ -186,6 +186,51 @@ class InstallTests(unittest.TestCase):
         r, _ = correr_paso_de_usuario(con_adm=True, herramientas=())
         self.assertNotEqual(r.returncode, 0); self.assertIn("useradd o adduser", r.stdout)
 
+    def correr_tramo(self, inicio, fin, reemplazos=(), prelude="", hay_systemd=0):
+        with open(os.path.join(ROOT, "install.sh"), encoding="utf-8") as f:
+            texto = f.read()
+        tramo = texto[texto.index(inicio):texto.index(fin)]
+        for a, b in reemplazos:
+            tramo = tramo.replace(a, b)
+        return subprocess.run([shutil.which("bash"), "-c", f'set -euo pipefail; DRY=0; AQUI="{ROOT}"; HAY_SYSTEMD={hay_systemd}; do_() {{ echo "HECHO: $*"; }}; paso() {{ echo "== $*"; }}\n' + prelude + tramo + "\necho SIGUIO"],
+                              capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+
+    def test_las_unidades_de_systemd_solo_se_copian_si_existe_su_carpeta(self):
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d, True)
+        con = os.path.join(d, "con"); os.makedirs(con)
+        for carpeta, debe in ((con, True), (os.path.join(d, "sin"), False)):
+            r = self.correr_tramo('paso "5/8', 'paso "6/8', (("/etc/systemd/system", carpeta),))
+            self.assertEqual(r.returncode, 0, r.stderr); self.assertIn("SIGUIO", r.stdout)
+            self.assertEqual("HECHO: cp " in r.stdout, debe, r.stdout)
+            self.assertEqual("no se copian los servicios" in r.stdout, not debe)
+
+    def test_la_regla_de_logrotate_no_exige_que_exista_su_carpeta(self):
+        with open(os.path.join(ROOT, "install.sh"), encoding="utf-8") as f:
+            self.assertIn("install -D -m 644 /dev/stdin /etc/logrotate.d/sentinel", f.read())
+
+    def test_sin_systemd_se_explica_que_lanzar_a_mano_con_las_ordenes_y_horarios_de_las_unidades(self):
+        r = self.correr_tramo("# Sin systemd nada de lo que hacían", 'echo; echo "Listo.')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        # cada orden sale de un servicio y cada horario de su temporizador
+        esperado = {"sentinel-monitor": "sentinel monitor", "sentinel-scan": "sentinel scan --watchdog", "sentinel-report": "sentinel report --lynis",
+                    "sentinel-equipo": "sentinel equipo --programado", "sentinel-update": "sentinel update --auto"}
+        for unidad, orden in esperado.items():
+            with open(os.path.join(ROOT, "systemd", unidad + ".service"), encoding="utf-8") as f:
+                exec_start = next(ln for ln in f.read().splitlines() if ln.startswith("ExecStart="))
+            self.assertTrue(exec_start.endswith(orden.replace("sentinel ", "-m sentinel ", 1)) or exec_start.endswith(orden.replace("sentinel ", "-B -m sentinel ", 1)), (exec_start, orden))
+            self.assertIn(orden, r.stdout)
+        for linea in ("*/30 * * * *", "0 8 * * 1", "0 8,16,23 * * *", "*/30 * * * *  /usr/local/bin/sentinel scan --watchdog"):
+            self.assertIn(linea, r.stdout)
+        self.assertIn("OnUnitActiveSec=30min", open(os.path.join(ROOT, "systemd", "sentinel-scan.timer"), encoding="utf-8").read())
+        self.assertIn("OnCalendar=Mon 08:00", open(os.path.join(ROOT, "systemd", "sentinel-report.timer"), encoding="utf-8").read())
+        self.assertIn("OnUnitActiveSec=6h", open(os.path.join(ROOT, "systemd", "sentinel-update.timer"), encoding="utf-8").read())
+        self.assertIn("no se instalaron", r.stdout)
+        self.assertNotIn("HECHO:", r.stdout)                                # no instala cron ni nada
+
+    def test_con_systemd_no_se_da_esa_explicacion(self):
+        r = self.correr_tramo("# Sin systemd nada de lo que hacían", 'echo; echo "Listo.', hay_systemd=1)
+        self.assertNotIn("Sin systemd", r.stdout)
+
     def test_nada_que_instalar(self):
         _, out = simular("ubuntu", " "); self.assertIn("todo está instalado", out); self.assertNotIn("apt-get install", out)
 

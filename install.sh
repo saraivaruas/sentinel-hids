@@ -225,6 +225,7 @@ do_ rm -rf "$DEST.viejo"
 if [ -e "$DEST" ]; then do_ mv "$DEST" "$DEST.viejo"; fi
 do_ mv "$DEST.nuevo" "$DEST"
 do_ rm -rf "$DEST.viejo"
+do_ mkdir -p /usr/local/bin
 do_ ln -sf "$DEST/bin/sentinel" /usr/local/bin/sentinel
 
 paso "3/8 Configuración, estado y registros"
@@ -237,7 +238,8 @@ do_ install -d -m 750 -o root -g adm /var/lib/sentinel
 do_ install -d -m 751 -o root -g adm /var/log/sentinel          # el usuario de los señuelos solo puede pasar hasta su carpeta, no listar ni leer
 do_ install -d -m 770 -o root -g sentinel /var/log/sentinel/decoy
 [ -d /usr/share/polkit-1/actions ] && do_ install -m 644 "$AQUI/packaging/polkit/org.sentinel.policy" /usr/share/polkit-1/actions/org.sentinel.policy || true
-do_ install -m 644 /dev/stdin /etc/logrotate.d/sentinel <<'EOF'
+# «install -D» crea /etc/logrotate.d si no existe (equipo sin logrotate): así la regla ya queda puesta si lo instalas después, y nada falla ahora.
+do_ install -D -m 644 /dev/stdin /etc/logrotate.d/sentinel <<'EOF'
 /var/log/sentinel/events.jsonl {
     weekly
     maxsize 50M
@@ -273,7 +275,9 @@ do_ install -D -m 644 "$AQUI/desktop/sentinel.desktop" /usr/share/applications/s
 do_ install -D -m 644 "$AQUI/desktop/sentinel-tray.desktop" /etc/xdg/autostart/sentinel-tray.desktop
 command -v update-desktop-database >/dev/null && do_ update-desktop-database /usr/share/applications || true
 command -v gtk-update-icon-cache >/dev/null && do_ gtk-update-icon-cache -q /usr/share/icons/hicolor || true
-do_ cp "$AQUI"/systemd/*.service "$AQUI"/systemd/*.timer /etc/systemd/system/
+# Las unidades solo se copian donde existe /etc/systemd/system: en un equipo sin systemd (Alpine, Void, Devuan, un contenedor…) esa carpeta no existe y copiar fallaría
+if [ -d /etc/systemd/system ]; then do_ cp "$AQUI"/systemd/*.service "$AQUI"/systemd/*.timer /etc/systemd/system/
+else echo "  este equipo no tiene /etc/systemd/system: no se copian los servicios (al final se explica cómo lanzar a mano lo que hacían)"; fi
 [ "$HAY_SYSTEMD" = 1 ] && do_ systemctl daemon-reload || true
 
 paso "6/8 Referencia de integridad y del equipo"
@@ -294,7 +298,7 @@ else
 fi
 
 paso "7/8 Arrancar"
-[ "$HAY_SYSTEMD" = 1 ] && do_ systemctl enable --now sentinel-monitor.service sentinel-scan.timer sentinel-report.timer sentinel-equipo.timer sentinel-update.timer || echo "  (sin systemd: inicia a mano con «sentinel monitor»)"
+[ "$HAY_SYSTEMD" = 1 ] && do_ systemctl enable --now sentinel-monitor.service sentinel-scan.timer sentinel-report.timer sentinel-equipo.timer sentinel-update.timer || echo "  (sin systemd: no arranca nada solo; al final se explica qué lanzar a mano)"
 [ "$HAY_SYSTEMD" = 1 ] && do_ systemctl try-restart sentinel-monitor.service || true          # «enable --now» no reinicia el que ya corría con la versión anterior
 
 paso "8/8 Señuelos y puertos de versiones antiguas"
@@ -309,6 +313,22 @@ else
 fi
 [ "$DRY" = 0 ] && ufw status numbered 2>/dev/null | grep -q sentinel-senuelo && for p in $(ufw status numbered | grep sentinel-senuelo | awk -F'[][]' '{print $2}' | sort -rn); do yes | ufw delete "$p" >/dev/null; done || true
 
-[ "$DRY" = 0 ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] || true
+# Sin systemd nada de lo que hacían las unidades corre solo: se explica qué lanzar y cuándo. No se instala cron ni nada por tu cuenta.
+if [ "$HAY_SYSTEMD" = 0 ]; then
+  echo; echo "== Sin systemd: qué no va a correr solo"
+  echo "  Sentinel quedó instalado, pero en este equipo no hay systemd en marcha, así que NADA de esto se ejecuta por sí mismo:"
+  echo "    - el monitor (vigilancia en vivo)         sentinel monitor        (déjalo corriendo siempre, como administrador)"
+  echo "    - la revisión periódica (cada 30 minutos) sentinel scan --watchdog"
+  echo "    - el informe semanal (lunes 08:00)        sentinel report --lynis"
+  echo "    - el inventario del equipo (08:00, 16:00 y 23:00)   sentinel equipo --programado"
+  echo "    - las actualizaciones (cada 6 horas)      sentinel update --auto"
+  echo "  Son las mismas órdenes que usaban los servicios de systemd. Si tu sistema tiene cron, estas líneas (sudo crontab -e) lo harían; no se instalaron:"
+  echo "    @reboot       /usr/local/bin/sentinel monitor >/dev/null 2>&1 &"
+  echo "    */30 * * * *  /usr/local/bin/sentinel scan --watchdog"
+  echo "    0 8 * * 1     /usr/local/bin/sentinel report --lynis"
+  echo "    0 8,16,23 * * *  /usr/local/bin/sentinel equipo --programado"
+  echo "    20 */6 * * *  /usr/local/bin/sentinel update --auto"
+  echo "  (Si tu sistema usa OpenRC, runit u otro, el monitor se puede registrar como servicio con su propia herramienta.)"
+fi
 echo; echo "Listo. Comprueba con:  sentinel status   y   sentinel test"
 echo "Panel gráfico: busca «Sentinel» en el menú de aplicaciones, o ejecuta:  sentinel ui"
