@@ -65,6 +65,25 @@ jobs:
           shellcheck --version
           cd tests && SENTINEL_EXIGIR_SHELLCHECK=1 python3 -W ignore -m unittest test_shellcheck test_scripts_bash_mac -v
 
+  firma-publicada:
+    # Con la firma de verdad: baja SHA256SUMS y SHA256SUMS.asc de la última publicación y comprueba que gpg y el verificador propio de Sentinel
+    # la aceptan con packaging/release-key.asc, y que un SHA256SUMS alterado lo rechazan los dos.
+    name: Firma real de la última publicación
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Bajar SHA256SUMS y su firma de la última publicación
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/publicada"
+          etiqueta="$(gh release view --json tagName --jq .tagName)"
+          echo "Última publicación: ${etiqueta}"
+          gh release download "${etiqueta}" --pattern 'SHA256SUMS*' --dir "${RUNNER_TEMP}/publicada"
+          ls -l "${RUNNER_TEMP}/publicada"
+      - name: Verificar con gpg y con el verificador propio
+        run: python3 tests/firma/verificar_publicada.py "${RUNNER_TEMP}/publicada"
+
   shell-mac:
     # Bloquea (a diferencia de las pruebas completas en macOS): la sintaxis de cada script con el bash 3.2 del sistema y lo que ese bash no entiende
     name: Scripts de shell con el bash 3.2 de macOS
