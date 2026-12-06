@@ -24,9 +24,10 @@ def col(txt: str, k: str) -> str:
     return f"{C.get(k, '')}{txt}{R}" if sys.stdout.isatty() else txt
 
 
-def build():
-    cfg = core.load_config()
-    al = core.Alerter(cfg)
+def build(cfg=None, al=None):
+    """Configuración, avisos, lista de permitidos y bloqueos; si ya se tienen cfg y al (el scan los crea antes para revisar el latido), se reutilizan."""
+    cfg = core.load_config() if cfg is None else cfg
+    al = core.Alerter(cfg) if al is None else al
     allow = core.Allow(cfg)
     return cfg, al, allow, core.Banner(cfg, al, allow)
 
@@ -122,18 +123,57 @@ def _doctor_reparar(a) -> int:
     return despues["salida"] if all(h["ok"] for h in hechas) else 1
 
 
+def _numero(x) -> bool:
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and x == x
+
+
+def revisar_latido(al) -> tuple:
+    """Mira el latido del monitor. Devuelve (latido válido o None, ¿hay silencio que avisar?). Ningún error de archivos la tumba.
+    Un latido que falta o está dañado no avisa en la primera pasada: se anota desde cuándo falta y se avisa si sigue así 10 minutos o más."""
+    estado = os.path.join(core.state_dir(), "vigilante.json")
+    try:
+        hb = core.read_json(os.path.join(core.state_dir(), "heartbeat.json"))
+    except Exception:
+        hb = None
+    if not (isinstance(hb, dict) and _numero(hb.get("epoch"))):
+        hb = None
+    if hb is not None:
+        try:
+            if os.path.exists(estado):
+                os.unlink(estado)                      # el monitor late: ya no falta nada que anotar
+        except OSError:
+            pass
+        if core.now() - hb["epoch"] > 300:
+            al.emit("high", "monitor", "sin_latido", "El monitor de Sentinel dejó de latir hace más de 5 minutos", key="mon:silent")
+            return hb, True
+        return hb, False
+    desde = None
+    try:
+        nota = core.read_json(estado)
+        if isinstance(nota, dict) and _numero(nota.get("sin_latido_desde")):
+            desde = nota["sin_latido_desde"]
+        if desde is None or desde > core.now():
+            desde = None
+            core.atomic_write_json(estado, {"sin_latido_desde": core.now()})
+    except Exception:
+        return None, False
+    if desde is not None and core.now() - desde >= 600:
+        al.emit("high", "monitor", "sin_latido", "El monitor de Sentinel no ha dejado ningún latido legible desde hace más de 10 minutos; revisa con «sudo sentinel doctor»", key="mon:silent")
+        return None, True
+    return None, False
+
+
 def cmd_scan(a) -> int:
-    cfg, al, allow, banner = build()
-    f = fim.Fim(cfg, al, allow)
+    # primero el latido, antes de cargar nada más: si algo se traba o falla después, el aviso de «monitor caído» ya salió
+    cfg = core.load_config()
+    al = core.Alerter(cfg)
     if a.quiet:
         al.quiet = True
-    # primero el latido: si el escaneo se traba (disco lento, archivo raro), el aviso de «monitor caído» ya salió
-    silencio = omitida = False
+    hb, silencio = revisar_latido(al) if a.watchdog else (None, False)
+    cfg, al, allow, banner = build(cfg, al)
+    f = fim.Fim(cfg, al, allow)
+    omitida = False
     if a.watchdog:
-        hb = core.read_json(os.path.join(core.state_dir(), "heartbeat.json"))
-        if hb and core.now() - hb["epoch"] > 300:
-            al.emit("high", "monitor", "sin_latido", "El monitor de Sentinel dejó de latir hace más de 5 minutos", key="mon:silent")
-            silencio = True
         # el monitor ya revisa todos los archivos cada 15 min: si está vivo y terminó una hace poco, el respaldo no repite ese trabajo pesado
         omitida = bool(not a.deep and hb and 0 <= core.now() - hb["epoch"] < 120 and fim.revision_reciente(1500))
     res = [] if omitida else f.scan(deep=a.deep)
