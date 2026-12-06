@@ -13,7 +13,7 @@ import subprocess
 import sys
 import time
 
-from . import audit, core, discrecion, doctor, endurecer, equipo, excepciones, explain, fim, geoip, historial, honeypot, hostcheck, ia, identidad, incidents, mailer, pin, plataforma, report, requisitos, servicio, trabajo, update
+from . import audit, core, discrecion, doctor, endurecer, equipo, excepciones, explain, fim, geoip, historial, honeypot, hostcheck, ia, identidad, incidents, mailer, pin, plataforma, report, requisitos, servicio, tope, trabajo, update
 from .monitor import Monitor
 
 C = {"critical": "\033[1;41;97m", "high": "\033[1;31m", "medium": "\033[33m", "low": "\033[36m", "info": "\033[2m", "ok": "\033[32m", "aviso": "\033[33m", "fallo": "\033[1;31m"}
@@ -170,6 +170,12 @@ def cmd_scan(a) -> int:
     if a.quiet:
         al.quiet = True
     hb, silencio = revisar_latido(al) if a.watchdog else (None, False)
+    # con --watchdog (el temporizador) el resto lleva tope de tiempo, siempre DESPUÉS del latido: el latido nunca queda detrás de un cuelgue
+    with tope.con_tope("scan", tope.TOPES["scan"], "high") if a.watchdog else contextlib.nullcontext():
+        return _scan_resto(a, cfg, al, hb, silencio)
+
+
+def _scan_resto(a, cfg, al, hb, silencio) -> int:
     cfg, al, allow, banner = build(cfg, al)
     f = fim.Fim(cfg, al, allow)
     omitida = False
@@ -422,11 +428,18 @@ def cmd_audit(a) -> int:
 
 
 def cmd_report(a) -> int:
-    print(report.save(a.dias, a.lynis))
+    # Siempre con tope (no hay indicador de «programado»): Lynis tarda pocos minutos, así que 20 min no molestan a quien lo ejecuta a mano
+    with tope.con_tope("report", tope.TOPES["report"], "medium"):
+        print(report.save(a.dias, a.lynis))
     return 0
 
 
 def cmd_equipo(a) -> int:
+    with tope.con_tope("equipo", tope.TOPES["equipo"], "medium") if a.programado else contextlib.nullcontext():      # solo el temporizador lleva tope
+        return _equipo(a)
+
+
+def _equipo(a) -> int:
     """Revisión completa del equipo: la muestra, la guarda como informe y, si se pide, la manda por correo SMTP."""
     cfg = core.load_config()
     if a.horario:
