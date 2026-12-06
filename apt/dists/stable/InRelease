@@ -4,33 +4,33 @@ Hash: SHA256
 Architectures: all
 Codename: stable
 Components: main
-Date: Sat, 05 Dec 2026 20:45:08 +0000
+Date: Sun, 06 Dec 2026 02:44:37 +0000
 Description: Sentinel, detector de intrusiones para Linux
 Label: Sentinel
 Origin: Sentinel
 Suite: stable
 MD5Sum:
- 6a21fe8c22400224cfa02abdb81d4523              196 Release
- b5a465445fae4f1a342756d2577ffac4             1242 main/binary-all/Packages
- fcd72dc07183ce0409a78d83fee9162c              842 main/binary-all/Packages.gz
+ 5568152bf9a983984e79628dd31dd0a2              196 Release
+ 7b45b702242b8c2e11ab708296a3f86f             1242 main/binary-all/Packages
+ 6191f01d66b74e2f8912c2b7349dcc23              843 main/binary-all/Packages.gz
 SHA1:
- 6784a0a229525c6b69b0d44c87f39eb1d1600630              196 Release
- 3517a0d7da32ebc237a3796ac969110404b3e4e9             1242 main/binary-all/Packages
- 9acc754e40475e1d25c497bb47da7fbb087a7608              842 main/binary-all/Packages.gz
+ b420738436109bb1d4e2ca85ef2036b2b9cbdd0a              196 Release
+ fe0599f23ea529d32e5521ce3574c202095c8a15             1242 main/binary-all/Packages
+ a3fd191f362b36dda30676551d5128a41cbd98c2              843 main/binary-all/Packages.gz
 SHA256:
- 7d5f2d6f39778fbd8cc09bfe4482ccf0a386443da464bff70ded96db8015f62e              196 Release
- ccaec48f1ecf17a2e4767075c706d5878dac4e822964c9af243aafef6a1a07ae             1242 main/binary-all/Packages
- 34a1bf24d66978c42980e0e2da790f09ac1602d03c3ddd12b123988f330e1c0e              842 main/binary-all/Packages.gz
+ d50a734479894410ddb731275e5892f43708ba6058f39edc8c023deedc4dffaf              196 Release
+ c81df1e28d809ce405f37080790b32c97cefad71d3f38b09aff9956db2b320b1             1242 main/binary-all/Packages
+ 9e223c0a3d1dbe7659c4df8e032eda880c77d5a90372c39b9907bb48bf6ca2fa              843 main/binary-all/Packages.gz
 SHA512:
- 787ffad0f190e6ddce13e3605fceeaf22edbb340f01946aad184ebe597caabaaa0ae7a3d4050c92d2ee3f14461d5dd0fb051a1e3176a502d93b129ddce0f4d5b              196 Release
- 5bdf4f367c8bbe25238fd489bf1e4d10fec99a40f73bfd9467e6d36af31b094fc4dac49d32c9f07a1907022d93ae5ddad088613912d5f7911e5776e3cd76965f             1242 main/binary-all/Packages
- f2d372f5a15768491682be416e0af250a124116c6cfdb4e73e47ba1533c1e373e10ac3200a0dc22b55e8088becd21a46110f8de3f3ffa884e5cd832c759cd1e0              842 main/binary-all/Packages.gz
+ a28d779a32b307771cb787b5338f92d0b56ae9dac4a2c629f103f84304a38ff502bc5779cffd212cbfe252d977e554dbff75a6a5d57ee65117e97635a66e72fd              196 Release
+ e24e79b6b33f942523b855c1398f117fd06896e9f1dc7f89e9ae6a6bb1160c00801338c4b8a7fc5cd4ddd98fa5a47734365276f421dd2a9e3ed4450b46f71a0f             1242 main/binary-all/Packages
+ 053614f273fd439e609bc5d78107cb410399e050593ceea8a022430634179d6a38f4ea3b7f6b426e59bceef0fc604c87ea2c194ac955803b096e78ead1e37c2e              843 main/binary-all/Packages.gz
 -----BEGIN PGP SIGNATURE-----
 
-iHUEARYIAB0WIQTkaAXT+JfFxfCdTNh51K+XhK0MlAUCaxR31AAKCRB51K+XhK0M
-lKblAP96LVYPq+P54WFKq+Kyb6qseSDI31hn9CE8yFMgNy2VogEAst6wuavMt7Ta
-szrq7KNzpy53gIVOzr3i8GeRkgETCwuIdQQBFggAHRYhBPJcAs1cVsmNNF1ruUEc
-VLez6ieeBQJrFHfUAAoJEEEcVLez6ieeME8BAMlZeGkNff8r19UFhp/k7H3WUbKm
-cEaG427qM6A2+8Y+AQCaS8EdlqHYTX9l8vtZei3JWzNhPca+46aqpgaA4PEBBg==
-=FG9Z
+iHUEARYIAB0WIQTkaAXT+JfFxfCdTNh51K+XhK0MlAUCaxTMFQAKCRB51K+XhK0M
+lOadAP9W465OqmbdvfOXMczzYryNC4uVmFUOg/P/aEnRiqk2hwD9F1PJypPPouNX
+sImk33CLjIAE4AjAiwrkGqwuRpWnTgGIdQQBFggAHRYhBPJcAs1cVsmNNF1ruUEc
+VLez6ieeBQJrFMwVAAoJEEEcVLez6ieetw8A/jdoVOUma/3VhqDqZxZmLy/rAiYF
+0IJOpFt2ezPajz9yAQD+WFsLVex8hXQp9ag/acBpV6T2Cdx5uBt1sqez9FLRAg==
+=TioJ
 -----END PGP SIGNATURE-----
