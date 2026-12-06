@@ -100,6 +100,33 @@ class InstallTests(unittest.TestCase):
         r, llamadas = correr_paso_de_dependencias("ubuntu", "python3 inotifywait")
         self.assertNotEqual(r.returncode, 0); self.assertEqual(llamadas, []); self.assertIn("Sin Python 3", r.stdout)
 
+    def test_un_paquete_que_no_existe_no_detiene_la_instalacion_y_en_rhel_se_explica_epel(self):
+        """Rocky sin EPEL: inotify-tools y Lynis no están en los repositorios base."""
+        r, llamadas = correr_paso_de_dependencias("rocky", "inotifywait lynis ss", like="rhel centos fedora", si=True, fallan=("inotify-tools", "lynis"))
+        self.assertEqual(r.returncode, 0, r.stderr); self.assertIn("SIGUIO", r.stdout)
+        self.assertIn("dnf install -y inotify-tools", llamadas); self.assertIn("dnf install -y lynis", llamadas)
+        self.assertIn("dnf install -y iproute", llamadas)                   # el resto se sigue instalando
+        self.assertEqual(sum(1 for c in llamadas if c.startswith("dnf install")), 3)      # uno por uno, nunca todos en una orden
+        for texto in ("EPEL", "sudo dnf install epel-release", "https://docs.fedoraproject.org/en-US/epel/", "inotify-tools (vigilancia de archivos en vivo)", "Lynis (auditoría complementaria)"):
+            self.assertIn(texto, r.stdout)
+        self.assertNotIn("epel-release", " ".join(llamadas))                 # nunca activa EPEL por su cuenta
+
+    def test_en_rhel_sin_ensenar_el_id_de_la_familia_tambien_se_explica_epel(self):
+        for os_id, like in (("ol", "fedora"), ("rhel", "fedora"), ("almalinux", "rhel centos fedora")):
+            r, _ = correr_paso_de_dependencias(os_id, "inotifywait", like=like, si=True, fallan=("inotify-tools",))
+            self.assertIn("EPEL", r.stdout, os_id)
+
+    def test_en_fedora_o_en_otra_familia_no_se_habla_de_epel(self):
+        for os_id, falla in (("fedora", "inotify-tools"), ("arch", "inotify-tools"), ("ubuntu", "inotify-tools")):
+            r, _ = correr_paso_de_dependencias(os_id, "inotifywait ss", si=True, fallan=(falla,))
+            self.assertEqual(r.returncode, 0); self.assertNotIn("EPEL", r.stdout, os_id); self.assertIn("No se pudieron instalar", r.stdout, os_id)
+
+    def test_con_apt_se_actualiza_la_lista_una_sola_vez_y_aunque_falle_se_sigue(self):
+        r, llamadas = correr_paso_de_dependencias("ubuntu", "inotifywait notify-send ss", si=True, fallan=("update", "libnotify-bin"))
+        self.assertEqual(r.returncode, 0); self.assertEqual([c for c in llamadas if " update" in c], ["apt-get update -qq"])
+        self.assertIn("apt-get install -y --no-install-recommends inotify-tools", llamadas)
+        self.assertIn("libnotify (avisos en la pantalla)", r.stdout)
+
     def test_nada_que_instalar(self):
         _, out = simular("ubuntu", " "); self.assertIn("todo está instalado", out); self.assertNotIn("apt-get install", out)
 

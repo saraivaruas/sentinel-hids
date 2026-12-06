@@ -35,6 +35,11 @@ detectar_gestor() {
     *" suse "*|*" opensuse"*) PM=zypper;;
     *) PM="";;
   esac
+  # Familia dnf: «dnf» y, si no existe (CentOS 7 y similares), «yum». Con una distribución simulada se usa siempre dnf.
+  GESTOR_DNF=dnf; [ -n "${SENTINEL_FAKE_OS:-}" ] || command -v dnf >/dev/null 2>&1 || ! command -v yum >/dev/null 2>&1 || GESTOR_DNF=yum
+  # RHEL y derivadas (Rocky, Alma, Oracle, CentOS): inotify-tools y Lynis no están en sus repositorios base sino en EPEL. Fedora sí los trae.
+  ES_RHEL=0
+  case "$PM:$id" in dnf:fedora) ;; dnf:*) case " $id $like " in *" rhel "*|*" centos "*|*" rocky "*|*" almalinux "*|*" ol "*) ES_RHEL=1;; esac;; esac
 }
 # comando -> paquete en cada familia
 paquete() {
@@ -48,7 +53,7 @@ paquete() {
     *:runuser) echo util-linux;;
     *:logrotate) echo logrotate;;
     apt:firewall) echo ufw;; dnf:firewall|zypper:firewall) echo firewalld;; pacman:firewall) echo iptables-nft;;
-    apt:lynis|pacman:lynis|zypper:lynis) echo lynis;;
+    *:lynis) echo lynis;;
   esac
 }
 faltan() {   # comandos que no están instalados (SENTINEL_FAKE_MISSING fuerza la lista, para pruebas)
@@ -74,9 +79,17 @@ mostrar_requisitos() {   # $1 = lista de lo que falta; marca cada requisito con 
     case " $1 " in *" $c "*) echo "   ✖ $(nombre_de "$c")  — falta";; *) echo "   ✔ $(nombre_de "$c")";; esac
   done
 }
+instalar_paquete() {   # $1 = un paquete; devuelve 0 si se instaló (en simulación, siempre)
+  case "$PM" in
+    apt) do_ env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "$1";;
+    dnf) do_ "$GESTOR_DNF" install -y "$1";;
+    pacman) do_ pacman -S --noconfirm --needed "$1";;
+    zypper) do_ zypper --non-interactive install "$1";;
+  esac
+}
 orden_instalar() {   # $1 = paquetes; la orden con la que se instalan a mano en esta familia
   case "$PM" in
-    apt) echo "apt-get install -y $1";; dnf) echo "dnf install -y $1";; pacman) echo "pacman -S --needed $1";; zypper) echo "zypper install $1";;
+    apt) echo "apt-get install -y $1";; dnf) echo "$GESTOR_DNF install -y $1";; pacman) echo "pacman -S --needed $1";; zypper) echo "zypper install $1";;
   esac
 }
 preguntar() {   # $1 = pregunta; devuelve 0 si aceptas (Enter = sí). Sin terminal no se pregunta: se sigue (para automatizar). SENTINEL_FAKE_ANSWER sirve para las pruebas.
@@ -138,12 +151,25 @@ if [ "$DEPS" = 0 ]; then echo "  omitido (--sin-dependencias)"; else
     elif [ -z "${PAQS// /}" ]; then echo "  (sin paquete conocido para esta distribución)"
     else
       echo "  se instalará con $PM: $PAQS"
-      case "$PM" in
-        apt) do_ apt-get update -qq; do_ env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $PAQS;;
-        dnf) do_ dnf install -y $PAQS;;
-        pacman) do_ pacman -S --noconfirm --needed $PAQS;;
-        zypper) do_ zypper --non-interactive install $PAQS;;
-      esac
+      # Uno por uno: si un paquete no existe en esta distribución (p. ej. inotify-tools en RHEL sin EPEL), una sola orden con todos fallaría entera.
+      # Lo que no se pueda instalar se anota y se sigue; solo Python 3 es obligatorio (más abajo se comprueba).
+      [ "$PM" != apt ] || do_ apt-get update -qq || echo "  Aviso: no se pudo actualizar la lista de paquetes de apt (¿sin red?); se intenta igual."
+      INTENTADOS=" "; FALLARON=""
+      for c in $FALTA; do
+        p="$(paquete "$c")"; [ -n "$p" ] || continue
+        case "$INTENTADOS" in *" $p "*) continue;; esac; INTENTADOS="$INTENTADOS$p "
+        if instalar_paquete "$p"; then :; else echo "  ✖ no se pudo instalar $p"; FALLARON="$FALLARON $c"; fi
+      done
+      if [ -n "${FALLARON// /}" ]; then
+        echo; echo "  No se pudieron instalar estos requisitos; Sentinel se instala igual, pero sin:"
+        for c in $FALLARON; do echo "    - $(nombre_de "$c")"; done
+        if [ "$ES_RHEL" = 1 ]; then
+          echo "  inotify-tools y Lynis no vienen en los repositorios base de RHEL y sus derivadas: están en EPEL. Si ese es el motivo, activa EPEL tú (el instalador no lo hace por su cuenta):"
+          echo "    Rocky, Alma u Oracle Linux:  sudo $GESTOR_DNF install epel-release"
+          echo "    RHEL:  sigue la guía https://docs.fedoraproject.org/en-US/epel/"
+        fi
+        echo "  Cuando los tengas disponibles, instálalos con:  sudo ./install.sh --si"
+      fi
     fi
   fi
 fi

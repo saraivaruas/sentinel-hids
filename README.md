@@ -221,6 +221,8 @@ Después de instalar: `sentinel status`, `sentinel test` (debería salir una not
 
 Motor de bloqueo (`[ban] backend = auto`): CrowdSec → firewalld → ufw (activo) → iptables. Todos con caducidad (24 h).
 
+Si un paquete no existe en tu distribución (p. ej. inotify-tools y Lynis en RHEL, Rocky o Alma sin el repositorio EPEL), el instalador sigue con los demás, te dice qué funciones quedan sin él y cómo activar EPEL; nunca activa un repositorio por su cuenta. Solo Python 3 (3.8 o superior) es obligatorio.
+
 Opciones del instalador: `--si` (no preguntar: instalar lo que falte), `--sin-dependencias`, `--sin-limpiar` (no toca la v1). Los paquetes del sistema solo se instalan si respondes «sí» en la terminal o pasas `--si`: sin terminal (cron, una actualización automática) Sentinel se instala igual, pero el instalador solo lista lo que falta y cómo instalarlo.
 Desinstalar: `sudo apt purge sentinel` o `sudo ./uninstall.sh` (`--todo` borra también registros y referencias).
 Generar la versión (paquete + tarball + huellas): `packaging/make-release.sh` → `dist/`.
