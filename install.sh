@@ -226,6 +226,8 @@ do_ find "$DEST.nuevo" -name __pycache__ -prune -exec rm -rf {} +
 ORIGEN=tarball; [ -e "$AQUI/.git" ] && ORIGEN=git
 do_ install -m 644 /dev/stdin "$DEST.nuevo/origen" <<<"$ORIGEN"
 do_ chown -R root:root "$DEST.nuevo"; do_ chmod -R go-w "$DEST.nuevo"
+# sin permisos extendidos (ACL) heredados de la carpeta de arriba: con ellos, otro usuario podría escribir en las cachés de Python que ejecuta root
+if command -v setfacl >/dev/null 2>&1; then do_ setfacl -R -b "$DEST.nuevo" 2>/dev/null || true; fi
 do_ rm -rf "$DEST.viejo"
 if [ -e "$DEST" ]; then do_ mv "$DEST" "$DEST.viejo"; fi
 do_ mv "$DEST.nuevo" "$DEST"

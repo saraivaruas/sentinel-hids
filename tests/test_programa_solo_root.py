@@ -86,5 +86,12 @@ class ProgramaSoloRootTests(unittest.TestCase):
         self.assertTrue(re.search(r"getfacl -R -s -p /opt/sentinel", t))
 
 
+    def test_el_instalador_del_tar_gz_tambien_quita_los_permisos_extendidos(self):
+        with open(os.path.join(ROOT, "install.sh"), encoding="utf-8") as f:
+            t = f.read()
+        i = t.index('do_ chown -R root:root "$DEST.nuevo"; do_ chmod -R go-w "$DEST.nuevo"')
+        self.assertLess(i, t.index('setfacl -R -b "$DEST.nuevo"'))
+        self.assertLess(t.index('setfacl -R -b "$DEST.nuevo"'), t.index('do_ mv "$DEST.nuevo" "$DEST"'))
+
 if __name__ == "__main__":
     unittest.main()
