@@ -4,6 +4,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+### Corregido
+- **Al instalar o actualizar con el .deb, en `/opt/sentinel` solo puede escribir root.** La prueba nueva de la actualización encontró que, tras pasar de una instalación con el `.tar.gz` al `.deb`, un usuario normal podía reescribir una caché de Python del programa (en `__pycache__`), y esas cachés las ejecuta root. Ahora el paquete, al instalarse, borra las cachés que quedaron (Python las vuelve a crear como root), deja todo el programa de `root:root` sin escritura para el grupo ni para otros y quita los permisos extendidos (ACL). La revisión de integridad ya avisaba de ese cambio, porque solo acepta una caché de root que coincide con su código.
+
 ## [2.12.8] - 2026-12-05
 
 Tercera parte del plan de corrección que salió de la revisión completa del 2026-12-05. Trae la fase C, instalación y actualización confiables, y la fase D, que lleva a la integración continua las pruebas de lo importante: actualizar desde la versión publicada, la firma real, la desinstalación y más sistemas. Está firmada con la misma clave que la 2.12.7. Se recomienda actualizar.
