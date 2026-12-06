@@ -54,6 +54,26 @@ class DespedidaTests(unittest.TestCase):
             with open(os.path.join(ROOT, archivo), encoding="utf-8") as f:
                 self.assertIn("despedida", f.read(), archivo)
 
+    def test_los_desinstaladores_de_linux_quitan_la_bandeja_el_autoarranque_y_polkit(self):
+        def leer(archivo):
+            with open(os.path.join(ROOT, archivo), encoding="utf-8") as f:
+                return f.read()
+        todo = leer("uninstall.sh")
+        for resto in ("/etc/xdg/autostart/sentinel-tray.desktop", "/usr/share/polkit-1/actions/org.sentinel.policy"):
+            self.assertIn(resto, todo)       # en el .deb los borra dpkg (sin conffiles); aquí hay que borrarlos
+        for archivo in ("uninstall.sh", "packaging/debian/prerm"):
+            self.assertIn("pkill -f '/opt/sentinel tray$'", leer(archivo), archivo)
+        prerm = leer("packaging/debian/prerm")
+        self.assertEqual(prerm.count("pkill"), 1)
+        bloque = prerm.split('if [ "$1" = "remove" ]')[-1]      # el último bloque, el de remove/purge: nunca en upgrade
+        self.assertIn("pkill", bloque)
+        self.assertNotIn("upgrade", prerm)
+
+    def test_los_scripts_de_shell_son_validos(self):
+        import subprocess
+        for archivo in ("uninstall.sh", "packaging/debian/prerm"):
+            self.assertEqual(subprocess.run(["bash", "-n", os.path.join(ROOT, archivo)]).returncode, 0, archivo)
+
 
 if __name__ == "__main__":
     unittest.main()

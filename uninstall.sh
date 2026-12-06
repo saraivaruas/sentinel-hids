@@ -12,6 +12,8 @@ systemctl disable --now sentinel-monitor.service sentinel-honeypot.service senti
 rm -f /etc/systemd/system/sentinel-*.service /etc/systemd/system/sentinel-*.timer /usr/local/bin/sentinel /etc/logrotate.d/sentinel
 rm -rf /opt/sentinel
 rm -f /usr/share/applications/sentinel.desktop /usr/share/icons/hicolor/scalable/apps/sentinel.svg
+rm -f /etc/xdg/autostart/sentinel-tray.desktop /usr/share/polkit-1/actions/org.sentinel.policy      # autoarranque del ícono de la bandeja y permiso de polkit
+pkill -f '/opt/sentinel tray$' 2>/dev/null || true      # el ícono de la bandeja (uno por usuario con sesión abierta) sigue corriendo aunque se borre el programa
 systemctl daemon-reload
 ufw status 2>/dev/null | grep -q sentinel-senuelo && for p in $(ufw status numbered | grep sentinel-senuelo | awk -F'[][]' '{print $2}' | sort -rn); do yes | ufw delete "$p" >/dev/null; done || true
 if [ "${1:-}" = "--todo" ]; then rm -rf /var/lib/sentinel /var/log/sentinel /etc/sentinel; userdel sentinel 2>/dev/null || true; echo "Todo eliminado."; else echo "Programa eliminado. Se conservan /var/lib/sentinel, /var/log/sentinel y /etc/sentinel (usa --todo para borrarlos)."; fi

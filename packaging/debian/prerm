@@ -13,6 +13,8 @@ fi
 if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
   # con el vigilante ya detenido: se quitan los bloqueos y se dejan a salvo (fuera de /var/lib/sentinel) las copias para deshacer los cambios
   if [ -x /usr/bin/sentinel ]; then /usr/bin/sentinel despedida || echo "Aviso: no se pudieron quitar los bloqueos o guardar las copias de /var/lib/sentinel." >&2; /usr/bin/sentinel pin revocar >/dev/null 2>&1 || true; fi
+  # el ícono de la bandeja (uno por usuario con sesión abierta) sigue corriendo aunque se borre el programa; dpkg ya borra su autoarranque y el permiso de polkit
+  pkill -f '/opt/sentinel tray$' 2>/dev/null || true
   ufw status numbered 2>/dev/null | grep -q sentinel-senuelo && for p in $(ufw status numbered | grep sentinel-senuelo | awk -F'[][]' '{print $2}' | sort -rn); do yes | ufw delete "$p" >/dev/null; done || true
 fi
 exit 0
