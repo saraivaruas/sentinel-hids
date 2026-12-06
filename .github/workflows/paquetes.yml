@@ -57,6 +57,58 @@ jobs:
       - name: Probar install.sh en una distribución limpia
         run: docker run --rm -e SENTINEL_SIN_ADM="${{ matrix.sin_adm }}" -v "$PWD:/src:ro" "${{ matrix.imagen }}" bash /src/tests/instalador/probar.sh
 
+  actualizar:
+    name: Actualizar de la versión publicada al .deb nuevo (${{ matrix.desde }}, ${{ matrix.os }})
+    # Corre DIRECTAMENTE en la máquina de GitHub (sin contenedor): tiene systemd de verdad y root con sudo. Es la actualización que hará un usuario
+    # real: la versión que está publicada hoy, instalada con su .deb o con el install.sh de su tarball, y luego el .deb nuevo con apt-get.
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+        desde: [deb, tarball]
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DESDE: ${{ matrix.desde }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Elegir la versión anterior y la versión con la que se construye
+        run: |
+          set -euo pipefail
+          VERSION_HEAD="$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' sentinel/core.py)"
+          [ -n "$VERSION_HEAD" ] || { echo "no encuentro VERSION en sentinel/core.py"; exit 1; }
+          # la publicación anterior es la de versión más alta que no pasa a la de HEAD: la que tienen hoy los usuarios
+          TAG="$(gh release list -R "$GITHUB_REPOSITORY" --limit 30 --json tagName,isDraft,isPrerelease | python3 -I tests/actualizar/elegir.py anterior "$VERSION_HEAD")"
+          [ -n "$TAG" ] || { echo "no hay ninguna publicación anterior a v${VERSION_HEAD}"; exit 1; }
+          # si la versión de HEAD no es mayor que la anterior, solo en la copia de la CI se sube a «<anterior>.1»: así es una actualización de verdad para dpkg
+          NUEVA="$(python3 -I tests/actualizar/elegir.py nueva "$VERSION_HEAD" "${TAG#v}")"
+          if [ "$NUEVA" != "$VERSION_HEAD" ]; then
+            sed -i "s/^VERSION = \".*\"$/VERSION = \"${NUEVA}\"/" sentinel/core.py
+          fi
+          grep -qx "VERSION = \"${NUEVA}\"" sentinel/core.py
+          echo "Versión anterior: ${TAG}. Versión de HEAD: ${VERSION_HEAD}. Se construye la ${NUEVA}."
+          { echo "TAG=${TAG}"; echo "NUEVA=${NUEVA}"; echo "CARPETA=${RUNNER_TEMP}/anterior"; } >> "$GITHUB_ENV"
+      - name: Bajar la publicación anterior y verificar su firma y sus huellas
+        run: |
+          set -euo pipefail
+          mkdir -p "$CARPETA"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p 'sentinel*' -p 'SHA256SUMS*' -D "$CARPETA"
+          ls -l "$CARPETA"
+          # la firma, con la clave pública que va en git: gpg (en un llavero temporal) y el verificador propio de Sentinel tienen que aceptarla los dos
+          python3 tests/firma/verificar_publicada.py "$CARPETA"
+          cd "$CARPETA"
+          sha256sum -c --ignore-missing SHA256SUMS | tee comprobado.txt
+          # «--ignore-missing» pasa en silencio si no encontró nada que comprobar: aquí tienen que estar el .deb y el tarball
+          [ "$(grep -c ': OK$' comprobado.txt)" -ge 2 ] || { echo "no se comprobó el .deb y el tarball de ${TAG}"; exit 1; }
+          rm comprobado.txt
+      - name: Construir el .deb nuevo
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends fakeroot dpkg-dev
+          echo "DEB_NUEVO=$(./packaging/build-deb.sh)" >> "$GITHUB_ENV"
+      - name: Actualizar y comprobar servicios, señuelos, clave, configuración, bloqueos e integridad
+        run: sudo bash tests/actualizar/probar.sh "$DESDE" "$CARPETA" "$DEB_NUEVO" "$NUEVA" "$PWD"
+
   appstream:
     name: AppStream y lanzador de escritorio
     runs-on: ubuntu-24.04
