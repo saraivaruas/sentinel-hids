@@ -42,6 +42,21 @@ class BashDeMacTests(unittest.TestCase):
                         malas.append(f"{os.path.relpath(ruta, ROOT)}:{n}: {linea.strip()[:120]}")
         self.assertEqual(malas, [], "usa ${VARIABLE} cuando le sigue una letra no ASCII (el bash 3.2 de macOS la toma como parte del nombre)")
 
+    def test_nada_que_el_bash_3_2_no_entienda(self):
+        # bash 4 o posterior; los instaladores de macOS corren con /bin/bash 3.2, y las pruebas ejecutan allí también los de Linux
+        nuevas = {"arreglos asociativos": r"\b(declare|local|typeset)\s+-[a-zA-Z]*A", "mapfile/readarray/coproc": r"\b(mapfile|readarray|coproc)\b",
+                  "mayúsculas o minúsculas con ${x,,} o ${x^^}": r"\$\{[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?(,,?|\^\^?)\}", "|& y &>>": r"\|&|&>>",
+                  ";;& en case": r";;&", "[[ -v ]]": r"\[\[\s+-v\s", "${x@Q} y similares": r"\$\{[A-Za-z_][A-Za-z0-9_]*@[QEPAaKku]\}", "wait -n": r"\bwait\s+-n\b"}
+        malas = []
+        for ruta in scripts_de_shell():
+            with open(ruta, encoding="utf-8", errors="replace") as f:
+                for n, linea in enumerate(f, 1):
+                    codigo = COMENTARIO.split(linea, 1)[0]
+                    malas += [f"{os.path.relpath(ruta, ROOT)}:{n}: {que}" for que, patron in nuevas.items() if re.search(patron, codigo)]
+        self.assertEqual(malas, [], "el bash 3.2 de macOS no lo entiende")
+        for ejemplo in ("declare -A mapa", 'echo "${nombre,,}"', "cmd |& tee", "mapfile -t lineas", '[[ -v VAR ]]'):
+            self.assertTrue(any(re.search(p, ejemplo) for p in nuevas.values()), ejemplo)
+
     def test_la_comprobacion_detecta_el_caso(self):
         self.assertTrue(PEGADA.search('echo "Aviso: «$USUARIO» no está"'))
         self.assertFalse(PEGADA.search('echo "Aviso: «${USUARIO}» no está"'))
