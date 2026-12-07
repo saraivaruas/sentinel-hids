@@ -84,6 +84,31 @@ def listeners() -> dict[str, dict]:
     return parse_listeners(out) if rc == 0 else {}
 
 
+# el grupo de control que systemd le pone al servicio de señuelos: sin ser administrador nadie puede meter un proceso en system.slice
+CGROUP_SENUELOS = "cgroup:/system.slice/sentinel-honeypot.service"
+
+
+def parse_senuelos(text: str) -> set[str]:
+    """Salida de `ss -H -ltn --cgroup` -> {«tcp/5900», …}: puertos donde TODO lo que escucha es el servicio de señuelos de Sentinel."""
+    propios, ajenos = set(), set()
+    for ln in text.splitlines():
+        f = ln.split()
+        if len(f) < 5 or f[0] != "LISTEN":
+            continue
+        port = split_addr(f[3])[1]
+        if port:
+            (propios if CGROUP_SENUELOS in f[5:] else ajenos).add(f"tcp/{port}")
+    return propios - ajenos
+
+
+def senuelos_escuchando() -> set[str]:
+    """Puertos que abre Sentinel como trampa. Si no se puede comprobar (macOS, un `ss` antiguo) devuelve vacío: ante la duda, se muestran."""
+    if plataforma.ES_MAC:
+        return set()
+    rc, out = core.run(["ss", "-H", "-ltn", "--cgroup"], 10)
+    return parse_senuelos(out) if rc == 0 else set()
+
+
 def usb_de_ioreg(texto: str) -> list[str]:
     """Salida de `ioreg -p IOUSB -l -w0` (macOS) -> «idVendor:idProduct nombre», como en Linux."""
     res, actual = set(), {}

@@ -6,7 +6,7 @@ import unittest
 from unittest import mock
 
 from helpers import Env
-from sentinel import cli, conector, core, hostcheck, remote, ui
+from sentinel import cli, conector, core, hostcheck, plataforma, remote, ui
 
 
 class ConectorTests(unittest.TestCase):
@@ -90,6 +90,29 @@ class ConectorTests(unittest.TestCase):
         self.assertEqual({e["kind"] for e in d["datos_no_confiables"]}, {"fuerza_bruta", "intento_detener", "modified"})
         self.assertNotIn("198.51.100.9", t)
         self.assertEqual(len(d["sesiones_abiertas_ahora"]), 1)
+
+    def test_accesos_no_cuenta_los_senuelos_propios_como_acceso_remoto(self):
+        senuelo = " cgroup:/system.slice/sentinel-honeypot.service"
+        ss = ("LISTEN 0 100 0.0.0.0:5900 0.0.0.0:*" + senuelo + "\n"
+              "LISTEN 0 100 0.0.0.0:2222 0.0.0.0:*" + senuelo + "\n"
+              "LISTEN 0 100 0.0.0.0:5901 0.0.0.0:* cgroup:/user.slice/user-1000.slice/user@1000.service/app.slice/sentinel-honeypot.service\n"      # un impostor sin privilegios
+              "LISTEN 0 100 0.0.0.0:5902 0.0.0.0:*" + senuelo + "\n"
+              "LISTEN 0 100 [::]:5902 [::]:* cgroup:/system.slice/otro.service\n"      # en ese puerto además escucha otro programa
+              "LISTEN 0 100 0.0.0.0:5903 0.0.0.0:*\n")
+        puertos = {f"tcp/{p}": {"proc": "?", "scope": "todas las interfaces", "port": p} for p in (5900, 5901, 5902, 5903)}
+        run = lambda c, t=0: (0, ss) if "--cgroup" in c else (0, "")
+        with mock.patch.object(hostcheck, "listeners", lambda: puertos), mock.patch.object(core, "run", run), mock.patch.object(plataforma, "ES_MAC", False):
+            mal, t = self._usar(conector.Conector(), "accesos")
+        self.assertFalse(mal)
+        d = json.loads(t)
+        self.assertEqual([p["puerto"] for p in d["accesos_remotos_escuchando"]], ["tcp/5901", "tcp/5902", "tcp/5903"])
+        self.assertEqual(d["senuelos_de_sentinel"], ["tcp/2222", "tcp/5900"])
+
+    def test_si_no_se_puede_saber_de_quien_es_un_puerto_se_muestra(self):
+        puertos = {"tcp/5900": {"proc": "?", "scope": "todas las interfaces", "port": 5900}}
+        with mock.patch.object(hostcheck, "listeners", lambda: puertos), mock.patch.object(core, "run", lambda c, t=0: (255, "ss: unrecognized option '--cgroup'")):
+            _, t = self._usar(conector.Conector(), "accesos")
+        self.assertEqual([p["puerto"] for p in json.loads(t)["accesos_remotos_escuchando"]], ["tcp/5900"])
 
     def test_el_resumen_para_otro_equipo_incluye_las_senales(self):
         salida = io.StringIO()

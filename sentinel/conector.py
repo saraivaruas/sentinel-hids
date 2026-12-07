@@ -121,7 +121,10 @@ class Conector:
         dias = max(1, min(30, int(a.get("dias", 7))))
         rc, salida = core.run(["who"], 8)
         puertos = []
+        senuelos = hostcheck.senuelos_escuchando()          # el señuelo del 5900 imita a VNC: no es un acceso remoto
         for clave, v in sorted(hostcheck.listeners().items()):
+            if clave in senuelos:
+                continue
             tipo = PUERTOS_REMOTOS.get(v["port"]) if clave.startswith("tcp/") else None
             if v["proc"] in PROGRAMAS_REMOTOS:
                 tipo = tipo or v["proc"]
@@ -130,7 +133,8 @@ class Conector:
                                 "alcance": v["scope"]})
         halladas = senales(core.now() - dias * 86400, 10_000)
         return {"sesiones_abiertas_ahora": salida.strip().splitlines() if rc == 0 else "no se pudo consultar",
-                "accesos_remotos_escuchando": puertos, "datos_no_confiables": halladas[:60], "senales_encontradas": len(halladas), "dias": dias,
+                "accesos_remotos_escuchando": puertos, "senuelos_de_sentinel": sorted(senuelos, key=lambda c: int(c.split("/")[1])),
+                "datos_no_confiables": halladas[:60], "senales_encontradas": len(halladas), "dias": dias,
                 "limites": "Solo cubre lo que Sentinel registró desde que está instalado (o desde que se borró el historial). Un ingreso correcto desde la red local no se registra: míralo en las sesiones."}
 
     def eventos(self, a: dict) -> dict:
