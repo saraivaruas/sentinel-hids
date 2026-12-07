@@ -76,4 +76,4 @@ def c_sentinel(cfg):
 
 CHECKS = [("firewall", "Cortafuegos", c_firewall), ("sip", "Integridad del sistema", c_sip), ("filevault", "Cifrado del disco", c_filevault),
           ("gatekeeper", "Aplicaciones", c_gatekeeper), ("autoupdates", "Actualización automática", c_actualizaciones), ("ssh", "SSH", c_ssh),
-          ("home", "Credenciales del usuario", audit.c_home_secrets), ("sentinel", "Sentinel", c_sentinel)]
+          ("home", "Credenciales del usuario", audit.c_home_secrets), ("sentinel", "Sentinel", c_sentinel), ("programa", "Programa de Sentinel", audit.c_programa)]

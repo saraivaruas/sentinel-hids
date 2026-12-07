@@ -52,7 +52,7 @@ class CliTests(unittest.TestCase):
             with unittest.mock.patch.object(audit, "CHECKS", rapidas):
                 rc, out = self.run_cli("audit", "--json")
             r = json.loads(out); self.assertTrue(0 <= r["score"] <= 100); self.assertEqual(len(r["checks"]), len(rapidas))
-            self.assertEqual(len(audit.CHECKS), 16)       # el conjunto completo sigue ahí
+            self.assertEqual(len(audit.CHECKS), 17)       # el conjunto completo sigue ahí
         finally:
             e.close()
 

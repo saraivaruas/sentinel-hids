@@ -69,7 +69,7 @@ def cmd_status(a) -> int:
 
 
 def cmd_doctor(a) -> int:
-    """Revisa la instalación (solo lectura): origen, instalaciones mezcladas, clave de firma, actualizaciones y monitor."""
+    """Revisa la instalación (solo lectura): origen, instalaciones mezcladas, quién puede escribir en el programa, clave de firma, actualizaciones y monitor."""
     if a.reparar:
         return _doctor_reparar(a)
     r = doctor.revisar(core.load_config())
@@ -108,9 +108,11 @@ def _doctor_reparar(a) -> int:
         f = fim.Fim(cfg, al, allow)
         base = f.load()
         if base is not None:
-            vigilados = [p for p in propios if p in base.get("files", {}) or any(k.startswith(p.rstrip("/") + "/") for k in base.get("files", {}))]
-            if vigilados:
-                f.accept(vigilados)
+            amplias, exactas = doctor.rutas_a_aceptar(pendientes, base.get("files", {}))
+            if amplias:
+                f.accept(amplias)
+            if exactas:
+                f.accept(exactas, exacto=True)
     else:
         log("No hay nada que se pueda reparar solo.")
     despues = doctor.revisar(cfg)
@@ -1298,7 +1300,7 @@ def main(argv=None) -> int:
     s = sub.add_parser("excepciones", help="programas de confianza y carpetas de trabajo (ver, o agregar el ejemplo de Claude)"); s.add_argument("accion", nargs="?", default="ver", choices=["ver", "claude"]); s.set_defaults(fn=cmd_excepciones)
     s = sub.add_parser("historial", help="ver o borrar el historial (eventos, atacantes e informes)"); s.add_argument("accion", nargs="?", default="ver", choices=["ver", "borrar"]); s.add_argument("--si", action="store_true", help="no preguntar"); s.set_defaults(fn=cmd_historial)
     s = sub.add_parser("update", help="busca una versión nueva y, si quieres, la instala"); s.add_argument("--instalar", action="store_true", help="descargar, verificar e instalar (necesita sudo)"); s.add_argument("--auto", action="store_true", help="lo usa el temporizador: instala solo versiones firmadas, si [update] auto = yes"); s.set_defaults(fn=cmd_update)
-    s = sub.add_parser("doctor", help="revisa la instalación: origen, instalaciones mezcladas, clave de firma, actualizaciones y monitor (solo lectura)"); s.add_argument("--json", action="store_true"); s.add_argument("--reparar", action="store_true", help="repara lo que se pueda (necesita sudo y el PIN, si hay uno)"); s.set_defaults(fn=cmd_doctor)
+    s = sub.add_parser("doctor", help="revisa la instalación: origen, instalaciones mezcladas, quién puede escribir en el programa, clave de firma, actualizaciones y monitor (solo lectura)"); s.add_argument("--json", action="store_true"); s.add_argument("--reparar", action="store_true", help="repara lo que se pueda (necesita sudo y el PIN, si hay uno)"); s.set_defaults(fn=cmd_doctor)
     sub.add_parser("packets", help="qué es un paquete y los últimos paquetes sospechosos").set_defaults(fn=cmd_packets)
     s = sub.add_parser("audit", help="revisa la postura de seguridad del equipo"); s.add_argument("--json", action="store_true"); s.set_defaults(fn=cmd_audit)
     s = sub.add_parser("report", help="genera el informe HTML"); s.add_argument("--dias", type=int, default=7); s.add_argument("--lynis", action="store_true"); s.set_defaults(fn=cmd_report)

@@ -57,7 +57,7 @@ class ReparacionesTests(ReparacionBase):
         FalsaReferencia.vigiladas = {self.ctx.enlace_local: {}}
         rc, out = self.reparar()
         self.assertFalse(os.path.lexists(self.ctx.enlace_local)); self.assertEqual(rc, 0, out)
-        self.assertIn("→ Quitar el enlace sobrante", out); self.assertIn("hecho: enlace quitado", out); self.assertIn("Después de reparar: Resumen: 8 bien, 0 aviso(s), 0 fallo(s)", out)
+        self.assertIn("→ Quitar el enlace sobrante", out); self.assertIn("hecho: enlace quitado", out); self.assertIn("Después de reparar: Resumen: 9 bien, 0 aviso(s), 0 fallo(s)", out)
         self.assertEqual([e[0] for e in self.eventos], ["marcar", "aceptar"]); self.assertEqual(self.eventos[1][1], [self.ctx.enlace_local])
 
     def test_unidades_viejas_se_quitan_y_despues_systemctl_daemon_reload(self):

@@ -223,11 +223,33 @@ def c_sentinel(cfg):
     return FAIL, "Sentinel v2 no está activo: " + ", ".join(f"{k}={v}" for k, v in st.items()), "sudo ./install.sh"
 
 
+def c_programa(cfg, destino: str | None = None, tope: str = "/", run=None, uid_root: int = 0, gid_root: int = 0):
+    """Quién puede escribir en el programa de Sentinel, en lo que tiene dentro y en las carpetas de arriba (lo mismo que mira «sentinel doctor»)."""
+    from . import solo_root, update
+    r = solo_root.revisar(destino or update.DESTINO, run, plataforma.ES_MAC, uid_root, gid_root, tope)
+    if not r["existe"]:
+        return INFO, f"Sentinel no está instalado en {r['destino']}", ""
+    sin_acl = f" (no se revisaron los permisos extendidos: {r['acl']})" if r["acl"] else ""
+    if r["enlace"]:
+        return FAIL, f"{r['destino']} es un enlace a {r['enlace']}, no la carpeta del programa", f"Míralo con: ls -ld {r['destino']}"
+    malo, arreglos = [], []
+    if r["programa"]:
+        malo.append(f"{len(r['programa'])} elemento(s) de {r['destino']} no son solo de root (p. ej. {r['programa'][0]['ruta']}: {', '.join(r['programa'][0]['motivos'])})")
+        arreglos.append("sudo sentinel doctor --reparar")
+    if r["arriba"]:
+        malo.append("por encima del programa, " + "; ".join(f"{x['ruta']}: {', '.join(x['motivos'])}" for x in r["arriba"]))
+        arreglos.append(solo_root.comandos_arriba(r["arriba"], plataforma.ES_MAC))
+    if not malo:
+        return OK, f"Solo root puede escribir en {r['destino']} y en las carpetas de arriba" + sin_acl, ""
+    estado = FAIL if solo_root.grave(r["programa"] + r["arriba"]) else WARN
+    return estado, "Otros usuarios podrían cambiar el programa que ejecuta root: " + "; ".join(malo) + sin_acl, " · ".join(arreglos)
+
+
 CHECKS = [("firewall", "Cortafuegos", c_firewall), ("ids", "Bloqueo de atacantes", c_ids), ("auditd", "Registro de auditoría", c_auditd), ("ssh", "SSH", c_ssh),
           ("www", "Carpetas web", c_www), ("worldwritable", "Archivos de sistema", c_worldwritable), ("listeners", "Servicios expuestos", c_listeners), ("sysctl", "Kernel", c_sysctl),
           ("updates", "Actualizaciones", c_updates), ("autoupdates", "Actualización automática", c_autoupdates), ("login_defs", "Contraseñas y permisos", c_login_defs),
           ("home", "Credenciales del usuario", c_home_secrets), ("docker", "Docker", c_docker), ("legacy", "Versión anterior", c_legacy), ("authlog", "Registro de accesos", c_authlog),
-          ("sentinel", "Sentinel", c_sentinel)]
+          ("sentinel", "Sentinel", c_sentinel), ("programa", "Programa de Sentinel", c_programa)]
 
 
 def run_audit(cfg=None) -> dict:

@@ -42,16 +42,17 @@ class FalsoEquipo:
 
 class Base(unittest.TestCase):
     def setUp(self):
+        viejo = os.umask(0o022); self.addCleanup(os.umask, viejo)       # como lo deja un instalador: sin escritura para el grupo (algunos usuarios tienen 002)
         self.e = Env(); self.addCleanup(self.e.close)
         self.raiz = os.path.join(self.e.dir, "raiz")
         r = lambda *p: os.path.join(self.raiz, *p)
         for d in (r("opt", "sentinel", "bin"), r("etc", "systemd", "system"), r("lib", "systemd", "system"), r("usr", "local", "bin"), r("etc", "apt", "keyrings"), r("etc", "apt", "sources.list.d"), r("usr", "share", "keyrings")):
             os.makedirs(d)
-        self.eq = FalsoEquipo()
+        self.eq = FalsoEquipo()                                   # «root» es quien corre las pruebas, con el grupo de la carpeta (en macOS lo nuevo hereda el de su carpeta)
         self.clave = r("opt", "sentinel", "release-key.asc"); shutil.copyfile(CLAVE_REAL, self.clave)
         self.ctx = doctor.Ctx(destino=r("opt", "sentinel"), enlace_local=r("usr", "local", "bin", "sentinel"), etc_systemd=r("etc", "systemd", "system"), lib_systemd=r("lib", "systemd", "system"),
                               apt_lista=r("etc", "apt", "sources.list.d", "sentinel.list"), apt_keyrings=r("etc", "apt", "keyrings"), llavero_paquete=r("usr", "share", "keyrings", "sentinel.gpg"),
-                              clave=self.clave, run=self.eq.run, es_mac=False, es_root=True, uid_root=os.getuid(), ahora=AHORA)
+                              clave=self.clave, run=self.eq.run, es_mac=False, es_root=True, uid_root=os.getuid(), gid_root=os.stat(self.raiz).st_gid, raiz=self.raiz, ahora=AHORA)
         self.origen("tarball"); self.latido(5)
         for p in (mock.patch.object(update.plataforma, "ES_MAC", False), mock.patch.dict(os.environ, {"SNAP": ""})):
             p.start(); self.addCleanup(p.stop)
@@ -80,7 +81,7 @@ class SanoTests(Base):
         r = self.revisar()
         self.assertEqual([c["estado"] for c in r["checks"] if c["estado"] != "ok"], [])
         self.assertEqual(r["salida"], 0); self.assertEqual(r["resumen"]["reparables"], 0); self.assertEqual(r["origen"], "tarball")
-        self.assertEqual({"origen", "mezcla", "clave", "act_config", "act_timer", "act_consulta", "act_ultimo", "monitor"}, set(self.por_id(r)))
+        self.assertEqual({"origen", "mezcla", "programa", "clave", "act_config", "act_timer", "act_consulta", "act_ultimo", "monitor"}, set(self.por_id(r)))
 
     def test_es_solo_lectura(self):
         def foto():
@@ -90,7 +91,7 @@ class SanoTests(Base):
         antes = foto(); self.revisar(); self.assertEqual(foto(), antes)
         self.assertTrue(os.path.islink(self.ctx.enlace_local)); self.assertTrue(os.path.isdir(self.ctx.destino + ".nuevo"))
         for o in self.eq.ordenes:
-            self.assertIn(o[0], ("dpkg-query", "snap", "systemctl", "pgrep")); self.assertNotIn(o[1:2], (["daemon-reload"], ["restart"], ["start"], ["stop"]))
+            self.assertIn(o[0], ("dpkg-query", "snap", "systemctl", "pgrep", "getfacl")); self.assertNotIn(o[1:2], (["daemon-reload"], ["restart"], ["start"], ["stop"]))
 
 
 class OrigenTests(Base):
@@ -336,7 +337,7 @@ class OrdenTests(Base):
 
     def test_texto_sano(self):
         rc, out = self.correr()
-        self.assertEqual(rc, 0); self.assertIn("[ok]", out); self.assertNotIn("[aviso]", out); self.assertIn("Resumen: 8 bien, 0 aviso(s), 0 fallo(s).", out); self.assertNotIn("--reparar", out)
+        self.assertEqual(rc, 0); self.assertIn("[ok]", out); self.assertNotIn("[aviso]", out); self.assertIn("Resumen: 9 bien, 0 aviso(s), 0 fallo(s).", out); self.assertNotIn("--reparar", out)
         self.assertNotIn("sin permisos de administrador", out)
 
     def test_texto_con_problemas_dice_como_arreglar_y_cuantos_se_reparan(self):

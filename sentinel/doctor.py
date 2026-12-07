@@ -1,4 +1,5 @@
-"""`sentinel doctor`: revisa la instalación de Sentinel (de qué forma se instaló, restos de otras formas, clave de firma, actualizaciones y monitor).
+"""`sentinel doctor`: revisa la instalación de Sentinel (de qué forma se instaló, restos de otras formas, quién puede escribir en el programa, clave de
+firma, actualizaciones y monitor).
 
 Solo lee. Cada comprobación da «ok», «aviso» o «fallo», con una frase llana y, si hay arreglo, cómo hacerlo. Las rutas y los comandos se pueden
 inyectar (`Ctx`) para probarlo con carpetas temporales, sin tocar el equipo real."""
@@ -13,7 +14,7 @@ import tempfile
 import time
 from dataclasses import dataclass
 
-from . import core, openpgp, plataforma, servicio, sigcheck, update
+from . import core, manifiesto, openpgp, plataforma, servicio, sigcheck, solo_root, update
 
 OK, AVISO, FALLO = "ok", "aviso", "fallo"
 DIAS_AVISO_CLAVE = sigcheck.DIAS_AVISO_CLAVE            # un único valor compartido con la actualización automática
@@ -36,7 +37,9 @@ class Ctx:
     run: object = None
     es_mac: object = None
     es_root: object = None
-    uid_root: int = 0                      # el dueño que debe tener el llavero de APT para tocarlo (root)
+    uid_root: int = 0                      # el dueño que debe tener el llavero de APT para tocarlo (root), y el del programa
+    gid_root: int = 0                      # el grupo que debe tener el programa (root; wheel en macOS, que también es el 0)
+    raiz: str = "/"                        # hasta dónde se miran las carpetas de arriba del programa (las pruebas usan una carpeta temporal)
     ahora: object = None
 
     def __post_init__(self):
@@ -182,7 +185,57 @@ def _mezcla_carpetas(ctx: Ctx) -> dict | None:
                  reparar={"tipo": "carpetas", "rutas": c, "anuncio": "Borrar las carpetas sobrantes: " + ", ".join(c)})
 
 
-# ---------- c) clave de firma
+# ---------- c) programa solo de root
+TITULO_PROGRAMA = "Programa solo de root"
+
+
+def _programa(ctx: Ctx) -> list[dict]:
+    """Quién puede escribir en el programa (que ejecuta root), en lo que tiene dentro y en las carpetas de arriba. Solo se repara el programa."""
+    r = solo_root.revisar(ctx.destino, ctx.run, ctx.es_mac, ctx.uid_root, ctx.gid_root, ctx.raiz)
+    if not r["existe"]:
+        return []
+    d, p, a, out = r["destino"], r["programa"], r["arriba"], []
+    sin_acl = f" (No se revisaron los permisos extendidos, ACL: {r['acl']}.)" if r["acl"] else ""
+    if r["enlace"]:
+        out.append(_item("programa", TITULO_PROGRAMA, FALLO, f"{d} no es una carpeta sino un enlace a {r['enlace']}: quien pueda cambiar ese enlace o lo que hay al otro lado decide qué ejecuta root.",
+                         f"Míralo con: ls -ld {d}. Si no lo pusiste tú, reinstala desde la última publicación: {GUIA_REINSTALAR}"))
+    elif p:
+        grave = solo_root.grave(p)
+        estado = FALLO if grave else AVISO
+        if grave:
+            texto = f"En el programa de Sentinel ({d}), que ejecuta root, hay {len(p)} elemento(s) que no son solo de root: quien pueda escribir en ellos puede hacer que root ejecute lo que quiera."
+        else:
+            texto = (f"En el programa de Sentinel ({d}) hay {len(p)} elemento(s) de otro grupo o con permisos extendidos (ACL). Hoy no dan escritura a nadie más, "
+                     "pero no deberían estar: lo que se cree dentro puede heredar esos permisos.")
+        texto += sin_acl
+        if _actualizacion_en_curso(ctx):
+            out.append(_item("programa", TITULO_PROGRAMA, estado, texto + " Ahora mismo hay una actualización en marcha, así que no se toca.", "Espera a que termine y vuelve a revisar con: sentinel doctor",
+                             detalle=solo_root.detalle(p)))
+        else:
+            arreglo = "Se puede reparar con: sudo sentinel doctor --reparar (borra las cachés de Python y deja todo de root, sin escritura para el grupo ni para otros y sin permisos extendidos)."
+            if grave:
+                arreglo += f" Como otro usuario pudo cambiar el programa, si no estás seguro de que nadie lo tocó, reinstálalo después desde la última publicación: {GUIA_REINSTALAR}"
+            marcar = sorted({x["ruta"] for x in p} | set(r["caches"]))
+            out.append(_item("programa", TITULO_PROGRAMA, estado, texto, arreglo, detalle=solo_root.detalle(p),
+                             reparar={"tipo": "programa", "rutas": [d], "marcar": marcar, "solo_metadatos": True,
+                                      "anuncio": f"Dejar {d} solo de root: borrar las cachés de Python, dueño root, sin escritura para el grupo ni para otros y sin permisos extendidos (ACL)"}))
+    else:
+        arriba_ok = f" y en las carpetas de arriba ({', '.join(r['carpetas_arriba'])})" if not a and r["carpetas_arriba"] else ""
+        out.append(_item("programa", TITULO_PROGRAMA, OK, f"Solo root puede escribir en el programa de Sentinel ({d}), en todo lo que tiene dentro{arriba_ok}." + sin_acl))
+    if a:
+        rutas = ", ".join(x["ruta"] for x in a)
+        if solo_root.grave(a):
+            estado, texto = FALLO, (f"Alguien más que root puede escribir en {rutas}, por encima del programa: quien escribe ahí puede renombrar {d} y poner otro programa "
+                                    "en su lugar, aunque este esté bien.")
+        else:
+            estado, texto = AVISO, f"Por encima del programa, {rutas} tiene(n) permisos extendidos (ACL): lo que se cree dentro puede heredarlos y quedar escribible para otros usuarios."
+        out.append(_item("programa_arriba", TITULO_PROGRAMA, estado, texto + (sin_acl if r["enlace"] else ""),
+                         "No se cambian solas porque pueden ser de otros programas. Revísalas y, si nada más depende de esos permisos, arréglalas a mano: "
+                         + solo_root.comandos_arriba(a, ctx.es_mac), detalle=solo_root.detalle(a)))
+    return out
+
+
+# ---------- d) clave de firma
 def _fecha(t: float) -> str:
     return time.strftime("%Y-%m-%d", time.localtime(t))
 
@@ -264,7 +317,7 @@ def _llavero_apt(ctx: Ctx) -> dict | None:
                  reparar={"tipo": "llavero", "rutas": [apt], "origen": ctx.llavero_paquete, "anuncio": f"Poner al día el llavero de APT {apt} con el del paquete"})
 
 
-# ---------- d) actualizaciones
+# ---------- e) actualizaciones
 def _si_no(v: bool) -> str:
     return "sí" if v else "no"
 
@@ -305,7 +358,7 @@ def _actualizaciones(ctx: Ctx, cfg, origen: str) -> list[dict]:
     return out
 
 
-# ---------- e) monitor
+# ---------- f) monitor
 def _monitor(ctx: Ctx) -> dict:
     est, edad, _ = _latido(ctx)
     if est != "active":
@@ -334,6 +387,7 @@ def revisar(cfg=None, ctx: Ctx | None = None) -> dict:
     mezcla.append(_mezcla_carpetas(ctx))
     mezcla = [m for m in mezcla if m]
     checks += mezcla or [_item("mezcla", "Instalaciones mezcladas", OK, "No hay instalaciones mezcladas ni carpetas sobrantes.")]
+    checks += _programa(ctx)
     checks.append(_clave(ctx))
     if not ctx.es_mac:
         ca = _llavero_apt(ctx)
@@ -432,7 +486,18 @@ def _rep_llavero(ctx: Ctx, rutas: list, item: dict) -> tuple[bool, str]:
     return True, "llavero puesto al día"
 
 
-REPARACIONES = {"enlace": _rep_enlace, "unidades": _rep_unidades, "carpetas": _rep_carpetas, "llavero": _rep_llavero}
+def _rep_programa(ctx: Ctx, rutas: list, item: dict) -> tuple[bool, str]:
+    """Como el bloque «programa solo de root» del postinst, sin seguir enlaces. Solo la carpeta del programa: nunca las de arriba."""
+    if rutas != [os.path.abspath(ctx.destino)]:
+        return False, "ruta inesperada, no se toca"
+    if _actualizacion_en_curso(ctx):
+        return False, "hay una actualización en marcha: no se toca nada ahora"
+    if os.path.islink(ctx.destino) or not os.path.isdir(ctx.destino):
+        return False, "ya no es una carpeta (¿un enlace?): no se toca"
+    return solo_root.reparar(ctx.destino, ctx.run, ctx.es_mac, ctx.uid_root, ctx.gid_root)
+
+
+REPARACIONES = {"enlace": _rep_enlace, "unidades": _rep_unidades, "carpetas": _rep_carpetas, "llavero": _rep_llavero, "programa": _rep_programa}
 
 
 def reparar(checks: list, ctx: Ctx | None = None, avisar=print) -> list[dict]:
@@ -455,5 +520,29 @@ def reparar(checks: list, ctx: Ctx | None = None, avisar=print) -> list[dict]:
 
 
 def rutas_a_tocar(checks: list) -> list[str]:
-    """Las rutas que tocarán las reparaciones (para anotarlas como cambios propios antes de empezar)."""
-    return sorted({x for c in checks if c.get("reparar") for x in c["reparar"].get("rutas", [])})
+    """Las rutas que tocarán las reparaciones (para anotarlas como cambios propios antes de empezar). Si una reparación dice qué cambiará una por
+    una («marcar»), son esas y no la carpeta entera."""
+    return sorted({x for c in checks if c.get("reparar") for x in (c["reparar"].get("marcar") or c["reparar"].get("rutas", []))})
+
+
+def rutas_a_aceptar(checks: list, archivos: dict) -> tuple[list[str], list[str]]:
+    """Qué aceptar en la referencia de integridad (`archivos`) después de reparar: (rutas con todo lo que tienen dentro, rutas exactas).
+
+    En el programa solo cambian el dueño y los permisos, y se borran las cachés. No se acepta la carpeta entera: si alguien aprovechó los permisos
+    para cambiar el código, eso quedaría aceptado sin aviso. Se acepta lo borrado, cada carpeta sola (sin lo de dentro) y cada archivo cuyo
+    contenido sigue siendo el de la referencia; uno que cambió se sigue avisando."""
+    amplias, exactas = set(), set()
+    for c in checks:
+        r = c.get("reparar")
+        if not r:
+            continue
+        if r.get("solo_metadatos"):
+            for p in r.get("marcar") or []:
+                e = archivos.get(p)
+                if not isinstance(e, dict):
+                    continue
+                if not os.path.lexists(p) or e.get("type") == "d" or (e.get("type") == "f" and manifiesto._igual_que_en_la_referencia(p, e)):
+                    exactas.add(p)
+        else:
+            amplias |= {p for p in r.get("rutas", []) if p in archivos or any(k.startswith(p.rstrip("/") + "/") for k in archivos)}
+    return sorted(amplias), sorted(exactas)
