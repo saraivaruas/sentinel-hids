@@ -447,6 +447,7 @@ def retirar(cfg, alerter, run=core.run) -> dict:
             return fallo("desactivar macchanger.service", out)
         os.remove(plan["servicio"])
         run(["systemctl", "daemon-reload"], 30)
+        run(["systemctl", "reset-failed", "macchanger.service"], 30)      # si había fallado, systemd lo seguiría listando ya borrado
     for ruta in plan["scripts"] + plan["registros"]:
         os.remove(ruta)
     _aceptar_cambios(cfg, alerter, tocadas)

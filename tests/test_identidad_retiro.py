@@ -78,6 +78,13 @@ class RetiroTests(unittest.TestCase):
         self.assertEqual(os.stat(r["carpeta"]).st_mode & 0o777, 0o700)
         self.assertIn("No queda nada", identidad.retirar(self.env.cfg, self.env.alerter, self.run_)["mensaje"])
 
+    def test_retirar_olvida_el_fallo_del_servicio_borrado(self):
+        ordenes = []
+        identidad.retirar(self.env.cfg, self.env.alerter, lambda c, t=20: ordenes.append(c[:3]) or self.run_(c, t))
+        recarga, olvido = ["systemctl", "daemon-reload"], ["systemctl", "reset-failed", "macchanger.service"]
+        self.assertIn(olvido, ordenes)
+        self.assertLess(ordenes.index(recarga), ordenes.index(olvido))          # primero systemd se entera de que ya no está
+
     def test_devolver_deja_todo_como_estaba(self):
         antes = {r: (self.leer(r), os.stat(r).st_mode) for r in (self.unidad, self.script_mac, self.script_ip, self.registro, self.cron, self.ajuste)}
         identidad.retirar(self.env.cfg, self.env.alerter, self.run_)
