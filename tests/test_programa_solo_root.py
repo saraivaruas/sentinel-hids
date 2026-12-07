@@ -93,5 +93,18 @@ class ProgramaSoloRootTests(unittest.TestCase):
         self.assertLess(i, t.index('setfacl -R -b "$DEST.nuevo"'))
         self.assertLess(t.index('setfacl -R -b "$DEST.nuevo"'), t.index('do_ mv "$DEST.nuevo" "$DEST"'))
 
+    def test_el_instalador_de_mac_tambien_quita_los_permisos_extendidos(self):
+        """En macOS una ACL no se ve en los permisos normales: sin quitarla, otro usuario podría escribir en el código aunque todo diga 755."""
+        with open(os.path.join(ROOT, "install-mac.sh"), encoding="utf-8") as f:
+            t = f.read()
+        i = t.index('do_ chown -R root:wheel "$DEST.nuevo"; do_ chmod -R go-w "$DEST.nuevo"')
+        self.assertLess(i, t.index('do_ chmod -R -N "$DEST.nuevo"'))
+        self.assertLess(t.index('do_ chmod -R -N "$DEST.nuevo"'), t.index('do_ mv "$DEST.nuevo" "$DEST"'))
+        with open(os.path.join(ROOT, "tools", "prueba-mac-instalar.sh"), encoding="utf-8") as f:
+            prueba = f.read()
+        self.assertLess(prueba.index("chmod +a"), prueba.index('echo "== instalar"'))           # la prueba real en un Mac lo comprueba con /opt heredando una ACL
+        self.assertIn("el programa no hereda los permisos extendidos (ACL) de /opt", prueba)
+
+
 if __name__ == "__main__":
     unittest.main()

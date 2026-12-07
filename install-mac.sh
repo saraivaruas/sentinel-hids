@@ -80,6 +80,9 @@ if [ "$DRY" = 0 ]; then echo "$PY" > "$DEST.nuevo/python"; fi
 # de qué forma se instaló: lo lee «sentinel status» y la actualización
 if [ "$DRY" = 1 ]; then echo "  [simulación] anotar el origen (mac) en $DEST.nuevo/origen"; else printf 'mac\n' > "$DEST.nuevo/origen"; chmod 644 "$DEST.nuevo/origen"; fi
 do_ chown -R root:wheel "$DEST.nuevo"; do_ chmod -R go-w "$DEST.nuevo"; do_ chmod -R a+rX "$DEST.nuevo"
+# sin permisos extendidos (ACL) heredados de la carpeta de arriba: en macOS no se ven en los permisos normales y pueden dejar escribir a otro usuario
+# en el código que ejecuta root (como hace install.sh con setfacl en Linux). «chmod -R» no sigue enlaces.
+do_ chmod -R -N "$DEST.nuevo" || echo "  Aviso: no se pudieron quitar los permisos extendidos (ACL) de $DEST; revísalo después con: sentinel doctor" >&2
 do_ rm -rf "$DEST.viejo"
 if [ -e "$DEST" ]; then do_ mv "$DEST" "$DEST.viejo"; fi
 do_ mv "$DEST.nuevo" "$DEST"

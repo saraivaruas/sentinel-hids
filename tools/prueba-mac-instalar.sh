@@ -13,7 +13,13 @@ no_corriendo() { ! corriendo; }
 evento() { grep -q -- "$1" /var/log/sentinel/events.jsonl; }
 pid() { pgrep -f '/opt/sentinel monitor' | head -1; }
 
+# Como el /opt de las máquinas Linux de GitHub: una ACL que se hereda y deja escribir a todos. El programa no debe quedar con ella.
+# shellcheck disable=SC2010 # las ACL de macOS solo se ven en la salida de «ls -le» (cada entrada en una línea « 0: …»)
+con_acl() { ls -led "$1" 2>/dev/null | grep -Eq '^ *[0-9]+: '; }        # solo la carpeta misma, no lo que tiene dentro
+mkdir -p /opt; chmod +a "everyone allow add_file,add_subdirectory,delete_child,write,append,file_inherit,directory_inherit" /opt
+comprobar "la prueba dejó una ACL que se hereda en /opt" con_acl /opt
 echo "== instalar"; "$AQUI/install-mac.sh"; comprobar "el instalador termina bien" test $? = 0
+comprobar "el programa no hereda los permisos extendidos (ACL) de /opt" sh -c "! { ls -led /opt/sentinel; ls -leRA /opt/sentinel; } | grep -Eq '^ *[0-9]+: '"
 comprobar "el monitor queda corriendo" esperar 60 corriendo
 for t in scan report equipo; do comprobar "tarea programada $t cargada" launchctl print "$SVC.$t"; done
 comprobar "vigila en vivo" esperar 120 evento "en vivo de archivos: sí"
@@ -170,4 +176,5 @@ comprobar "y conserva la clave de firma" cmp "$CLAVE" /opt/sentinel/release-key.
 comprobar "sigue corriendo tras actualizar el .pkg" esperar 60 corriendo
 "$AQUI/uninstall-mac.sh" --todo; comprobar "se desinstala después del .pkg" test $? = 0
 comprobar "no queda /opt/sentinel tras el .pkg" test ! -e /opt/sentinel
+chmod -N /opt
 if [ "$FALLOS" = 0 ]; then echo "Todas las comprobaciones pasaron."; else echo "$FALLOS comprobaciones fallidas"; exit 1; fi

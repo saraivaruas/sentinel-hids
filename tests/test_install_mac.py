@@ -111,6 +111,28 @@ class InstalarMacTests(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertTrue(os.path.isfile(os.path.join(dest, "viejo.txt")))
 
+    def test_quita_los_permisos_extendidos_antes_de_poner_el_programa_en_su_lugar(self):
+        s = self.correr("Darwin", "--dry-run").stdout
+        self.assertLess(s.index("chmod -R go-w /opt/sentinel.nuevo"), s.index("chmod -R -N /opt/sentinel.nuevo"))
+        self.assertLess(s.index("chmod -R -N /opt/sentinel.nuevo"), s.index("mv /opt/sentinel.nuevo /opt/sentinel"))
+
+    def test_el_cambio_de_carpeta_quita_las_acl_de_la_carpeta_nueva(self):
+        registro = os.path.join(tempfile.mkdtemp(), "ordenes"); self.addCleanup(shutil.rmtree, os.path.dirname(registro), True)
+        falso = f'chmod() {{ echo "chmod $*" >> "{registro}"; if [ "$1 $2" = "-R -N" ]; then return 0; fi; command chmod "$@"; }}; '      # en Linux no hay «chmod -N»
+        r, dest = correr_cambio_de_carpeta("install-mac.sh", ROOT, falso)
+        self.addCleanup(shutil.rmtree, os.path.dirname(os.path.dirname(dest)), True)
+        self.assertEqual(r.returncode, 0, r.stderr); self.assertNotIn("Aviso", r.stderr)
+        with open(registro) as f:
+            self.assertIn(f"chmod -R -N {dest}.nuevo", f.read().splitlines())
+        self.assertTrue(os.path.isfile(os.path.join(dest, "sentinel", "core.py")))
+
+    def test_si_no_se_pueden_quitar_las_acl_avisa_y_sigue(self):
+        falso = 'chmod() { if [ "$1 $2" = "-R -N" ]; then return 1; fi; command chmod "$@"; }; '
+        r, dest = correr_cambio_de_carpeta("install-mac.sh", ROOT, falso)
+        self.addCleanup(shutil.rmtree, os.path.dirname(os.path.dirname(dest)), True)
+        self.assertEqual(r.returncode, 0, r.stderr); self.assertIn("no se pudieron quitar los permisos extendidos (ACL)", r.stderr); self.assertIn("sentinel doctor", r.stderr)
+        self.assertTrue(os.path.isfile(os.path.join(dest, "sentinel", "core.py")))
+
     def test_sin_python_incluido_sigue_usando_el_del_sistema(self):
         s = self.correr("Darwin", "--dry-run").stdout
         self.assertNotIn("runtime", s); self.assertIn("precompilar", s)
