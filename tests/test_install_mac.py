@@ -133,6 +133,55 @@ class InstalarMacTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr); self.assertIn("no se pudieron quitar los permisos extendidos (ACL)", r.stderr); self.assertIn("sentinel doctor", r.stderr)
         self.assertTrue(os.path.isfile(os.path.join(dest, "sentinel", "core.py")))
 
+    def cargar_barra(self, sigue_cargado, fallos_al_cargar):
+        """Ejecuta de verdad cargar_barra de install-mac.sh con un launchctl falso: «print» dice que el icono viejo sigue cargado las primeras
+        `sigue_cargado` veces y «bootstrap» falla las primeras `fallos_al_cargar`. Devuelve (código, órdenes en el orden en que se dieron)."""
+        with open(os.path.join(ROOT, "install-mac.sh"), encoding="utf-8") as f:
+            s = f.read()
+        inicio = s.index("cargar_barra() {")
+        funcion = s[inicio:s.index("\n}\n", inicio) + 3]
+        registro = os.path.join(tempfile.mkdtemp(), "ordenes"); self.addCleanup(shutil.rmtree, os.path.dirname(registro), True)
+        falso = (f'BARRA=/Library/LaunchAgents/io.github.saraivaruas.sentinel.barra.plist; R="{registro}"; QUEDA={sigue_cargado}; FALLA={fallos_al_cargar}\n'
+                 'sleep() { echo "sleep $*" >> "$R"; }\n'
+                 'launchctl() { echo "launchctl $*" >> "$R"; case "$1" in\n'
+                 '  print) if [ "$QUEDA" -gt 0 ]; then QUEDA=$((QUEDA-1)); return 0; fi; return 113;;\n'
+                 '  bootstrap) if [ "$FALLA" -gt 0 ]; then FALLA=$((FALLA-1)); return 5; fi; return 0;;\n'
+                 'esac; }\n')
+        r = subprocess.run(["bash", "-c", "set -euo pipefail\n" + falso + funcion + "if cargar_barra 501; then echo rc=0; else echo rc=1; fi"],
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(registro) as f:
+            return int(r.stdout.strip().split("=")[1]), f.read().splitlines()
+
+    def test_el_icono_se_carga_cuando_launchd_solto_el_viejo(self):
+        rc, ordenes = self.cargar_barra(sigue_cargado=2, fallos_al_cargar=0)
+        self.assertEqual(rc, 0)
+        e = "gui/501/io.github.saraivaruas.sentinel.barra"
+        self.assertEqual(ordenes, [f"launchctl bootout {e}", f"launchctl print {e}", "sleep 0.5", f"launchctl print {e}", "sleep 0.5", f"launchctl print {e}",
+                                   "launchctl bootstrap gui/501 /Library/LaunchAgents/io.github.saraivaruas.sentinel.barra.plist"])
+
+    def test_si_cargar_el_icono_falla_se_reintenta(self):
+        rc, ordenes = self.cargar_barra(sigue_cargado=0, fallos_al_cargar=2)
+        self.assertEqual(rc, 0)
+        self.assertEqual(sum(o.startswith("launchctl bootstrap") for o in ordenes), 3)
+
+    def test_si_el_icono_no_se_puede_cargar_se_rinde(self):
+        rc, ordenes = self.cargar_barra(sigue_cargado=0, fallos_al_cargar=99)
+        self.assertEqual(rc, 1)
+        self.assertEqual(sum(o.startswith("launchctl bootstrap") for o in ordenes), 3)
+
+    def test_si_launchd_no_suelta_el_icono_no_espera_para_siempre(self):
+        rc, ordenes = self.cargar_barra(sigue_cargado=99, fallos_al_cargar=0)
+        self.assertEqual(rc, 0)
+        self.assertEqual(sum(o.startswith("launchctl print") for o in ordenes), 20)
+        self.assertEqual(ordenes[-1], "launchctl bootstrap gui/501 /Library/LaunchAgents/io.github.saraivaruas.sentinel.barra.plist")
+
+    def test_al_arrancar_el_icono_se_carga_con_espera(self):
+        with open(os.path.join(ROOT, "install-mac.sh"), encoding="utf-8") as f:
+            s = f.read()
+        self.assertEqual(s.count("launchctl bootstrap"), 1)                  # solo dentro de cargar_barra
+        self.assertIn('cargar_barra "$(id -u "$USUARIO")" || echo "  El icono de la barra aparecerá cuando vuelvas a iniciar sesión."', s)
+
     def test_sin_python_incluido_sigue_usando_el_del_sistema(self):
         s = self.correr("Darwin", "--dry-run").stdout
         self.assertNotIn("runtime", s); self.assertIn("precompilar", s)

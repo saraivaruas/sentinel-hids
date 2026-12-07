@@ -134,6 +134,16 @@ preparar_barra() {
   elif xcrun -f swiftc >/dev/null 2>&1; then xcrun swiftc -O -o "$DEST/bin/sentinel-barra" "$AQUI/packaging/macos/barra.swift"
   else [ -f "$GUARDADO/sentinel-barra" ] && cp "$GUARDADO/sentinel-barra" "$DEST/bin/sentinel-barra"; fi
 }
+# Carga el icono para el usuario $1 (su número). launchd responde a «bootout» antes de que el icono viejo termine de cerrarse, y un
+# «bootstrap» inmediato falla: el viejo se cierra y el nuevo no aparece hasta el próximo inicio de sesión. Por eso se espera a que
+# desaparezca (hasta 10 s) y, si aun así falla, se reintenta.
+cargar_barra() {
+  local etiqueta="gui/$1/io.github.saraivaruas.sentinel.barra"
+  launchctl bootout "$etiqueta" >/dev/null 2>&1 || true
+  for _ in $(seq 1 20); do launchctl print "$etiqueta" >/dev/null 2>&1 || break; sleep 0.5; done
+  for _ in 1 2 3; do launchctl bootstrap "gui/$1" "$BARRA" >/dev/null 2>&1 && return 0; sleep 1; done
+  return 1
+}
 if [ "$DRY" = 1 ]; then
   if [ -f "$HECHO" ]; then echo "  [simulación] copiar el icono ya compilado (sentinel-barra) e instalar $BARRA"; else echo "  [simulación] compilar sentinel-barra e instalar $BARRA"; fi
 elif preparar_barra; then
@@ -157,9 +167,7 @@ else do_ "$DEST/bin/sentinel" baseline init || echo "  Aviso: no se creó la ref
 paso "5/5 Arrancar"
 # el icono aparece ya para quien está usando el equipo (y solo, al iniciar sesión, para los demás)
 if [ "$DRY" = 0 ] && [ -e "$BARRA" ] && [ -n "$USUARIO" ]; then
-  uid="$(id -u "$USUARIO")"
-  launchctl bootout "gui/$uid/io.github.saraivaruas.sentinel.barra" >/dev/null 2>&1 || true
-  launchctl bootstrap "gui/$uid" "$BARRA" >/dev/null 2>&1 || echo "  El icono de la barra aparecerá cuando vuelvas a iniciar sesión."
+  cargar_barra "$(id -u "$USUARIO")" || echo "  El icono de la barra aparecerá cuando vuelvas a iniciar sesión."
 fi
 modulo "e = servicio.iniciar(); print(chr(10).join(e)); sys.exit(1 if e else 0)"
 
