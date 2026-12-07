@@ -20,6 +20,10 @@ mkdir -p /opt; chmod +a "everyone allow add_file,add_subdirectory,delete_child,w
 comprobar "la prueba dejó una ACL que se hereda en /opt" con_acl /opt
 echo "== instalar"; "$AQUI/install-mac.sh"; comprobar "el instalador termina bien" test $? = 0
 comprobar "el programa no hereda los permisos extendidos (ACL) de /opt" sh -c "! { ls -led /opt/sentinel; ls -leRA /opt/sentinel; } | grep -Eq '^ *[0-9]+: '"
+estado_doctor() { /usr/local/bin/sentinel doctor --json 2>/dev/null | /usr/bin/python3 -I -c 'import json, sys
+print({c["id"]: c["estado"] for c in json.load(sys.stdin)["checks"]}.get(sys.argv[1], "-"))' "$1"; }
+comprobar "doctor ve el programa solo de root" test "$(estado_doctor programa)" = ok
+comprobar "doctor marca como fallo la ACL que se hereda en /opt (en un Mac no se ve en los permisos)" test "$(estado_doctor programa_arriba)" = fallo
 comprobar "el monitor queda corriendo" esperar 60 corriendo
 for t in scan report equipo; do comprobar "tarea programada $t cargada" launchctl print "$SVC.$t"; done
 comprobar "vigila en vivo" esperar 120 evento "en vivo de archivos: sí"

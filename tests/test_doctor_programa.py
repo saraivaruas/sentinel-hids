@@ -182,10 +182,33 @@ class MacTests(Base):
         os.chmod(self.opt, 0o777)
         r = self.por_id(self.revisar()); p, a = r["programa"], r["programa_arriba"]
         self.assertEqual([d.split(": ")[0] for d in p["detalle"]], [os.path.join(self.prog, "bin", "sentinel con espacio"), os.path.join(self.prog, "sentinel")])
-        self.assertTrue(p["reparable"]); self.assertEqual(p["estado"], "aviso")
+        self.assertTrue(all(d.endswith(solo_root.ACL_ESCRIBE) for d in p["detalle"]))
+        self.assertTrue(p["reparable"]); self.assertEqual(p["estado"], "fallo")      # en un Mac la ACL no se ve en los permisos: 755 y aun así escriben otros
         self.assertIn(f"sudo chmod -N {self.opt}", a["arreglo"]); self.assertIn(f"sudo chmod go-w {self.opt}", a["arreglo"]); self.assertNotIn("setfacl", a["arreglo"])
         self.assertNotIn("getfacl", [o[0] for o in self.eq.ordenes])
         self.assertIn(["ls", "-led", self.prog, self.opt, self.raiz], self.eq.ordenes)
+
+    def test_una_acl_que_solo_niega_no_cuenta_y_una_que_permite_leer_es_un_aviso(self):
+        """Apple pone ACL que solo niegan en carpetas del sistema («group:everyone deny delete»): no dan permisos a nadie."""
+        self.escribir(os.path.join(self.prog, "origen"), "mac\n"); self.escribir(os.path.join(self.prog, "leible"))
+        recursivo = ("-rw-r--r--  1 root  wheel    4 Dec  5 10:00 origen\n"
+                     " 0: group:everyone deny write,delete\n"
+                     " 1: user:root allow write\n"                  # root ya puede escribir: no cuenta
+                     "-rw-r--r--  1 root  wheel    1 Dec  5 10:00 leible\n"
+                     " 0: user:juan allow read\n")
+        self.ctx.run = ConRespuestas(self.eq, {("ls", "-leRA"): (0, recursivo), ("ls", "-led"): (0, "")}).run
+        p = self.por_id(self.revisar())["programa"]
+        self.assertEqual(p["estado"], "aviso"); self.assertEqual(p["detalle"], [os.path.join(self.prog, "leible") + ": " + solo_root.ACL])
+
+    def test_la_acl_que_se_hereda_en_opt_es_un_fallo_aunque_diga_755(self):
+        sueltas = (f"drwxr-xr-x  3 root  wheel   96 Dec  5 10:00 {self.opt}\n"
+                   " 0: group:everyone inherited allow add_file,add_subdirectory,file_inherit,directory_inherit\n")
+        self.ctx.run = ConRespuestas(self.eq, {("ls", "-leRA"): (0, ""), ("ls", "-led"): (0, sueltas)}).run
+        r = self.por_id(self.revisar())
+        self.assertEqual(r["programa"]["estado"], "ok")
+        a = r["programa_arriba"]
+        self.assertEqual(a["estado"], "fallo"); self.assertEqual(a["detalle"], [self.opt + ": " + solo_root.ACL_ESCRIBE])
+        self.assertIn(f"sudo chmod -N {self.opt}", a["arreglo"]); self.assertNotIn("go-w", a["arreglo"])
 
     def test_el_dueno_se_arregla_con_root_wheel(self):
         self.ctx.uid_root = os.getuid() + 1

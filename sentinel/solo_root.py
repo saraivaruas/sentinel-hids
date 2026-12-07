@@ -20,9 +20,12 @@ import stat
 from . import core, plataforma
 
 ACL = "tiene permisos extendidos (ACL)"
+ACL_ESCRIBE = "tiene permisos extendidos (ACL) que dejan escribir a otros"
 MAX_DETALLE = 10
 _LINEA_LS = re.compile(r"^([-dlbcpsw])[-rwxsStT]{9}[@+.]?\s")      # una línea de «ls -l»: tipo y permisos
-_ACL_LS = re.compile(r"^\s+\d+:\s")                                    # una entrada de ACL de «ls -le» en macOS: « 0: group:everyone deny delete»
+_ACL_PERMITE = re.compile(r"^\s+\d+:\s+(\S+)\s+(?:inherited\s+)?allow\s+(\S+)")     # « 0: group:everyone allow add_file,…» de «ls -le» en macOS
+# lo que en una ACL de macOS deja cambiar un archivo o lo que hay en una carpeta (no se ve en los permisos normales, a diferencia de Linux)
+_ESCRIBIR_MAC = {"write", "append", "writeattr", "writeextattr", "writesecurity", "chown", "delete", "add_file", "add_subdirectory", "delete_child"}
 
 
 def _usuario(uid: int) -> str:
@@ -74,10 +77,12 @@ def _acl_getfacl(salida: str) -> list[str]:
     return [_sin_escapes(ln[len("# file: "):]) for ln in salida.splitlines() if ln.startswith("# file: ")]
 
 
-def _acl_ls(salida: str, base: str | None) -> list[str]:
+def _acl_ls(salida: str, base: str | None) -> dict:
     """Rutas con ACL según «ls -le» de macOS: cada entrada de la ACL va en una línea « 0: …» debajo de su archivo. `base` es la carpeta de
-    «ls -leRA» (allí los nombres son relativos a cada sección, que empieza con «/ruta:»); None para «ls -led», donde cada línea trae la ruta."""
-    out, actual, ultima = [], base, None
+    «ls -leRA» (allí los nombres son relativos a cada sección, que empieza con «/ruta:»); None para «ls -led», donde cada línea trae la ruta.
+    Devuelve {ruta: ¿alguna entrada deja escribir a alguien que no es root?}. Solo cuentan las entradas que permiten algo a otro que root: las que
+    solo niegan (Apple las pone en carpetas del sistema, como «group:everyone deny delete») no dan ningún permiso."""
+    out, actual, ultima = {}, base, None
     for ln in salida.splitlines():
         if base is not None and ln.startswith("/") and ln.endswith(":"):
             actual, ultima = ln[:-1], None
@@ -87,33 +92,39 @@ def _acl_ls(salida: str, base: str | None) -> list[str]:
             partes = ln.split(None, 8)
             ultima = None if m.group(1) == "l" or len(partes) < 9 else (partes[8] if base is None else os.path.join(actual, partes[8]))
             continue
-        if ultima and _ACL_LS.match(ln) and (not out or out[-1] != ultima):
-            out.append(ultima)
+        a = _ACL_PERMITE.match(ln) if ultima else None
+        if a and a.group(1) != "user:root":
+            out[ultima] = out.get(ultima, False) or bool(_ESCRIBIR_MAC & set(a.group(2).split(",")))
     return out
 
 
-def _con_acl(run, es_mac: bool, programa: str | None, arriba: list[str]) -> tuple[set, set, str]:
-    """(rutas del programa con ACL, carpetas de arriba con ACL, motivo si no se pudieron revisar). `programa` None: solo las de arriba."""
+def _con_acl(run, es_mac: bool, programa: str | None, arriba: list[str]) -> tuple[dict, dict, str]:
+    """({ruta del programa con ACL: ¿deja escribir a otros?}, lo mismo de las carpetas de arriba, motivo si no se pudieron revisar).
+    `programa` None: solo las de arriba. En Linux una ACL que deja escribir ya se ve en los permisos del grupo (la máscara): allí basta con eso."""
     sueltas = ([programa] if programa else []) + arriba
     if es_mac:
         rc1, prog = run(["ls", "-leRA", programa], 120) if programa else (0, "")
         rc2, salida = run(["ls", "-led", *sueltas], 60) if sueltas else (0, "")
         if rc1 == 127 or rc2 == 127:
-            return set(), set(), "no se pudo ejecutar ls"
-        con = set(_acl_ls(salida, None))
-        return set(_acl_ls(prog, programa)) | (con & {programa}), con - {programa}, ""
+            return {}, {}, "no se pudo ejecutar ls"
+        con = _acl_ls(salida, None)
+        de_prog = _acl_ls(prog, programa)
+        if programa in con:
+            de_prog[programa] = con.pop(programa)
+        return de_prog, con, ""
     rc, prog = run(["getfacl", "-R", "-s", "-p", "-P", programa], 120) if programa else (0, "")
     if rc == 127:
-        return set(), set(), "falta getfacl (viene en el paquete acl)"
+        return {}, {}, "falta getfacl (viene en el paquete acl)"
     rc, salida = run(["getfacl", "-s", "-p", *arriba], 60) if arriba else (0, "")
     if rc == 127:
-        return set(), set(), "falta getfacl (viene en el paquete acl)"
-    return set(_acl_getfacl(prog)), set(_acl_getfacl(salida)), ""
+        return {}, {}, "falta getfacl (viene en el paquete acl)"
+    return dict.fromkeys(_acl_getfacl(prog), False), dict.fromkeys(_acl_getfacl(salida), False), ""
 
 
 def _problema(ruta: str, st, uid_root: int, gid_root: int | None) -> dict:
     """Lo que está mal en `st`. `gid_root` None: el grupo no se mira (en las carpetas de arriba solo importa si puede escribir)."""
-    p = {"ruta": ruta, "motivos": [], "dueno": st.st_uid != uid_root, "grupo": gid_root is not None and st.st_gid != gid_root, "escritura": bool(st.st_mode & 0o022), "acl": False}
+    p = {"ruta": ruta, "motivos": [], "dueno": st.st_uid != uid_root, "grupo": gid_root is not None and st.st_gid != gid_root, "escritura": bool(st.st_mode & 0o022), "acl": False,
+         "acl_escribe": False}
     if p["dueno"]:
         p["motivos"].append(f"su dueño es {_usuario(st.st_uid)}, no root")
     if p["grupo"]:
@@ -127,7 +138,7 @@ def _problema(ruta: str, st, uid_root: int, gid_root: int | None) -> dict:
 
 def revisar(destino: str, run=None, es_mac: bool | None = None, uid_root: int = 0, gid_root: int = 0, tope: str = "/") -> dict:
     """Solo lee. Devuelve {«destino», «existe», «enlace» (a dónde apunta si el programa es un enlace), «programa» y «arriba» (los problemas:
-    [{«ruta», «motivos», «dueno», «grupo», «escritura», «acl»}]), «carpetas_arriba», «caches» (las cachés de Python y lo que tienen) y «acl» (por qué
+    [{«ruta», «motivos», «dueno», «grupo», «escritura», «acl», «acl_escribe»}]), «carpetas_arriba», «caches» (las cachés de Python y lo que tienen) y «acl» (por qué
     no se revisaron las ACL, o "")."""
     run = run or core.run
     es_mac = plataforma.ES_MAC if es_mac is None else es_mac
@@ -166,26 +177,22 @@ def revisar(destino: str, run=None, es_mac: bool | None = None, uid_root: int = 
         if not stat.S_ISLNK(st.st_mode):                     # un enlace del camino: cuenta la carpeta que lo tiene y la real, que también están en la lista
             arriba[d] = st
     acl_prog, acl_arriba, r["acl"] = _con_acl(run, es_mac, destino if elementos else None, list(arriba))
-    for p, st in elementos.items():
-        pr = _problema(p, st, uid_root, gid_root)
-        if p in acl_prog:
-            pr["motivos"].append(ACL); pr["acl"] = True
-        if pr["motivos"]:
-            r["programa"].append(pr)
-    for d, st in arriba.items():
-        pr = _problema(d, st, uid_root, None)
-        if d in acl_arriba:
-            pr["motivos"].append(ACL); pr["acl"] = True
-        if pr["motivos"]:
-            r["arriba"].append(pr)
+    for lista, items, acl, gid in ((r["programa"], elementos, acl_prog, gid_root), (r["arriba"], arriba, acl_arriba, None)):
+        for p, st in items.items():
+            pr = _problema(p, st, uid_root, gid)
+            if p in acl:
+                pr["acl"], pr["acl_escribe"] = True, acl[p]
+                pr["motivos"].append(ACL_ESCRIBE if acl[p] else ACL)
+            if pr["motivos"]:
+                lista.append(pr)
     r["programa"].sort(key=lambda x: x["ruta"])
     return r
 
 
 def grave(problemas: list[dict]) -> bool:
-    """¿Alguien más que root puede escribir (o cambiar los permisos, por ser el dueño)? Un grupo ajeno sin escritura o una ACL sola no lo es:
-    una ACL que da escritura ya se ve en los permisos (su máscara son los del grupo)."""
-    return any(p["dueno"] or p["escritura"] for p in problemas)
+    """¿Alguien más que root puede escribir (o cambiar los permisos, por ser el dueño)? Un grupo ajeno sin escritura no lo es, ni una ACL que no deja
+    escribir. En Linux una ACL que da escritura ya se ve en los permisos (su máscara son los del grupo); en macOS no, y se mira cada entrada."""
+    return any(p["dueno"] or p["escritura"] or p["acl_escribe"] for p in problemas)
 
 
 def detalle(problemas: list[dict]) -> list[str]:
