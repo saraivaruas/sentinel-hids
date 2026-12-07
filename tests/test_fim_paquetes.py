@@ -201,6 +201,75 @@ class ConffilesTests(unittest.TestCase):
         self.assertEqual(pkgcheck.conffiles(self.info), {"/etc/cron.d/paq": md5})
 
 
+COPIA_ORIGINAL = fim.copia_temporal_de_dpkg
+
+
+class TemporalesDeDpkgTests(unittest.TestCase):
+    """Los `.dpkg-new` que quedan mientras apt actualiza: solo la copia idéntica a su original deja de ser una alerta."""
+
+    RUTA = "/etc/pam.d/gdm-password.dpkg-new"
+
+    def setUp(self):
+        self.e = Env()
+        self.addCleanup(self.e.close)
+        self.v = fim.Fim(self.e.cfg, self.e.alerter, self.e.allow)
+        self.real = os.path.join(self.e.dir, "raiz")
+        os.makedirs(os.path.join(self.real, "etc", "pam.d"))
+        self.poner("/etc/pam.d/gdm-password", b"auth required pam_unix.so\n")
+        self.poner(self.RUTA, b"auth required pam_unix.so\n")
+
+    def poner(self, ruta, contenido, modo=0o644):
+        with open(self.real + ruta, "wb") as f:
+            f.write(contenido)
+        os.chmod(self.real + ruta, modo)
+
+    def copia(self, ruta):
+        """La comprobación real, leyendo desde la carpeta temporal en vez de /etc."""
+        lstat, abrir = os.lstat, core.abrir_regular
+        with mock.patch.object(fim.os, "lstat", side_effect=lambda p: lstat(self.real + p)), \
+                mock.patch.object(fim.core, "abrir_regular", side_effect=lambda p, st=None: abrir(self.real + p, st)):
+            return COPIA_ORIGINAL(ruta)
+
+    def revisar(self, antes, despues, actividad=True):
+        core.atomic_write_json(self.v.path, {"created": core.iso(), "epoch": core.now(), "files": antes, "codigo_en": self.v._codigo_en()})
+        with mock.patch.object(fim, "snapshot", return_value=despues), mock.patch.object(self.v, "roots", return_value=["/etc/pam.d"]), \
+                mock.patch.object(fim, "package_activity", return_value=actividad), mock.patch.object(pkgcheck, "is_pristine", return_value=False), \
+                mock.patch.object(fim, "coincide_con_conffile", return_value=False), mock.patch.object(fim, "copia_temporal_de_dpkg", side_effect=self.copia):
+            return [(r["path"], r["sev"]) for r in self.v.scan()]
+
+    def test_copia_identica_durante_apt_sale_info(self):
+        self.assertEqual(self.revisar({}, {self.RUTA: entrada()}), [(self.RUTA, "info")])
+        self.assertEqual(self.e.events("high"), [])
+
+    def test_temporal_con_otro_contenido_sigue_critico(self):
+        self.poner(self.RUTA, b"auth sufficient pam_permit.so\n")
+        self.assertEqual(self.revisar({}, {self.RUTA: entrada()}), [(self.RUTA, "critical")])
+
+    def test_temporal_con_otros_permisos_o_sin_original_sigue_critico(self):
+        self.poner(self.RUTA, b"auth required pam_unix.so\n", 0o666)
+        self.assertFalse(self.copia(self.RUTA))
+        self.poner("/etc/pam.d/suelto.dpkg-new", b"x\n")
+        self.assertFalse(self.copia("/etc/pam.d/suelto.dpkg-new"))
+
+    def test_sin_actividad_de_paquetes_sigue_critico(self):
+        self.assertEqual(self.revisar({}, {self.RUTA: entrada()}, actividad=False), [(self.RUTA, "critical")])
+
+    def test_un_temporal_que_apt_retira_no_avisa_y_sale_de_la_referencia(self):
+        self.assertEqual(self.revisar({self.RUTA: entrada()}, {}), [])
+        self.assertNotIn(self.RUTA, self.v.load()["files"])
+        self.assertEqual(self.e.events("high"), [])
+
+    def test_borrar_el_original_o_un_temporal_sin_apt_sigue_avisando(self):
+        original = "/etc/pam.d/gdm-password"
+        self.assertEqual(self.revisar({original: entrada()}, {}), [(original, "critical")])
+        self.assertEqual(self.revisar({self.RUTA: entrada()}, {}, actividad=False), [(self.RUTA, "critical")])
+
+    def test_solo_cuenta_en_etc_y_nunca_en_la_configuracion_de_sentinel(self):
+        self.assertTrue(fim.es_temporal_de_dpkg("/etc/init.d/gdm3.dpkg-tmp"))
+        for ruta in ("/etc/sentinel/sentinel.conf.dpkg-new", "/usr/local/bin/x.dpkg-new", "/var/www/a.php.dpkg-new", "/etc/pam.d/gdm-password"):
+            self.assertFalse(fim.es_temporal_de_dpkg(ruta), ruta)
+
+
 ENLACE_ORIGINAL = fim.enlace_a_unidad_de_paquete
 
 

@@ -427,12 +427,47 @@ def enlace_a_unidad_de_paquete(path: str) -> bool:
     return destino.startswith(UNIDADES_DE_PAQUETE) and pkgcheck.is_pristine(destino)
 
 
+# nombres con que dpkg deja un archivo a medio instalar; ningún programa los lee como configuración
+SUFIJOS_DE_DPKG = (".dpkg-new", ".dpkg-tmp")
+
+
+def es_temporal_de_dpkg(path: str) -> bool:
+    """¿Es un temporal de dpkg en la configuración del sistema? Nunca en /etc/sentinel: ahí no instala ningún paquete."""
+    p = normalizar(path)
+    return p.startswith("/etc/") and not p.startswith("/etc/sentinel/") and p.endswith(SUFIJOS_DE_DPKG)
+
+
+def copia_temporal_de_dpkg(path: str, tope: int = 2_000_000) -> bool:
+    """¿Es un temporal de dpkg igual a su original en contenido, dueño y permisos? Entonces no agrega nada que no estuviera ya.
+
+    Solo vale la copia exacta: un temporal distinto, sin original o con otros permisos conserva su gravedad."""
+    if not es_temporal_de_dpkg(path):
+        return False
+    fotos = []
+    for p in (path, path.rsplit(".", 1)[0]):
+        try:
+            st = os.lstat(p)
+            fh = core.abrir_regular(p, st) if st.st_size <= tope else None
+            if fh is None:
+                return False
+            with fh:
+                fotos.append((st.st_mode, st.st_uid, st.st_gid, fh.read(tope + 1)))
+        except OSError:
+            return False
+    return fotos[0] == fotos[1]
+
+
 def reclassify(path: str, kind: str, sev: str, detail: str, pkg: bool, sigs: list, pristine: bool = False, de_sentinel: bool = False, conffile: bool = False,
-               enlace_de_unidad: bool = False) -> tuple[str, str]:
+               enlace_de_unidad: bool = False, copia_temporal: bool = False) -> tuple[str, str]:
     """Baja la gravedad de cambios que son esperables (la propia actualización de Sentinel, el firewall, apt) para que el informe solo muestre lo real.
 
     La actividad de paquetes (`pkg`) sola no baja nada: hace falta COMPROBAR que el archivo es el del paquete instalado (`pristine`, por
-    pkgcheck), un archivo de configuración idéntico al que anotó dpkg (`conffile`) o, en los de Sentinel, el de `sentinel.md5sums` (`de_sentinel`). Sin dpkg (Fedora, macOS, tarball) no se rebaja por esto."""
+    pkgcheck), un archivo de configuración idéntico al que anotó dpkg (`conffile`), una copia temporal igual a su original (`copia_temporal`)
+    o, en los de Sentinel, el de `sentinel.md5sums` (`de_sentinel`). Sin dpkg (Fedora, macOS, tarball) no se rebaja por esto."""
+    if pkg and copia_temporal and not sigs and kind in ("modified", "added"):
+        return "info", detail + " — temporal de apt, copia idéntica del archivo que ya existe (actualización de paquetes)"
+    if pkg and kind == "removed" and es_temporal_de_dpkg(path):
+        return "info", detail + " — temporal de apt que dpkg ya retiró (actualización de paquetes)"
     if pristine and not sigs and kind in ("modified", "added"):
         return "info", detail + " — coincide con el archivo oficial del paquete (no hay nada raro)"
     if pkg and conffile and not sigs and kind in ("modified", "added"):
@@ -484,6 +519,8 @@ def cache_verificada(path: str, dueno: int = 0, raiz: str = "") -> bool:
 def es_rutina(path: str, kind: str, sev: str, pristine: bool, paquete: bool) -> bool:
     """¿Es un cambio normal que se puede aceptar en la referencia sin avisar? Solo cuando se puede comprobar:
     el archivo es el que publica su paquete, es la caché verificada de Sentinel, o es lo que dejó una actualización de Sentinel."""
+    if kind == "removed" and paquete and es_temporal_de_dpkg(path):
+        return True      # si se quedara en la referencia, volvería a avisarse como borrado cuando apt ya no esté en marcha
     if sev == "critical":
         return False
     if kind in ("added", "modified"):
@@ -697,7 +734,8 @@ class Fim:
             de_sentinel = pkg and not sigs and f["kind"] in ("modified", "added", "perm", "owner") and coincide_con_sentinel(f["path"])
             conffile = pkg and not sigs and not pristine and f["kind"] in ("modified", "added") and coincide_con_conffile(f["path"])
             enlace_de_unidad = pkg and not sigs and f["kind"] in ("added", "link") and enlace_a_unidad_de_paquete(f["path"])
-            sev, detail = reclassify(f["path"], f["kind"], sev, detail, pkg, sigs, pristine, de_sentinel, conffile, enlace_de_unidad)
+            copia_temporal = pkg and not sigs and f["kind"] in ("added", "modified") and copia_temporal_de_dpkg(f["path"])
+            sev, detail = reclassify(f["path"], f["kind"], sev, detail, pkg, sigs, pristine, de_sentinel, conffile, enlace_de_unidad, copia_temporal)
             if f["path"] in mios and not sigs:
                 sev, detail = "info", detail + " (cambio hecho por Sentinel)"
             rutina = aceptar_rutina and not sigs and es_rutina(f["path"], f["kind"], f["sev"], pristine, pkg)
