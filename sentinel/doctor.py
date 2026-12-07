@@ -9,6 +9,7 @@ import contextlib
 import glob
 import os
 import re
+import shlex
 import shutil
 import tempfile
 import time
@@ -222,6 +223,13 @@ def _programa(ctx: Ctx) -> list[dict]:
     else:
         arriba_ok = f" y en las carpetas de arriba ({', '.join(r['carpetas_arriba'])})" if not a and r["carpetas_arriba"] else ""
         out.append(_item("programa", TITULO_PROGRAMA, OK, f"Solo root puede escribir en el programa de Sentinel ({d}), en todo lo que tiene dentro{arriba_ok}." + sin_acl))
+    if r["enlaces"]:
+        e = r["enlaces"]
+        out.append(_item("programa_enlaces", TITULO_PROGRAMA, FALLO,
+                         f"En el programa de Sentinel ({d}), que ejecuta root, hay {len(e)} enlace(s) que salen de él: quien pueda escribir donde llevan puede "
+                         "cambiar lo que ejecuta root, aunque el programa sea solo de root.",
+                         f"No se arregla solo («sudo sentinel doctor --reparar» no borra enlaces). Míralo con: ls -l {shlex.quote(e[0]['ruta'])}. Si no lo pusiste tú, "
+                         f"reinstala desde la última publicación: {GUIA_REINSTALAR}", detalle=solo_root.detalle(e)))
     if a:
         rutas = ", ".join(x["ruta"] for x in a)
         if solo_root.grave(a):

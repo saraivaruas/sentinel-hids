@@ -127,7 +127,76 @@ class RevisionTests(Base):
     def test_los_enlaces_de_dentro_no_se_siguen(self):
         fuera = os.path.join(self.raiz, "fuera"); os.makedirs(fuera); os.chmod(fuera, 0o777)
         os.symlink(fuera, os.path.join(self.prog, "enlace"))
-        self.assertEqual(self.programa()[0]["estado"], "ok")
+        self.assertEqual(self.programa()[0]["estado"], "ok")              # los permisos de lo de fuera no se miran como si fuera del programa…
+
+    def enlaces(self):
+        return self.por_id(self.revisar()).get("programa_enlaces")
+
+    def test_un_enlace_que_lleva_fuera_es_un_fallo_que_no_se_repara(self):
+        """Una caché de Python que lleva a la carpeta de un usuario: quien escribe allí cambia lo que ejecuta root, aunque /opt/sentinel sea solo de root."""
+        cache = os.path.join(self.raiz, "home", "x", "cache"); os.makedirs(cache)
+        enlace = os.path.join(self.prog, "bin", "__pycache__"); os.symlink(cache, enlace)
+        e = self.enlaces()
+        self.assertEqual(e["estado"], "fallo"); self.assertFalse(e["reparable"])
+        self.assertEqual(e["detalle"], [f"{enlace}: lleva fuera del programa, a {os.path.realpath(cache)}"])
+        self.assertIn("no borra enlaces", e["arreglo"]); self.assertIn(f"ls -l {enlace}", e["arreglo"]); self.assertIn("reinstala", e["arreglo"])
+        self.assertEqual(self.programa()[0]["estado"], "ok")              # …lo que tiene dentro sigue siendo solo de root
+        r = self.revisar()
+        self.assertEqual(r["resumen"]["reparables"], 0); self.assertNotEqual(r["salida"], 0)
+
+    def test_un_enlace_a_una_carpeta_de_arriba_tambien_sale(self):
+        enlace = os.path.join(self.prog, "bin", "arriba"); os.symlink("../..", enlace)          # /opt: ahí puede haber de todo
+        self.assertEqual(self.enlaces()["detalle"], [f"{enlace}: lleva fuera del programa, a {os.path.realpath(os.path.join(self.raiz, 'opt'))}"])
+
+    def test_los_enlaces_internos_no_avisan(self):
+        """Como los del Python propio de macOS (/opt/sentinel/runtime): relativos, con «..» y alguno absoluto, todos dentro del programa."""
+        rt = os.path.join(self.prog, "runtime")
+        for d in ("bin", "lib", os.path.join("share", "terminfo", "v"), os.path.join("share", "terminfo", "Q")):
+            os.makedirs(os.path.join(rt, d))
+        self.escribir(os.path.join(rt, "bin", "python3.12")); self.escribir(os.path.join(rt, "lib", "libpython3.12.dylib"))
+        self.escribir(os.path.join(rt, "share", "terminfo", "v", "vip-H"))
+        os.symlink("python3.12", os.path.join(rt, "bin", "python3"))
+        os.symlink("../lib/libpython3.12.dylib", os.path.join(rt, "bin", "libpython"))
+        os.symlink("../v/vip-H", os.path.join(rt, "share", "terminfo", "Q", "Q310-vip-H"))
+        os.symlink(os.path.join(self.prog, "runtime", "bin", "python3"), os.path.join(self.prog, "python"))     # absoluto, y a otro enlace
+        os.symlink("..", os.path.join(self.prog, "bin", "programa"))                                         # a la carpeta del programa
+        os.symlink("no-existe", os.path.join(self.prog, "bin", "roto"))                                     # roto, pero dentro: solo root puede crearlo
+        self.assertIsNone(self.enlaces())
+
+    def test_un_enlace_roto_que_lleva_fuera_es_un_fallo(self):
+        """Hoy no lleva a nada, pero quien pueda crear lo que falta decide qué ejecuta root."""
+        falta = os.path.join(self.raiz, "home", "x", "aun-no")
+        enlace = os.path.join(self.prog, "sentinel", "monitor.py"); os.symlink(falta, enlace)
+        self.assertEqual(self.enlaces()["detalle"], [f"{enlace}: lleva fuera del programa, a {os.path.join(os.path.realpath(self.raiz), 'home', 'x', 'aun-no')}, que hoy no existe"])
+
+    def test_un_enlace_que_pasa_por_fuera_y_vuelve_tambien_avisa(self):
+        """os.path.realpath dice que acaba dentro, pero el enlace de en medio lo puede cambiar quien escribe en su carpeta."""
+        tmp = os.path.join(self.raiz, "tmp"); os.makedirs(tmp)
+        salto = os.path.join(tmp, "salto"); os.symlink(self.codigo, salto)
+        enlace = os.path.join(self.prog, "bin", "sentinel-otro"); os.symlink(salto, enlace)
+        self.assertTrue(os.path.samefile(os.path.realpath(enlace), self.codigo))
+        self.assertEqual(self.enlaces()["detalle"], [f"{enlace}: pasa por fuera del programa, por {os.path.join(os.path.realpath(tmp), 'salto')}, antes de volver a él"])
+
+    def test_un_bucle_de_enlaces_dentro_no_avisa_ni_se_cuelga(self):
+        a, b = os.path.join(self.prog, "a"), os.path.join(self.prog, "b")
+        os.symlink("b", a); os.symlink("a", b)
+        self.assertIsNone(self.enlaces())
+
+    def test_con_el_programa_detras_de_un_enlace_del_camino(self):
+        """Como en macOS, donde la carpeta temporal está detrás de /var → /private/var: lo de dentro se compara con la ruta real del programa."""
+        camino = os.path.join(self.raiz, "camino"); os.symlink(os.path.join(self.raiz, "opt"), camino)
+        prog = os.path.join(camino, "sentinel")
+        os.symlink(os.path.join(prog, "bin", "sentinel"), os.path.join(self.prog, "absoluto"))      # escrito por el camino con el enlace
+        os.symlink("bin/sentinel", os.path.join(self.prog, "relativo"))
+        home = os.path.join(self.raiz, "home"); os.makedirs(home); os.symlink(home, os.path.join(self.prog, "fuera"))
+        r = solo_root.revisar(prog, self.eq.run, False, os.getuid(), self.ctx.gid_root, self.raiz)
+        self.assertEqual(r["enlaces"], [{"ruta": os.path.join(prog, "fuera"), "motivos": [f"lleva fuera del programa, a {os.path.realpath(home)}"]}])
+
+    def test_los_enlaces_en_la_auditoria(self):
+        enlace = os.path.join(self.prog, "bin", "__pycache__"); os.symlink(os.path.join(self.raiz, "home"), enlace)
+        st, det, fix = audit.c_programa(self.e.cfg, self.prog, self.raiz, self.eq.run, os.getuid(), self.ctx.gid_root)
+        self.assertEqual(st, "fallo"); self.assertIn("1 enlace(s)", det); self.assertIn("lleva fuera del programa", det)
+        self.assertIn(f"ls -l {enlace}", fix); self.assertIn("reinstala", fix); self.assertNotIn("sudo sentinel doctor --reparar", fix)
 
     def test_carpetas_de_arriba(self):
         self.assertEqual(solo_root.carpetas_de_arriba("/opt/sentinel"), ["/opt", "/"])
@@ -255,10 +324,10 @@ class ReparacionProgramaTests(ReparacionBase):
         os.symlink(fuera, os.path.join(self.prog, "sentinel", "carpeta-enlazada")); os.symlink(ajeno, os.path.join(self.prog, "archivo-enlazado"))
         os.makedirs(os.path.join(self.prog, "bin"), exist_ok=True); os.symlink(fuera, os.path.join(self.prog, "bin", "__pycache__"))     # un enlace con nombre de caché
         rc, out = self.reparar()
-        self.assertEqual(rc, 0, out)
+        self.assertEqual(rc, 1, out); self.assertIn("1 fallo(s)", out)       # los enlaces que llevan fuera no se borran: quedan avisados, para mirarlos a mano
         self.assertEqual((modo(fuera), modo(ajeno)), (0o777, 0o666)); self.assertTrue(os.path.isdir(os.path.join(fuera, "__pycache__")))
         self.assertTrue(os.path.isfile(ajeno))
-        self.assertTrue(os.path.islink(os.path.join(self.prog, "archivo-enlazado")))
+        self.assertTrue(os.path.islink(os.path.join(self.prog, "archivo-enlazado"))); self.assertTrue(os.path.islink(os.path.join(self.prog, "bin", "__pycache__")))
 
     def test_las_carpetas_de_arriba_no_se_tocan(self):
         opt = os.path.dirname(self.prog); os.chmod(opt, 0o777)

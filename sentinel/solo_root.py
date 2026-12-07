@@ -3,6 +3,8 @@
 Se mira la carpeta del programa (/opt/sentinel), todo lo que tiene dentro y cada carpeta de arriba hasta «/». Las de arriba importan aunque el
 programa esté bien: quien puede escribir en /opt puede renombrar /opt/sentinel y poner otra en su lugar. Es un problema lo que no es de root, lo que
 tiene escritura para el grupo o para otros (022) y lo que tiene permisos extendidos (ACL): en Linux se ven con «getfacl -s» y en macOS con «ls -le».
+Un enlace de dentro no tiene permisos propios, pero si lleva fuera del programa (o pasa por fuera), quien escribe allí cambia lo que ejecuta root: eso
+también es un problema, y no se repara solo (se mira y se reinstala).
 
 `reparar` toca SOLO la carpeta del programa, como el bloque «programa solo de root» de packaging/debian/postinst: borra las cachés de Python
 (__pycache__; Python las vuelve a crear como root), deja todo de root sin escritura para el grupo ni para otros y quita las ACL. Nunca sigue un
@@ -22,6 +24,7 @@ from . import core, plataforma
 ACL = "tiene permisos extendidos (ACL)"
 ACL_ESCRIBE = "tiene permisos extendidos (ACL) que dejan escribir a otros"
 MAX_DETALLE = 10
+MAX_ENLACES = 40            # como Linux: con más enlaces seguidos, el sistema se rinde (ELOOP)
 _LINEA_LS = re.compile(r"^([-dlbcpsw])[-rwxsStT]{9}[@+.]?\s")      # una línea de «ls -l»: tipo y permisos
 _ACL_PERMITE = re.compile(r"^\s+\d+:\s+(\S+)\s+(?:inherited\s+)?allow\s+(\S+)")     # « 0: group:everyone allow add_file,…» de «ls -le» en macOS
 # lo que en una ACL de macOS deja cambiar un archivo o lo que hay en una carpeta (no se ve en los permisos normales, a diferencia de Linux)
@@ -121,6 +124,74 @@ def _con_acl(run, es_mac: bool, programa: str | None, arriba: list[str]) -> tupl
     return dict.fromkeys(_acl_getfacl(prog), False), dict.fromkeys(_acl_getfacl(salida), False), ""
 
 
+def _dentro(p: str, base: str) -> bool:
+    return p == base or p.startswith(base.rstrip(os.sep) + os.sep)
+
+
+def _ancestros(p: str) -> set:
+    out = set()
+    while os.path.dirname(p) != p:
+        p = os.path.dirname(p); out.add(p)
+    return out
+
+
+def _a_donde_lleva(enlace: str, prog: str, arriba: set) -> str | None:
+    """¿El enlace `enlace` (escrito con la ruta real de su carpeta) sale del programa? `prog` es la ruta real del programa y `arriba` sus carpetas de
+    arriba (reales). None si no sale; si sale, el motivo.
+
+    Se sigue como lo hace el sistema, nombre por nombre y enlace por enlace (lo mismo que os.path.realpath), y se anota cada carpeta en la que se busca
+    un nombre. No basta con el destino final: un enlace que pasa por /home/x/y y vuelve al programa también lo decide quien escribe en /home/x. Las
+    carpetas del programa y las de arriba ya se revisan aparte. Un enlace roto se juzga igual, por a dónde apunta: si lleva fuera, quien pueda crear
+    allí lo que falta decide qué ejecuta root. Uno que da vueltas sin salir (más de MAX_ENLACES seguidos) no lleva a ninguna parte."""
+    try:
+        objetivo = os.readlink(enlace)
+    except OSError:
+        return None
+    ruta, resto, saltos, por = os.path.dirname(enlace), [], 0, None
+    while True:
+        if objetivo.startswith("/"):
+            ruta = "/"
+        resto.extend(reversed(objetivo.split("/")))          # lo que falta recorrer, con el nombre siguiente al final
+        while resto:
+            nombre = resto.pop()
+            if nombre in ("", "."):
+                continue
+            if nombre == "..":
+                ruta = os.path.dirname(ruta)
+                continue
+            nueva = os.path.join(ruta, nombre)
+            if por is None and not (_dentro(ruta, prog) or ruta in arriba):
+                por = nueva                                  # quien escribe en `ruta` decide qué hay en `nueva`
+            try:
+                es_enlace = stat.S_ISLNK(os.lstat(nueva).st_mode)
+                objetivo = os.readlink(nueva) if es_enlace else ""
+            except OSError:
+                es_enlace = False                            # no existe (o no se puede mirar): se sigue por el nombre, como realpath
+            if es_enlace:
+                break
+            ruta = nueva
+        else:
+            if not _dentro(ruta, prog):
+                return f"lleva fuera del programa, a {ruta}" + ("" if os.path.lexists(ruta) else ", que hoy no existe")
+            return f"pasa por fuera del programa, por {por}, antes de volver a él" if por else None
+        saltos += 1
+        if saltos > MAX_ENLACES:
+            return f"pasa por fuera del programa, por {por}" if por else None
+
+
+def _enlaces_fuera(enlaces: list[str], destino: str) -> list[dict]:
+    """Los enlaces de dentro del programa que salen de él, como problemas: [{«ruta», «motivos»}]."""
+    prog = os.path.realpath(destino)
+    arriba = _ancestros(prog)
+    out = []
+    for p in enlaces:
+        real = os.path.join(prog, os.path.relpath(p, destino))    # el recorrido no entra en enlaces: lo de en medio son carpetas de verdad
+        motivo = _a_donde_lleva(real, prog, arriba)
+        if motivo:
+            out.append({"ruta": p, "motivos": [motivo]})
+    return out
+
+
 def _problema(ruta: str, st, uid_root: int, gid_root: int | None) -> dict:
     """Lo que está mal en `st`. `gid_root` None: el grupo no se mira (en las carpetas de arriba solo importa si puede escribir)."""
     p = {"ruta": ruta, "motivos": [], "dueno": st.st_uid != uid_root, "grupo": gid_root is not None and st.st_gid != gid_root, "escritura": bool(st.st_mode & 0o022), "acl": False,
@@ -138,18 +209,18 @@ def _problema(ruta: str, st, uid_root: int, gid_root: int | None) -> dict:
 
 def revisar(destino: str, run=None, es_mac: bool | None = None, uid_root: int = 0, gid_root: int = 0, tope: str = "/") -> dict:
     """Solo lee. Devuelve {«destino», «existe», «enlace» (a dónde apunta si el programa es un enlace), «programa» y «arriba» (los problemas:
-    [{«ruta», «motivos», «dueno», «grupo», «escritura», «acl», «acl_escribe»}]), «carpetas_arriba», «caches» (las cachés de Python y lo que tienen) y «acl» (por qué
-    no se revisaron las ACL, o "")."""
+    [{«ruta», «motivos», «dueno», «grupo», «escritura», «acl», «acl_escribe»}]), «enlaces» (los enlaces de dentro que salen del programa: [{«ruta»,
+    «motivos»}]), «carpetas_arriba», «caches» (las cachés de Python y lo que tienen) y «acl» (por qué no se revisaron las ACL, o "")."""
     run = run or core.run
     es_mac = plataforma.ES_MAC if es_mac is None else es_mac
     destino = os.path.abspath(destino)
     r = {"destino": destino, "existe": os.path.lexists(destino), "enlace": None, "programa": [], "arriba": [], "carpetas_arriba": carpetas_de_arriba(destino, tope),
-         "caches": [], "acl": ""}
+         "caches": [], "enlaces": [], "acl": ""}
     if not r["existe"]:
         return r
     if os.path.islink(destino):
         r["enlace"] = os.readlink(destino)
-    elementos = {}
+    elementos, enlaces = {}, []
     if not r["enlace"] and os.path.isdir(destino):
         try:
             elementos[destino] = os.lstat(destino)
@@ -164,7 +235,8 @@ def revisar(destino: str, run=None, es_mac: bool | None = None, uid_root: int = 
                 except OSError:
                     continue
                 if stat.S_ISLNK(st.st_mode):
-                    continue                                 # un enlace no da permisos: lo que importa es su carpeta y a dónde lleva
+                    enlaces.append(p)                        # un enlace no da permisos: lo que importa es su carpeta y a dónde lleva
+                    continue
                 elementos[p] = st
                 if en_cache or (n == "__pycache__" and stat.S_ISDIR(st.st_mode)):
                     r["caches"].append(p)
@@ -186,6 +258,7 @@ def revisar(destino: str, run=None, es_mac: bool | None = None, uid_root: int = 
             if pr["motivos"]:
                 lista.append(pr)
     r["programa"].sort(key=lambda x: x["ruta"])
+    r["enlaces"] = sorted(_enlaces_fuera(enlaces, destino), key=lambda x: x["ruta"])
     return r
 
 

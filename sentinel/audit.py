@@ -4,6 +4,7 @@ from __future__ import annotations
 import glob
 import os
 import re
+import shlex
 import stat
 
 from . import core, endurecer, hostcheck, plataforma
@@ -239,9 +240,13 @@ def c_programa(cfg, destino: str | None = None, tope: str = "/", run=None, uid_r
     if r["arriba"]:
         malo.append("por encima del programa, " + "; ".join(f"{x['ruta']}: {', '.join(x['motivos'])}" for x in r["arriba"]))
         arreglos.append(solo_root.comandos_arriba(r["arriba"], plataforma.ES_MAC))
+    if r["enlaces"]:
+        e = r["enlaces"][0]
+        malo.append(f"{len(r['enlaces'])} enlace(s) de {r['destino']} salen del programa (p. ej. {e['ruta']}: {', '.join(e['motivos'])})")
+        arreglos.append(f"Míralo con: ls -l {shlex.quote(e['ruta'])} y, si no lo pusiste tú, reinstala Sentinel (doctor --reparar no borra enlaces)")
     if not malo:
         return OK, f"Solo root puede escribir en {r['destino']} y en las carpetas de arriba" + sin_acl, ""
-    estado = FAIL if solo_root.grave(r["programa"] + r["arriba"]) else WARN
+    estado = FAIL if r["enlaces"] or solo_root.grave(r["programa"] + r["arriba"]) else WARN
     return estado, "Otros usuarios podrían cambiar el programa que ejecuta root: " + "; ".join(malo) + sin_acl, " · ".join(arreglos)
 
 
