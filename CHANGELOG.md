@@ -4,6 +4,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+### Agregado
+- `sentinel doctor` revisa quién puede escribir en el programa: `/opt/sentinel`, todo lo que tiene dentro y cada carpeta de arriba hasta `/`. Avisa de lo que no es de root, de lo que tiene escritura para el grupo o para otros y de los permisos extendidos (ACL), que en Linux se ven con `getfacl` y en macOS con `ls -le`. Las carpetas de arriba importan aunque el programa esté bien: si `/opt` es escribible por todos, como en las máquinas de GitHub, cualquiera puede renombrar `/opt/sentinel` y poner otro programa en su lugar. La auditoría (`sentinel audit` y el informe periódico) revisa lo mismo.
+- `sudo sentinel doctor --reparar` deja solo de root la carpeta del programa, como lo hace el paquete .deb al instalarse: borra las cachés de Python, deja todo de root sin escritura para el grupo ni para otros y quita las ACL (con `setfacl` en Linux y `chmod -N` en macOS). Recorre la carpeta sin seguir enlaces, así que cambiarla por otra cosa a mitad de camino no lo desvía. Las carpetas de arriba no las cambia, porque pueden ser de otros programas: dice con qué comando arreglarlas. En la referencia de integridad solo acepta lo que no cambió de contenido: si alguien aprovechó los permisos para cambiar el código, Sentinel lo sigue avisando.
+
 ## [2.12.8] - 2026-12-05
 
 Tercera parte del plan de corrección que salió de la revisión completa del 2026-12-05. Trae la fase C, instalación y actualización confiables, y la fase D, que lleva a la integración continua las pruebas de lo importante: actualizar desde la versión publicada, la firma real, la desinstalación y más sistemas. Está firmada con la misma clave que la 2.12.7. Se recomienda actualizar.
