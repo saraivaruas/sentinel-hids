@@ -112,6 +112,46 @@ echo "== USB y extensiones"
 /usr/bin/python3 -I -c 'import sys; sys.path.insert(0, "/opt/sentinel"); from sentinel import hostcheck; print("usb:", hostcheck.usb_devices()); print("extensiones:", hostcheck.kernel_modules())'
 ioreg -p IOUSB -l -w0 | grep -E '\+-o |idVendor|idProduct|USB Product Name' | head -30; kmutil showloaded --list-only 2>/dev/null | grep -v com.apple | head; systemextensionsctl list
 
+echo "== ataque, detección y bloqueo solo"
+# direcciones reservadas para documentación puestas en lo0: para Sentinel son de fuera (127.0.0.1 nunca se bloquea)
+ATACANTE=203.0.113.10; ESTE=203.0.113.11; VECINO=203.0.113.12
+for ip in $ATACANTE $ESTE $VECINO; do ifconfig lo0 alias "$ip" 255.255.255.255; done
+entra() { nc -z -G 3 -s "$1" "$ESTE" 22; }
+no_entra() { ! entra "$1"; }
+comprobar "antes del ataque se puede conectar" entra $ATACANTE
+for i in 1 2 3 4 5 6; do ssh -b $ATACANTE -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "intruso$i@$ESTE" true >/dev/null 2>&1; sleep 1; done
+comprobar "Sentinel bloquea solo al atacante" esperar 90 evento "IP $ATACANTE.*bloqueada"
+comprobar "el atacante ya no puede conectar" esperar 20 no_entra $ATACANTE
+comprobar "otra dirección sigue entrando" entra $VECINO
+# como tras reiniciar el Mac: pf olvida las reglas y la lista
+pfctl -a com.apple/sentinel -F all >/dev/null 2>&1; pfctl -a com.apple/sentinel -t sentinel -T kill >/dev/null 2>&1
+comprobar "sin las reglas el atacante vuelve a entrar" entra $ATACANTE
+comprobar "Sentinel repone el bloqueo solo" esperar 150 no_entra $ATACANTE
+comprobar "liberar la dirección funciona" /usr/local/bin/sentinel bans unban $ATACANTE
+comprobar "liberada, vuelve a entrar" esperar 20 entra $ATACANTE
+for ip in $ATACANTE $ESTE $VECINO; do ifconfig lo0 -alias "$ip"; done
+
+echo "== avisos en la pantalla"
+# el equipo de la CI no tiene a nadie mirando: se comprueba que macOS acepta la orden tal como la lanza el servicio, no que se vea
+comprobar "macOS acepta la notificación que envía el servicio" /usr/bin/python3 -I -c 'import subprocess, sys
+sys.path.insert(0, "/opt/sentinel"); from sentinel import core
+sys.exit(subprocess.run(core.Alerter.aviso_mac_cmd("Sentinel", "prueba \"con comillas\" $(id)", sys.argv[1], int(sys.argv[2]), True), timeout=30).returncode)' "$SUDO_USER" "$(id -u "$SUDO_USER")"
+
+echo "== instalación que falla o se corta"
+NS=/etc/newsyslog.d/sentinel.conf
+chflags uchg "$NS"      # hace fallar el paso 2, ya con la versión anterior detenida
+comprobar "un fallo a la mitad se informa" sh -c "! '$AQUI/install-mac.sh' >/dev/null 2>&1"
+chflags nouchg "$NS"
+comprobar "y Sentinel queda vigilando igual" esperar 60 corriendo
+for punto in 1/5 3/5 4/5; do
+  set -m; "$AQUI/install-mac.sh" >/tmp/corte.txt 2>&1 & PID_INST=$!; set +m
+  for _ in $(seq 1 600); do grep -q "== $punto" /tmp/corte.txt && break; sleep 0.1; done
+  kill -9 -- "-$PID_INST" 2>/dev/null; wait "$PID_INST" 2>/dev/null
+  comprobar "cortada en $punto: volver a instalar funciona" "$AQUI/install-mac.sh"
+  comprobar "cortada en $punto: queda vigilando" esperar 90 corriendo
+  comprobar "cortada en $punto: sin carpetas a medias" test ! -e /opt/sentinel.nuevo -a ! -e /opt/sentinel.viejo
+done
+
 echo "== con PIN"
 printf '\nsecreto-123\n' | /usr/local/bin/sentinel --pin-stdin pin establecer; comprobar "se puede poner un PIN" test $? = 0
 comprobar "sin escribir el PIN no se reinstala" sh -c "! '$AQUI/install-mac.sh' </dev/null"
@@ -137,6 +177,13 @@ comprobar "no queda el icono" sh -c '! pgrep -f /opt/sentinel/bin/sentinel-barra
 comprobar "no queda el usuario de los señuelos" sh -c '! dscl . -read /Users/_sentinel'
 for r in /opt/sentinel /etc/sentinel /var/lib/sentinel /var/log/sentinel /usr/local/bin/sentinel; do comprobar "no queda $r" test ! -e "$r"; done
 rm -f /Library/LaunchDaemons/com.ejemplo.intruso.plist
+
+echo "== desinstalar dos veces y a medias"
+comprobar "desinstalar otra vez no falla" "$AQUI/uninstall-mac.sh" --todo
+"$AQUI/install-mac.sh" >/dev/null; comprobar "se instala de nuevo" esperar 90 corriendo
+rm -rf /opt/sentinel      # alguien borró el programa a mano, con los servicios cargados
+comprobar "sin el programa, el desinstalador termina bien" "$AQUI/uninstall-mac.sh" --todo
+comprobar "y descarga los servicios" sh -c "! launchctl print $SVC.monitor"
 
 echo "== instalador .pkg"
 # la clave de firma tiene que viajar en el paquete; sin la de verdad, en estos equipos se usa la de prueba
