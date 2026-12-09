@@ -94,7 +94,7 @@
   document.querySelectorAll(".nav").forEach((b) => { const t = b.querySelector("span"); if (t) b.setAttribute("title", t.textContent); });
   try { if (!narrow() && localStorage.getItem("sentinel-sb") === "0") setSidebar(false); } catch (e) { /* idem */ }
   // ---------- navegación
-  const TITLES = { inicio: ["Primeros pasos", "Deja Sentinel a tu medida en pocos minutos"], resumen: ["Resumen", "Estado de la protección de este equipo"], eventos: ["Eventos", "Todo lo que Sentinel ha detectado"], bloqueos: ["Bloqueos", "Atacantes bloqueados y lista blanca"], postura: ["Postura de seguridad", "Qué tan bien configurado está el equipo"],
+  const TITLES = { inicio: ["Primeros pasos", "Deja Sentinel a tu medida en pocos minutos"], resumen: ["Inicio", "Estado de la protección de este equipo"], eventos: ["Avisos", "Todo lo que Sentinel ha detectado"], bloqueos: ["Bloqueos", "Atacantes bloqueados y lista blanca"], postura: ["Postura de seguridad", "Qué tan bien configurado está el equipo"],
     atacantes: ["Atacantes", "Quién intentó entrar, de dónde viene y qué hizo"], paquetes: ["Paquetes", "Qué son y cuáles son peligrosos, explicado fácil"],
     requisitos: ["Requisitos", "Qué necesita Sentinel y qué tiene tu equipo"], correo: ["Correo e informes", "Cómo te llegan los avisos y el informe del equipo"], endurecer: ["Endurecimiento", "Cierra puertas de ataque comunes, con copia y reversión"], ia: ["Asistente de IA", "Explica cada detección en lenguaje sencillo (solo explica, no actúa)"],
     excepciones: ["Excepciones", "Menos ruido: lo que haces tú no tiene por qué alarmar"],
@@ -105,6 +105,8 @@
     document.querySelectorAll(".view").forEach((s) => (s.hidden = s.id !== "view-" + v));
     document.querySelectorAll(".nav").forEach((b) => b.setAttribute("aria-current", b.dataset.view === v ? "page" : "false"));
     $("#title").textContent = TITLES[v][0]; $("#subtitle").textContent = TITLES[v][1];
+    const actual = document.querySelector('.nav[data-view="' + v + '"]');
+    if (actual && actual.closest("#nav-mas")) $("#nav-mas").open = true;      // la página abierta se ve en el menú
     if (location.hash !== "#" + v) history.replaceState(null, "", "#" + v);
     if (narrow()) setSidebar(false);
     if (v.startsWith("fw-")) loadFirewall();
@@ -130,7 +132,7 @@
     atencion: "M12 3 4 6v6c0 5 3.4 8 8 9 4.6-1 8-4 8-9V6z M12 8v5 M12 16.5v.01",
     peligro: "M12 3 4 6v6c0 5 3.4 8 8 9 4.6-1 8-4 8-9V6z M9 9l6 6 M15 9l-6 6",
   };
-  const TXT = { protegido: "Protegido", revision: "Para revisar", atencion: "Requiere atención", peligro: "Posible intrusión" };
+  const TXT = { protegido: "Tu equipo está protegido", revision: "Hay cosas para revisar", atencion: "Tu equipo requiere atención", peligro: "Posible intrusión" };
   function ring(target, pct, color, size) {
     clear(target);
     const r = 52, c = 2 * Math.PI * r;
@@ -837,6 +839,11 @@
     try { render(await api("/api/overview")); } catch (e) { $("#mini").className = "mini bad"; $("#mini-t").textContent = "Sin conexión con el panel"; $("#live").classList.add("off"); }
   }
   document.querySelectorAll(".nav").forEach((b) => b.addEventListener("click", () => go(b.dataset.view)));
+  // ---------- Inicio: las cifras y gráficos quedan plegados hasta pedirlos
+  function verDetalles(abrir) { $("#det").hidden = !abrir; $("#det-btn").textContent = abrir ? "Ocultar detalles" : "Ver detalles"; $("#det-btn").setAttribute("aria-expanded", String(abrir)); }
+  $("#det-btn").addEventListener("click", () => { const abrir = $("#det").hidden; verDetalles(abrir); try { localStorage.setItem("sentinel-det", abrir ? "1" : "0"); } catch (e) { /* sin almacenamiento */ } });
+  try { if (localStorage.getItem("sentinel-det") === "1") verDetalles(true); } catch (e) { /* idem */ }
+  $("#tile-upd").addEventListener("click", () => $("#upd-check").click());
   document.querySelectorAll("[data-goto]").forEach((b) => b.addEventListener("click", () => go(b.dataset.goto)));
   document.querySelectorAll("[data-action]").forEach((b) => b.addEventListener("click", () => runAction(b.dataset.action, null, b)));
   document.querySelectorAll(".fw-reload").forEach((b) => b.addEventListener("click", async () => { b.disabled = true; try { await loadFirewall(); toast("Información recargada"); } finally { b.disabled = false; } }));

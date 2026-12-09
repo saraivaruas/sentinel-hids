@@ -13,24 +13,26 @@
   <aside class="side" id="side" aria-label="Navegación">
     <div class="brand"><img src="/static/icon.svg" alt="" width="34" height="34"><div><b>Sentinel</b><small id="ver">v2</small></div></div>
     <nav>
-      <p class="nav-h">Sentinel · detección</p>
-      <button class="nav" data-view="resumen" aria-current="page"><svg viewBox="0 0 24 24"><path d="M3 12 12 4l9 8M5 10v10h5v-6h4v6h5V10"/></svg><span>Resumen</span></button>
+      <button class="nav" data-view="resumen" aria-current="page"><svg viewBox="0 0 24 24"><path d="M3 12 12 4l9 8M5 10v10h5v-6h4v6h5V10"/></svg><span>Inicio</span></button>
       <button class="nav" data-view="inicio"><svg viewBox="0 0 24 24"><path d="M5 12l4 4 10-10"/><rect x="3" y="3" width="18" height="18" rx="3"/></svg><span>Primeros pasos</span><i class="count" id="nav-ini" hidden></i></button>
-      <button class="nav" data-view="eventos"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>Eventos</span><i class="count" id="nav-ev" hidden></i></button>
+      <button class="nav" data-view="eventos"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>Avisos</span><i class="count" id="nav-ev" hidden></i></button>
       <button class="nav" data-view="bloqueos"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M5.600 5.600l12.800 12.800"/></svg><span>Bloqueos</span><i class="count" id="nav-bans" hidden></i></button>
-      <button class="nav" data-view="atacantes"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.600-7 8-7s8 3 8 7"/><path d="m17 3 4 4m0-4-4 4"/></svg><span>Atacantes</span><i class="count" id="nav-att" hidden></i></button>
-      <button class="nav" data-view="paquetes"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="m3 8 9 6 9-6"/></svg><span>Paquetes</span></button>
-      <button class="nav" data-view="postura"><svg viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.400 8 8 9 4.600-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg><span>Postura</span></button>
-      <button class="nav" data-view="servidores"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="1.500"/><rect x="3" y="14" width="18" height="6" rx="1.500"/><path d="M7 7h.01M7 17h.01"/></svg><span>Servidores</span><i class="count" id="nav-srv" hidden></i></button>
-      <button class="nav" data-view="ajustes"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M5.600 18.400l2.100-2.100M16.300 7.700l2.100-2.100"/></svg><span>Ajustes</span></button>
-      <button class="nav" data-view="excepciones"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0"/><path d="M8 12h8"/></svg><span>Excepciones</span><i class="count" id="nav-trab" hidden></i></button>
-      <button class="nav" data-view="requisitos"><svg viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></svg><span>Requisitos</span></button>
       <button class="nav" data-view="correo"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg><span>Correo e informes</span></button>
+      <button class="nav" data-view="ajustes"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M5.600 18.400l2.100-2.100M16.300 7.700l2.100-2.100"/></svg><span>Ajustes</span></button>
+      <details id="nav-mas">
+      <summary class="nav" title="Avanzado"><svg viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg><span>Avanzado</span></summary>
+      <button class="nav" data-view="excepciones"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0"/><path d="M8 12h8"/></svg><span>Excepciones</span><i class="count" id="nav-trab" hidden></i></button>
+      <button class="nav" data-view="atacantes"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.600-7 8-7s8 3 8 7"/><path d="m17 3 4 4m0-4-4 4"/></svg><span>Atacantes</span><i class="count" id="nav-att" hidden></i></button>
+      <button class="nav" data-view="postura"><svg viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.400 8 8 9 4.600-1 8-4 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg><span>Postura</span></button>
       <button class="nav" data-view="endurecer"><svg viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 4.5 3.2 7.8 8 9 4.8-1.2 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/></svg><span>Endurecimiento</span></button>
+      <button class="nav" data-view="servidores"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="1.500"/><rect x="3" y="14" width="18" height="6" rx="1.500"/><path d="M7 7h.01M7 17h.01"/></svg><span>Servidores</span><i class="count" id="nav-srv" hidden></i></button>
+      <button class="nav" data-view="paquetes"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="m3 8 9 6 9-6"/></svg><span>Paquetes</span></button>
+      <button class="nav" data-view="requisitos"><svg viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></svg><span>Requisitos</span></button>
       <button class="nav" data-view="ia"><svg viewBox="0 0 24 24"><path d="M12 3l1.8 4.7L18.5 9l-4.7 1.8L12 15.5l-1.8-4.7L5.5 9l4.7-1.3z"/><path d="M18 15l.9 2.1L21 18l-2.1.9L18 21l-.9-2.1L15 18l2.1-.9z"/></svg><span>Asistente de IA</span></button>
-      <p class="nav-h">Firewall · puertos</p>
+      <p class="nav-h">Cortafuegos · puertos</p>
       <button class="nav" data-view="fw-puertos"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M9 5v5M15 10v9M9 15v4"/></svg><span>Puertos</span><i class="count" id="nav-fw" hidden></i></button>
       <button class="nav" data-view="fw-reglas"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span>Reglas y ajustes</span></button>
+      </details>
     </nav>
     <div class="side-foot">
       <div class="mini" id="mini"><span class="dot"></span><span id="mini-t">Conectando…</span></div>
@@ -42,7 +44,7 @@
   <main>
     <header class="top">
       <button class="burger" id="burger" aria-label="Mostrar u ocultar el menú" aria-expanded="true" aria-controls="side"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
-      <div class="top-t"><h1 id="title">Resumen</h1><p id="subtitle">Estado de la protección de este equipo</p></div>
+      <div class="top-t"><h1 id="title">Inicio</h1><p id="subtitle">Estado de la protección de este equipo</p></div>
       <div class="top-r"><span class="live" id="live"><i></i>en vivo</span><time id="clock"></time></div>
     </header>
 
@@ -65,9 +67,18 @@
       <div class="hero" id="hero">
         <div class="shield"><svg viewBox="0 0 120 120" id="hero-ring"></svg><svg class="shield-i" viewBox="0 0 24 24" id="hero-icon"></svg></div>
         <div class="hero-t"><span class="eyebrow" id="hero-eyebrow">ESTADO</span><h2 id="hero-h">Comprobando…</h2><p id="hero-p"></p></div>
-        <div class="hero-a"><button class="btn primary" data-action="scan"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>Escanear ahora</button><button class="btn" data-action="scan_deep">Revisión profunda</button></div>
+        <div class="hero-a"><button class="btn" id="det-btn" aria-expanded="false" aria-controls="det">Ver detalles</button></div>
       </div>
 
+      <div class="tiles">
+        <button class="tile" data-action="scan"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><b>Revisar ahora</b><span>Busca cambios y programas extraños</span></button>
+        <button class="tile" data-goto="fw-puertos"><svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><b>¿Quién puede entrar?</b><span>Puertos abiertos en este equipo</span></button>
+        <button class="tile" id="tile-upd"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.4-5.7M20 4v5h-5"/></svg><b>Actualizar</b><span>Busca una versión nueva de Sentinel</span></button>
+        <button class="tile" data-goto="excepciones"><svg viewBox="0 0 24 24"><path d="M14.5 6a4 4 0 0 0-5 5L4 16.5 7.5 20l5.5-5.5a4 4 0 0 0 5-5L15 12l-3-3z"/></svg><b>Modo trabajo</b><span>Menos avisos mientras trabajas</span></button>
+      </div>
+      <p class="tiles-mas"><button class="link" data-action="scan_deep">Hacer una revisión profunda →</button></p>
+
+      <div id="det" hidden>
       <div class="kpis">
         <article class="card kpi k-crit"><span>Críticas · 24 h</span><b id="k-crit">0</b><svg class="spark" id="sp-crit" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true"></svg><small>requieren acción inmediata</small></article>
         <article class="card kpi k-high"><span>Altas · 24 h</span><b id="k-high">0</b><svg class="spark" id="sp-high" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true"></svg><small>ataques o cambios importantes</small></article>
@@ -101,6 +112,7 @@
           <div class="card-h"><h3>Eventos recientes</h3><button class="link" data-goto="eventos">Ver todos →</button></div>
           <ul class="feed" id="feed"></ul>
         </article>
+      </div>
       </div>
     </section>
 

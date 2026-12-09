@@ -173,3 +173,18 @@ select,input{height:38px;border-radius:10px}.form input,.form select{height:40px
 /* casilla y texto en la misma línea */
 label.chk{display:flex;align-items:center;gap:9px;margin:6px 0}
 label.chk input{width:auto;margin:0;flex:none}
+
+/* ===== Inicio sencillo: verde de protección, estado grande, cuatro acciones y lo técnico en «Avanzado» ===== */
+:root{--brand:#17875f;--brand2:#0f766e}
+[data-theme=light]{--brand:#0d7a54;--brand2:#0f6e66}
+.nav-h:first-child{margin-top:.9rem}
+#nav-mas{display:flex;flex-direction:column;gap:.25rem}#nav-mas>.nav{margin-top:.25rem}summary.nav{cursor:pointer;list-style:none}summary.nav::-webkit-details-marker{display:none}
+summary.nav svg{transition:transform .15s}#nav-mas[open]>summary svg{transform:rotate(90deg)}
+.hero{padding:1.8rem 1.8rem;background:color-mix(in srgb,var(--lv) 18%,var(--card));border-color:color-mix(in srgb,var(--lv) 45%,var(--line))}.hero::after{display:none}
+.hero-a{flex-direction:row}
+.tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--gap)}
+.tile{display:flex;flex-direction:column;align-items:flex-start;gap:.35rem;text-align:left;padding:1.2rem;border-radius:var(--r);border:1px solid var(--line);background:var(--card);box-shadow:var(--shadow);transition:.15s}
+.tile:hover{border-color:var(--brand);background:var(--card2)}.tile svg{width:30px;height:30px;color:var(--brand);margin-bottom:.3rem}.tile b{font-size:1.02rem}.tile span{color:var(--mu);font-size:.86rem}.tile:disabled{opacity:.55;cursor:progress}
+.tiles-mas{margin:.7rem 0 var(--gap)}
+@media(max-width:1180px){.tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:640px){.tiles{grid-template-columns:minmax(0,1fr)}}
