@@ -30,7 +30,12 @@ buscar_python() {
 # Una actualización desde el código conserva el Python y el icono que dejó el .pkg.
 INCLUIDO="$AQUI/runtime/$(uname -m).tar.gz"; TMPPY=""
 GUARDADO="$(mktemp -d)"; # al salir también se retira el permiso que concedió «pin verificar» (no debe quedar abierto tras la instalación, salga como salga)
-trap 'rm -rf "$GUARDADO"; [ "$DRY" = 1 ] || [ ! -x "$DEST/bin/sentinel" ] || "$DEST/bin/sentinel" pin revocar >/dev/null 2>&1 || true' EXIT
+DETENIDO=0; TERMINADO=0
+# si algo falla después de detener la versión anterior, se vuelve a encender lo que haya instalado: el Mac no se queda sin vigilancia
+reencender() { if [ "$DETENIDO" = 1 ] && [ "$TERMINADO" = 0 ] && [ -x "$DEST/bin/sentinel" ]; then
+  echo "La instalación no terminó: vuelvo a encender Sentinel. Repite el instalador para completarla." >&2
+  "$DEST/bin/sentinel" iniciar >&2 || echo "No pude encenderlo. Ejecuta:  sudo sentinel iniciar" >&2; fi; }
+trap 'reencender; rm -rf "$GUARDADO"; [ "$DRY" = 1 ] || [ ! -x "$DEST/bin/sentinel" ] || "$DEST/bin/sentinel" pin revocar >/dev/null 2>&1 || true' EXIT
 [ -x "$DEST/bin/sentinel-barra" ] && cp "$DEST/bin/sentinel-barra" "$GUARDADO/sentinel-barra"
 if [ -f "$INCLUIDO" ] || [ -x "$DEST/runtime/bin/python3" ]; then
   if [ "$DRY" = 1 ]; then PY="$DEST/runtime/bin/python3"; echo "  [simulación] usar el Python incluido en el paquete"
@@ -54,6 +59,7 @@ if [ "$DRY" = 0 ] && [ -x "$DEST/bin/sentinel" ]; then
   if ! anterior "from sentinel import pin; sys.exit(0 if not pin.required() or pin.stop_authorized(*([pin.ALCANCE_ACEPTAR] if hasattr(pin, 'ALCANCE_ACEPTAR') else [])) else 1)"; then
     "$DEST/bin/sentinel" pin verificar || { echo "Sentinel está protegido con PIN: no se reinstala sin el PIN correcto." >&2; exit 1; }
   fi
+  DETENIDO=1
   anterior "from sentinel import servicio; sys.exit(1 if servicio.detener() else 0)" || { echo "No pude detener la versión anterior." >&2; exit 1; }
 fi
 
@@ -170,6 +176,7 @@ if [ "$DRY" = 0 ] && [ -e "$BARRA" ] && [ -n "$USUARIO" ]; then
   cargar_barra "$(id -u "$USUARIO")" || echo "  El icono de la barra aparecerá cuando vuelvas a iniciar sesión."
 fi
 modulo "e = servicio.iniciar(); print(chr(10).join(e)); sys.exit(1 if e else 0)"
+TERMINADO=1
 
 echo; echo "Listo. Comprueba con:  sentinel status"
 echo "Para desinstalar:  sudo $DEST/uninstall-mac.sh   (con --todo borra también configuración y registros)"
