@@ -4,6 +4,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+## [2.12.9] - 2026-12-09
+
 ### Cambiado
 - **El panel es más sencillo.** El inicio muestra si el equipo está protegido y cuatro acciones: revisar ahora, ver quién puede entrar, actualizar y modo trabajo. Las cifras y gráficos aparecen con «Ver detalles». El menú deja a la vista lo de todos los días («Resumen» pasa a llamarse «Inicio» y «Eventos», «Avisos») y guarda el resto en «Avanzado». El color principal pasa a verde.
 
