@@ -23,6 +23,10 @@ for u in $(ps -axo uid=,command= | awk '/\/opt\/sentinel\/bin\/sentinel-barra/ {
   launchctl bootout "gui/$u/io.github.saraivaruas.sentinel.barra" >/dev/null 2>&1 || true
 done
 rm -f /Library/LaunchAgents/io.github.saraivaruas.sentinel.barra.plist
+# si el programa se borró a mano no se pudo detener arriba: los servicios se descargan por su archivo antes de borrarlo
+for p in /Library/LaunchDaemons/io.github.saraivaruas.sentinel.*.plist; do
+  [ -e "$p" ] && launchctl bootout system "$p" >/dev/null 2>&1 || true
+done
 rm -f /Library/LaunchDaemons/io.github.saraivaruas.sentinel.*.plist /usr/local/bin/sentinel /etc/newsyslog.d/sentinel.conf
 rm -rf "$DEST" /Applications/Sentinel.app
 tccutil reset SystemPolicyAllFiles io.github.saraivaruas.sentinel >/dev/null 2>&1 || true      # solo el permiso de Sentinel.app; nunca uno global ni el de Python (afectaría a otros programas)
