@@ -133,6 +133,7 @@ for ip in $ATACANTE $ESTE $VECINO; do ifconfig lo0 -alias "$ip"; done
 
 echo "== avisos en la pantalla"
 # el equipo de la CI no tiene a nadie mirando: se comprueba que macOS acepta la orden tal como la lanza el servicio, no que se vea
+# shellcheck disable=SC2016 # «$(id)» va a propósito sin expandir: es texto de un atacante que no debe ejecutarse
 comprobar "macOS acepta la notificación que envía el servicio" /usr/bin/python3 -I -c 'import subprocess, sys
 sys.path.insert(0, "/opt/sentinel"); from sentinel import core
 sys.exit(subprocess.run(core.Alerter.aviso_mac_cmd("Sentinel", "prueba \"con comillas\" $(id)", sys.argv[1], int(sys.argv[2]), True), timeout=30).returncode)' "$SUDO_USER" "$(id -u "$SUDO_USER")"
