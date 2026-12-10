@@ -165,7 +165,7 @@ La IP se obtiene por DHCP: no se inventa una al azar, porque puede chocar con la
 | 3 | ✅ | Bloqueo de IP | Con `pf`, repuesto tras reiniciar (`mac-bloqueo`). |
 | 3b | ✅ | Administrar puertos del cortafuegos | Con `pf`: plan, aplicar a prueba, confirmar y restaurar; probado con conexiones reales (`mac-bloqueo`). |
 | 4a | ✅ | Servicio e instalador | `install-mac.sh` y `launchd`: instalar, detener, iniciar, desinstalar y protección con PIN (`mac-instalar`). |
-| 4b | 🟡 | Instalador `.pkg` | Autónomo (su Python y el icono compilado), probado en los cuatro tipos de Mac (`mac-instalar`). Ya no se genera sin la clave de firma y hay un trabajo de GitHub que lo arma con ella (falta probarlo). Falta firmarlo y notarizarlo (la cuenta de Apple Developer ya está activa) y publicarlo. |
+| 4b | 🟡 | Instalador `.pkg` | Autónomo (su Python y el icono compilado), probado en los cuatro tipos de Mac (`mac-instalar`). Ya no se genera sin la clave de firma y hay un trabajo de GitHub que lo arma con ella (falta probarlo). Firmado y notarizado desde GitHub (trabajo `mac-firma`, 9-dic-2026: Apple lo aceptó y se instaló en macOS 15). Falta probarlo en un Mac real y publicarlo. |
 | 4c | ✅ | Icono en la barra de menú | Se compila, lee el estado y queda corriendo (`mac-instalar`). Falta verlo en un Mac con pantalla. |
 | 5 | ✅ | Captura de paquetes | Con BPF; detecta un escaneo real (`mac-captura`). |
 | 6 | ✅ | Configuración, `status` y requisitos propios de macOS | Probados con el servicio instalado. |
@@ -187,7 +187,7 @@ En este orden.
 | M.2 | ⬜ | Corregir lo que aparezca en M.1 | M.1 |
 | M.3 | ✅ | Membresía de Apple Developer | Activa desde el 9-dic-2026 (vence el 9-dic-2027) |
 | M.4 | ✅ | Certificados «Developer ID Application» y «Developer ID Installer» | M.3 |
-| M.5 | 🟡 | Firmar (también los programas del Python incluido) y notarizar el `.pkg` desde GitHub, con los certificados guardados como secretos | M.4 |
+| M.5 | ✅ | Firmar (también los programas del Python incluido) y notarizar el `.pkg` desde GitHub, con los certificados guardados como secretos | M.4 |
 | M.6 | ⬜ | Publicar la versión con el `.pkg` firmado; con eso funciona la actualización desde Sentinel | M.2 y M.5 |
 | M.7 | ⬜ | API y app de iOS (punto 13) | Proyecto aparte; publicarla requiere M.3 |
 

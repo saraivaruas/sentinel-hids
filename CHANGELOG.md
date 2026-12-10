@@ -5,7 +5,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Agregado
-- **Firma y notarización del instalador de Mac.** El trabajo `mac-firma` de GitHub arma el `.pkg`, firma cada programa que lleva dentro y el paquete con los certificados «Developer ID», lo notariza con Apple, lo instala para comprobarlo y lo deja como archivo descargable. Se lanza a mano y pide aprobación. Todavía no se publica con las versiones.
+- **Firma y notarización del instalador de Mac.** El trabajo `mac-firma` de GitHub arma el `.pkg`, firma cada programa que lleva dentro y el paquete con los certificados «Developer ID», lo notariza con Apple, lo instala para comprobarlo y lo deja como archivo descargable. Se lanza a mano y pide aprobación. Todavía no se publica con las versiones. Primera ejecución el 2026-12-09: Apple aceptó el paquete de la 2.12.9 y quedó instalado y funcionando en el Mac de prueba.
 
 ## [2.12.9] - 2026-12-09
 
