@@ -1,0 +1,79 @@
+# Arma el .pkg firmado y notarizado con los certificados del entorno protegido «firma-mac» y lo instala para probarlo.
+# Se lanza a mano, solo desde main, y pide la aprobación del dueño antes de leer los secretos. No publica nada.
+name: mac-firma
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  firmar:
+    name: Firmar, notarizar y probar el .pkg
+    runs-on: macos-15
+    environment: firma-mac
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Certificados en un llavero temporal
+        env:
+          APP_P12: ${{ secrets.MAC_APP_P12 }}
+          INSTALLER_P12: ${{ secrets.MAC_INSTALLER_P12 }}
+          P12PASS: ${{ secrets.MAC_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          K="$RUNNER_TEMP/firma.keychain-db"; CLAVE="$(openssl rand -hex 24)"
+          security create-keychain -p "$CLAVE" "$K"
+          security set-keychain-settings -lut 3600 "$K"
+          security unlock-keychain -p "$CLAVE" "$K"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/g2.cer" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+          security import "$RUNNER_TEMP/g2.cer" -k "$K" >/dev/null 2>&1 || true
+          printf '%s' "$APP_P12" | base64 --decode > "$RUNNER_TEMP/app.p12"
+          printf '%s' "$INSTALLER_P12" | base64 --decode > "$RUNNER_TEMP/installer.p12"
+          for f in app installer; do security import "$RUNNER_TEMP/$f.p12" -k "$K" -P "$P12PASS" -T /usr/bin/codesign -T /usr/bin/pkgbuild -T /usr/bin/productsign; done
+          rm -f "$RUNNER_TEMP"/*.p12
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$CLAVE" "$K" >/dev/null
+          security list-keychains -d user -s "$K" "$HOME/Library/Keychains/login.keychain-db"
+      - name: Armar y firmar el .pkg
+        run: |
+          set -euo pipefail
+          identidad() { security find-identity -v | sed -n "s/.*\"\($1: [^\"]*\)\".*/\1/p" | head -n 1; }
+          APP="$(identidad 'Developer ID Application')"; INST="$(identidad 'Developer ID Installer')"
+          [ -n "$APP" ] && [ -n "$INST" ] || { echo "No están las dos identidades en el llavero"; security find-identity -v; exit 1; }
+          SENTINEL_APP_IDENTIDAD="$APP" SENTINEL_PKG_IDENTIDAD="$INST" ./packaging/macos/build-pkg.sh
+      - name: Notarizar y grapar
+        env:
+          P8: ${{ secrets.NOTARY_KEY_P8 }}
+          KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          ISSUER: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$P8" | base64 --decode > "$RUNNER_TEMP/notaria.p8"
+          trap 'rm -f "$RUNNER_TEMP/notaria.p8"' EXIT
+          PKG="$(ls dist/sentinel-*-macos.pkg)"
+          cred=(--key "$RUNNER_TEMP/notaria.p8" --key-id "$KEY_ID" --issuer "$ISSUER")
+          xcrun notarytool submit "$PKG" "${cred[@]}" --wait --timeout 40m --output-format json | tee "$RUNNER_TEMP/notaria.json"
+          ID="$(plutil -extract id raw -o - "$RUNNER_TEMP/notaria.json")"
+          if [ "$(plutil -extract status raw -o - "$RUNNER_TEMP/notaria.json")" != Accepted ]; then
+            xcrun notarytool log "$ID" "${cred[@]}"; echo "Apple no aceptó el paquete"; exit 1
+          fi
+          xcrun stapler staple "$PKG"
+      - name: Comprobar que macOS lo acepta, instalarlo y desinstalarlo
+        run: |
+          set -euo pipefail
+          PKG="$(ls dist/sentinel-*-macos.pkg)"
+          xcrun stapler validate "$PKG"
+          spctl -a -vv -t install "$PKG"
+          sudo installer -pkg "$PKG" -target /
+          for _ in $(seq 1 90); do sudo launchctl print system/io.github.saraivaruas.sentinel.monitor 2>/dev/null | grep -q 'state = running' && break; sleep 1; done
+          sudo launchctl print system/io.github.saraivaruas.sentinel.monitor | grep -q 'state = running'
+          /opt/sentinel/runtime/bin/python3 -I -c 'import ctypes, ssl, sqlite3; ctypes.CFUNCTYPE(None)(lambda: None)'
+          codesign --verify --strict --verbose=2 /opt/sentinel/runtime/bin/python3
+          sudo /usr/local/bin/sentinel status
+          sudo ./uninstall-mac.sh --todo
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sentinel-pkg-firmado
+          path: dist/sentinel-*-macos.pkg
+          if-no-files-found: error

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Genera dist/sentinel-<versión>-macos.pkg. Solo en macOS (usa pkgbuild).
-# Para firmarlo:  SENTINEL_PKG_IDENTIDAD="Developer ID Installer: …" ./packaging/macos/build-pkg.sh
+# Para firmarlo:  SENTINEL_APP_IDENTIDAD="Developer ID Application: …" SENTINEL_PKG_IDENTIDAD="Developer ID Installer: …" ./packaging/macos/build-pkg.sh
 set -euo pipefail
 AQUI="$(cd "$(dirname "$0")/../.." && pwd)"
 [ "$(uname -s)" = Darwin ] || { echo "El .pkg solo se puede generar en macOS."; exit 1; }
@@ -32,6 +32,18 @@ while read -r arq huella url; do
   cp "$archivo" "$TMP/scripts/sentinel-src/runtime/$arq.tar.gz"
 done < "$AQUI/packaging/macos/python-runtime.txt"
 for arq in arm64 x86_64; do [ -f "$TMP/scripts/sentinel-src/runtime/$arq.tar.gz" ] || { echo "Falta Python para $arq en python-runtime.txt" >&2; exit 1; }; done
+# Para notarizar, Apple exige que CADA programa de dentro (también los del Python incluido) vaya firmado con «Developer ID Application»
+if [ -n "${SENTINEL_APP_IDENTIDAD:-}" ]; then
+  firmar_todo() { find "$1" -type f -print0 | while IFS= read -r -d '' f; do
+    case "$(file -b "$f")" in *Mach-O*) codesign --force --options runtime --timestamp --entitlements "$AQUI/packaging/macos/python.entitlements" --sign "$SENTINEL_APP_IDENTIDAD" "$f";; esac; done; }
+  firmar_todo "$TMP/scripts/sentinel-src/prebuilt"
+  for arq in arm64 x86_64; do
+    mkdir "$TMP/py-$arq"
+    tar -xzf "$TMP/scripts/sentinel-src/runtime/$arq.tar.gz" -C "$TMP/py-$arq"
+    firmar_todo "$TMP/py-$arq"
+    COPYFILE_DISABLE=1 tar -czf "$TMP/scripts/sentinel-src/runtime/$arq.tar.gz" -C "$TMP/py-$arq" python
+  done
+fi
 cp "$AQUI/packaging/macos/postinstall" "$TMP/scripts/postinstall"; chmod 755 "$TMP/scripts/postinstall"
 SALIDA="$AQUI/dist/sentinel-$VER-macos.pkg"
 FIRMA=(); [ -n "${SENTINEL_PKG_IDENTIDAD:-}" ] && FIRMA=(--sign "$SENTINEL_PKG_IDENTIDAD")
