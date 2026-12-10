@@ -250,6 +250,13 @@ class SuidTests(unittest.TestCase):
             shutil.rmtree(d, ignore_errors=True)
 
 
+class ThermaldTests(unittest.TestCase):
+    def test_thermald_viene_permitido_para_leer_la_tapa_y_los_botones(self):
+        fab = core.load_config(os.devnull)
+        self.assertIn("thermald", core.csv(fab.get("hostcheck", "input_ok")))
+        self.assertNotIn("thermald", core.csv(fab.get("allow", "procs", fallback="")))      # solo vale si el programa es del administrador, no por el nombre
+
+
 class SystemdPreparandoTests(unittest.TestCase):
     def _proceso(self, exe):
         d = tempfile.TemporaryDirectory(); self.addCleanup(d.cleanup)
