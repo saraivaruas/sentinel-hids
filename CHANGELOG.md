@@ -7,6 +7,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ### Agregado
 - **Firma y notarización del instalador de Mac.** El trabajo `mac-firma` de GitHub arma el `.pkg`, firma cada programa que lleva dentro y el paquete con los certificados «Developer ID», lo notariza con Apple, lo instala para comprobarlo y lo deja como archivo descargable. Se lanza a mano y pide aprobación. Todavía no se publica con las versiones. Primera ejecución el 2026-12-09: Apple aceptó el paquete de la 2.12.9 y quedó instalado y funcionando en el Mac de prueba.
 
+### Corregido
+- **Una auditoría desde el propio equipo ya no dispara alarma.** Si un programa de este mismo equipo (por ejemplo `nmap -F 127.0.0.1` de una auditoría programada) se conecta a un puerto señuelo, Sentinel lo anota como aviso informativo, sin expediente ni intento de bloqueo. Antes quedaba como aviso alto cada vez y dejaba el estado en «requiere atención». Las conexiones desde la red local u otras direcciones siguen avisando como antes.
+- **Menos ruido del modo aprendizaje y del modo trabajo.** Los avisos «se aceptaron N puertos como normales» salían hasta cada 10 minutos; ahora sale uno por hora con el total acumulado.
+
 ## [2.12.9] - 2026-12-09
 
 ### Cambiado
