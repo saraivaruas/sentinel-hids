@@ -44,6 +44,34 @@ class VentanasMacTests(unittest.TestCase):
     def test_cancelar_la_ventana_del_pin_no_devuelve_nada(self):
         self.assertIsNone(self.preguntar(1, "")[0])
 
+    def test_el_pin_no_se_ve_aunque_la_salida_pase_por_tee(self):
+        # antes, con «sudo ./install-mac.sh | tee», la terminal avisaba «Password input may be echoed»
+        import os, pty, select, time, sys
+        if not hasattr(pty, "fork"):
+            self.skipTest("sin terminales")
+        aqui = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.chdir(aqui)
+            os.execvp("sh", ["sh", "-c", f"{sys.executable} -c 'from sentinel import pin; print(\"RES\", repr(pin._leer_oculto(\"PIN: \")))' 2>&1 | tee /dev/null"])
+        def leer(seg, hasta=None):
+            out, fin = b"", time.time() + seg
+            while time.time() < fin and not (hasta and hasta in out):
+                if select.select([fd], [], [], 0.2)[0]:
+                    try: d = os.read(fd, 4096)
+                    except OSError: break
+                    if not d: break
+                    out += d
+            return out
+        antes = leer(10, b"PIN: ")
+        if b"PIN: " not in antes:
+            self.skipTest("este entorno no da un terminal de control")
+        os.write(fd, b"clave-secreta\n")
+        despues = leer(10, b"RES")
+        os.waitpid(pid, 0)
+        self.assertIn(b"RES 'clave-secreta'", despues)
+        self.assertEqual(despues.count(b"clave-secreta"), 1)                 # solo aparece en el resultado: no hubo eco mientras se escribía
+
 
 if __name__ == "__main__":
     unittest.main()

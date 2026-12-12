@@ -6,7 +6,6 @@ Límite honesto: quien ya es root puede saltarse cualquier protección de softwa
 from __future__ import annotations
 
 import contextlib
-import getpass
 import hashlib
 import hmac
 import json
@@ -16,6 +15,12 @@ import secrets
 import shutil
 import subprocess
 import sys
+
+try:
+    import termios
+except ImportError:           # sin terminales POSIX
+    termios = None
+ERROR_TERMINAL = termios.error if termios else OSError
 
 from . import core, plataforma
 
@@ -263,18 +268,42 @@ def _ventana_mac(prompt: str) -> str | None:
     return r.stdout.rstrip("\n") if r.returncode == 0 else None
 
 
-def ask(prompt: str = "PIN de Sentinel: ") -> str | None:
-    """Pregunta el PIN en la terminal; si no hay terminal, con una ventana (zenity). None = no se pudo preguntar."""
-    if sys.stdin.isatty():
-        try:
-            return getpass.getpass(prompt)
-        except (EOFError, KeyboardInterrupt):
-            return None
+def _leer_oculto(prompt: str) -> str:
+    """Lee una línea del terminal SIN mostrarla. Abre /dev/tty directamente: sigue funcionando aunque la salida o la entrada vayan redirigidas (| tee, > archivo).
+    Si no puede apagar el eco lanza OSError: nunca se escribe un PIN a la vista."""
+    if termios is None:
+        raise OSError("sin termios")
+    fd = os.open("/dev/tty", os.O_RDWR | os.O_NOCTTY)
     try:
-        with open("/dev/tty", "r+") as tty:
-            return getpass.getpass(prompt, stream=tty)
-    except (OSError, EOFError, KeyboardInterrupt):
-        pass
+        viejo = termios.tcgetattr(fd)                      # falla (termios.error) si no es un terminal de verdad
+        nuevo = list(viejo); nuevo[3] &= ~termios.ECHO
+        os.write(fd, prompt.encode())
+        termios.tcsetattr(fd, termios.TCSAFLUSH, nuevo)
+        try:
+            linea = b""
+            while not linea.endswith(b"\n"):
+                c = os.read(fd, 1)
+                if not c:
+                    break
+                linea += c
+        finally:
+            termios.tcsetattr(fd, termios.TCSAFLUSH, viejo)
+            os.write(fd, b"\n")
+    finally:
+        os.close(fd)
+    if not linea:
+        raise EOFError
+    return linea.decode(errors="replace").rstrip("\r\n")
+
+
+def ask(prompt: str = "PIN de Sentinel: ") -> str | None:
+    """Pregunta el PIN en la terminal; si no hay terminal, con una ventana (zenity o la de macOS). None = no se pudo preguntar."""
+    try:
+        return _leer_oculto(prompt)
+    except (EOFError, KeyboardInterrupt):
+        return None
+    except (OSError, ERROR_TERMINAL):
+        pass                                               # sin terminal que oculte lo escrito: se prueba con una ventana
     if plataforma.ES_MAC:
         return _ventana_mac(prompt)
     if shutil.which("zenity"):
