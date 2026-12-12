@@ -1,12 +1,18 @@
 # Arma el .pkg firmado y notarizado con los certificados del entorno protegido «firma-mac» y lo instala para probarlo.
-# Se lanza a mano, solo desde main, y pide la aprobación del dueño antes de leer los secretos. No publica nada.
+# Se lanza a mano, solo desde main, y pide la aprobación del dueño antes de leer los secretos.
+# Sin «tag» solo deja el .pkg como archivo descargable de la ejecución. Con «tag» (por ejemplo v2.12.10) arma el .pkg desde ese código y lo agrega a esa publicación de GitHub.
 name: mac-firma
 
 on:
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Etiqueta de la publicación a la que se agrega el .pkg (vacío: no se publica)"
+        required: false
+        default: ""
 
 permissions:
-  contents: read
+  contents: write      # solo se usa para agregar el .pkg a una publicación cuando se da «tag»
 
 jobs:
   firmar:
@@ -16,6 +22,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.sha }}
       - name: Certificados en un llavero temporal
         env:
           APP_P12: ${{ secrets.MAC_APP_P12 }}
@@ -77,3 +85,13 @@ jobs:
           name: sentinel-pkg-firmado
           path: dist/sentinel-*-macos.pkg
           if-no-files-found: error
+      - name: Agregar el .pkg a la publicación
+        if: ${{ inputs.tag != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ETIQUETA: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          PKG="$(ls dist/sentinel-*-macos.pkg)"
+          gh release view "$ETIQUETA" --repo "$GITHUB_REPOSITORY" >/dev/null
+          gh release upload "$ETIQUETA" "$PKG" --repo "$GITHUB_REPOSITORY" --clobber
