@@ -50,6 +50,24 @@ class PinTests(unittest.TestCase):
         self.assertFalse(pin.clear("mal")[0]); self.assertTrue(pin.required())
         self.assertTrue(pin.clear("secreto-1")[0]); self.assertFalse(pin.required())
 
+    def test_cambiar_o_quitar_el_pin_no_deja_un_aviso_de_integridad(self):
+        # tras actualizar, el archivo del PIN volvía a avisar como «alta» porque la referencia no lo incluía
+        from sentinel import fim
+        e = Env(fim_paths=self.d)
+        try:
+            pin.set_pin("secreto-1")
+            f = fim.Fim(e.cfg, e.alerter, e.allow); f.init()
+            clave = os.path.realpath(pin.pin_path())
+            self.assertIn(clave, f.load()["files"])
+            pin.set_pin("nuevo-pin-2", "secreto-1")
+            self.assertTrue([x for x in f.scan() if clave in str(x)])          # sin aceptarlo, avisa
+            cli._aceptar_archivo_propio(pin.pin_path())                          # lo que hace «sentinel pin establecer» al terminar
+            self.assertEqual([x for x in f.scan() if clave in str(x)], [])
+            pin.clear("nuevo-pin-2"); cli._aceptar_archivo_propio(pin.pin_path())
+            self.assertNotIn(clave, f.load()["files"])                           # y quitarlo también se acepta
+        finally:
+            e.close()
+
     def test_permiso_temporal_para_detener(self):
         self.assertFalse(pin.stop_authorized()); pin.authorize_stop(5); self.assertTrue(pin.stop_authorized())
         pin.revoke_stop(); self.assertFalse(pin.stop_authorized())

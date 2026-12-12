@@ -167,6 +167,19 @@ if [ -e /var/lib/sentinel/fim_baseline.json ]; then
   for f in /usr/local/bin/sentinel /Library/LaunchDaemons/io.github.saraivaruas.sentinel*.plist /Library/LaunchAgents/io.github.saraivaruas.sentinel*.plist; do
     if [ -e "$f" ]; then PROPIOS+=("$f"); fi
   done
+  # lo propio de Sentinel que cambió o se quitó por su cuenta (el archivo del PIN y las tareas de launchd ya retiradas) tampoco es un ataque
+  SOLO=()
+  [ -e /etc/sentinel/pin ] && SOLO+=("$(cd /etc/sentinel && pwd -P)/pin")
+  if [ "$DRY" = 0 ]; then
+    while IFS= read -r f; do [ -n "$f" ] && SOLO+=("$f"); done < <("$PY" -I -c '
+import json, os
+try: d = json.load(open("/var/lib/sentinel/fim_baseline.json"))
+except (OSError, ValueError): d = {}
+for p in d.get("files", {}):
+    if p.startswith(("/Library/LaunchDaemons/", "/Library/LaunchAgents/")) and "/io.github.saraivaruas.sentinel" in p and p.endswith(".plist") and not os.path.lexists(p): print(p)
+' 2>/dev/null)
+  fi
+  if [ ${#SOLO[@]} -gt 0 ]; then do_ "$DEST/bin/sentinel" baseline accept --solo "${SOLO[@]}" || echo "  Aviso: no se aceptaron los cambios propios anteriores (PIN y tareas retiradas); Sentinel avisará de ellos una vez."; fi
   do_ "$DEST/bin/sentinel" baseline accept "${PROPIOS[@]}" || echo "  Aviso: sin el PIN no se aceptaron los archivos nuevos; Sentinel avisará de ellos. Cuando puedas: sudo sentinel baseline accept $DEST"
 else do_ "$DEST/bin/sentinel" baseline init || echo "  Aviso: no se creó la referencia. Créala con:  sudo sentinel baseline init"; fi
 

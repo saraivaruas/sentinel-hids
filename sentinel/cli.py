@@ -1075,6 +1075,8 @@ def cmd_pin(a) -> int:
         pin.revoke_stop(); return 0
     if a.accion == "quitar":
         ok, msg = pin.clear(_last_given[0], core.Alerter(cfg))
+        if ok:
+            _aceptar_archivo_propio(pin.pin_path())
         print(msg); return 0 if ok else 1
     # establecer / cambiar
     if a.pin_stdin:
@@ -1086,7 +1088,20 @@ def cmd_pin(a) -> int:
         if new is None or new != pin.ask("Repite el PIN nuevo: "):
             print("No coinciden o no pude preguntarlo.", file=sys.stderr); return 1
     ok, msg = pin.set_pin(new, _last_given[0], core.Alerter(cfg))
+    if ok:
+        _aceptar_archivo_propio(pin.pin_path())
     print(msg); return 0 if ok else 1
+
+
+def _aceptar_archivo_propio(ruta: str) -> None:
+    """Un archivo que Sentinel acaba de crear, cambiar o quitar él mismo (como el del PIN) no es un ataque: se acepta en la referencia para que no avise después."""
+    try:
+        cfg, al, allow, _ = build()
+        f = fim.Fim(cfg, al, allow)
+        if f.load() is not None:
+            f.accept([os.path.realpath(ruta)], exacto=True)
+    except OSError:
+        pass
 
 
 _last_given: list[str] = [""]
