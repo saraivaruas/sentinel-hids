@@ -79,6 +79,25 @@ class AprendizajeTests(unittest.TestCase):
         finally:
             e.close()
 
+    def test_el_aprendizaje_avisa_una_vez_por_hora_con_lo_acumulado(self):
+        e = Env()
+        try:
+            hc = hostcheck.HostCheck(e.cfg, e.alerter, e.allow)
+            core.atomic_write_json(hostcheck.learn_path(), {"until": core.now() + 7200})
+            puerto = lambda n: SS + "".join(f'tcp LISTEN 0 1 0.0.0.0:{p} 0.0.0.0:* users:(("nc",pid=9,fd=3))\n' for p in range(4000, 4000 + n))
+            def avisos():
+                return [x["msg"] for x in e.events() if x["kind"] == "aprendido"]
+            reloj = [3600 * 1000.0]
+            with m.patch.object(core, "now", side_effect=lambda: reloj[0]):
+                self.run_host(e, hc, SS, puerto(1)); self.assertEqual(len(avisos()), 1)
+                reloj[0] += 600; self.run_host(e, hc, SS, puerto(2)); self.run_host(e, hc, SS, puerto(3))
+                self.assertEqual(len(avisos()), 1)                                    # en la misma hora no vuelve a avisar
+                reloj[0] += 3600; self.run_host(e, hc, SS, puerto(4))
+            self.assertEqual(len(avisos()), 2)
+            self.assertIn("9 puerto(s)", avisos()[-1])                               # suma lo aceptado en la hora (2 + 3 + 4; run_host reinicia la base en cada llamada)
+        finally:
+            e.close()
+
     def test_el_aprendizaje_no_acepta_cuentas_ni_archivos(self):
         e = Env()
         try:

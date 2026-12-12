@@ -553,7 +553,13 @@ class HostCheck:
             if nuevos or usb_n or mod_n:
                 base["listeners"].update(nuevos); base["usb"] = sorted(set(base.get("usb", [])) | set(cur["usb"])); base["modules"] = sorted(set(base.get("modules", [])) | set(cur["modules"]))
                 core.atomic_write_json(self.path, base)
-                emit("info", "host", "aprendido", f"{'Modo aprendizaje' if learning_until() else 'Modo trabajo'}: se aceptaron {len(nuevos)} puerto(s), {len(usb_n)} USB y {len(mod_n)} módulo(s) como normales", key=f"host:learn:{int(core.now() // 600)}")
+                # un solo aviso por hora, con todo lo aceptado desde el anterior: cada puerto nuevo de un servidor de desarrollo llenaba el registro
+                acum = getattr(self, "_aprendido", [0, 0, 0]); acum = [acum[0] + len(nuevos), acum[1] + len(usb_n), acum[2] + len(mod_n)]
+                hora = int(core.now() // 3600)
+                if getattr(self, "_aprendido_hora", None) != hora:
+                    emit("info", "host", "aprendido", f"{'Modo aprendizaje' if learning_until() else 'Modo trabajo'}: se aceptaron {acum[0]} puerto(s), {acum[1]} USB y {acum[2]} módulo(s) como normales", key=f"host:learn:{hora}")
+                    self._aprendido_hora, acum = hora, [0, 0, 0]
+                self._aprendido = acum
         # puertos
         confianza = excepciones.Excepciones(self.cfg)
         known = {norm_listener(k, v) for k, v in base["listeners"].items()}
