@@ -7,7 +7,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [2.12.10] - 2026-12-12
 
 ### Agregado
-- **Firma y notarización del instalador de Mac.** El trabajo `mac-firma` de GitHub arma el `.pkg`, firma cada programa que lleva dentro y el paquete con los certificados «Developer ID», lo notariza con Apple, lo instala para comprobarlo y lo deja como archivo descargable. Se lanza a mano y pide aprobación. Ahora puede agregar el `.pkg` a una publicación (`-f tag=vX.Y.Z`). Primera ejecución el 2026-12-09: Apple aceptó el paquete de la 2.12.9 y quedó instalado y funcionando en el Mac de prueba.
+- **Firma y notarización del instalador de Mac.** El trabajo `mac-firma` de GitHub arma el `.pkg`, firma cada programa que lleva dentro y el paquete con los certificados «Developer ID», lo notariza con Apple, lo instala para comprobarlo y lo deja como archivo descargable. Se lanza a mano y pide aprobación. Primera ejecución el 2026-12-09: Apple aceptó el paquete de la 2.12.9 y quedó instalado y funcionando en el Mac de prueba.
 
 ### Corregido
 - **Mac con procesador de Apple: la aplicación «Sentinel» abre.** Se lanzaba en modo Intel (Rosetta) y el Python de las herramientas de Apple no carga así. Ahora se declara y se fuerza el modo nativo (`arm64`).
