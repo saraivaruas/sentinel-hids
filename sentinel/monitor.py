@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import fnmatch
+import ipaddress
 import os
 import queue
 import shutil
@@ -91,8 +92,20 @@ class Monitor:
         core.atomic_write_json(os.path.join(core.state_dir(), "heartbeat.json"), {"epoch": core.now(), "pid": os.getpid(), "version": core.VERSION}, 0o644)
 
     # ---------- señuelos
+    @staticmethod
+    def _es_este_equipo(ip: str) -> bool:
+        try:
+            return ipaddress.ip_address(str(ip).split("%")[0].strip("[]")).is_loopback
+        except ValueError:
+            return False
+
     def on_decoy(self, rec: dict) -> None:
         ip, port = rec.get("ip", "?"), rec.get("port")
+        if self._es_este_equipo(ip):
+            # Lo que se conecta desde 127.0.0.1 es un programa de este mismo equipo (una auditoría con nmap, por ejemplo), no alguien de afuera:
+            # queda anotado, pero sin alarma, sin expediente y sin intentar bloquear.
+            self.alerter.emit("info", "decoy", "toque", f"Un programa de este mismo equipo se conectó al puerto señuelo {port} (por ejemplo, una auditoría de red con nmap)", key=f"decoy:{ip}:{port}:{int(core.now() // 3600)}", ip=ip, port=port)
+            return
         self.alerter.emit("high", "decoy", "toque", f"{ip} se conectó al puerto señuelo {port} (nadie legítimo lo usa)" + (f"; envió: {rec['preview']!r}" if rec.get("preview") else "") + self.allow.nota_proteccion(ip, claro=True), key=f"decoy:{ip}:{port}:{int(core.now() // 600)}", ip=ip, port=port)
         if not self.allow.sin_expediente(ip, "senuelo"):          # la red local avisa, pero no genera expediente; una IP de tu lista sí
             self.intel.attempt(ip, "senuelo", port=port, proto="tcp", detail=rec.get("preview", ""))

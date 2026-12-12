@@ -46,6 +46,22 @@ class HoneypotTests(unittest.TestCase):
         finally:
             e.close()
 
+    def test_un_toque_desde_este_mismo_equipo_no_da_alarma(self):
+        from sentinel import monitor
+        e = Env()
+        try:
+            m = monitor.Monitor(e.cfg)
+            for ip in ("127.0.0.1", "127.0.0.53", "::1"):
+                m.on_decoy({"ip": ip, "port": 5900, "preview": ""})
+            toques = [x for x in e.events() if x["kind"] == "toque"]
+            self.assertEqual({x["sev"] for x in toques}, {"info"})                  # una auditoría con nmap desde el propio equipo no es un ataque
+            self.assertEqual(m.banner.bans, {})                                     # ni se intenta bloquear
+            self.assertFalse([x for x in e.events() if x["kind"] == "protegida"])   # ni deja el aviso de «no se bloquea»
+            m.on_decoy({"ip": "192.168.1.30", "port": 5900, "preview": ""})        # la red local sigue avisando como antes
+            self.assertEqual([x["sev"] for x in e.events() if x["kind"] == "toque"][-1], "high")
+        finally:
+            e.close()
+
     def test_seguir_el_registro(self):
         import threading, time
         e = Env()
