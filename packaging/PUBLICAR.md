@@ -3,7 +3,18 @@
 Todo lo técnico está listo y se prueba solo en cada cambio (`.github/workflows/paquetes.yml`). Lo que sigue necesita **tus cuentas y tu firma**; yo no las creo ni las uso.
 
 ## 1. Publicar una versión y el repositorio APT (firmado en TU equipo)
-**Ninguna clave privada vive en GitHub**: ni en secretos ni en la CI. Las dos firmas (la de `SHA256SUMS` y la del repositorio APT) se hacen en tu equipo, con tu llavero. La CI solo prueba y construye lo que no necesita firma (por ejemplo, el `.pkg` de Mac con la clave pública que va en git).
+**Las claves de Linux nunca viven en GitHub**: ni en secretos ni en la CI. Las dos firmas (la de `SHA256SUMS` y la del repositorio APT) se hacen en tu equipo, con tu llavero.
+
+**Excepción, solo para el instalador de Mac:** Apple exige firmar y notarizar con sus certificados desde un Mac, y GitHub es el único Mac disponible. Por eso los certificados «Developer ID» y la llave de notarización viven como secretos del entorno protegido `firma-mac` (solo la rama `main` y con tu aprobación cada vez). Los originales están en tu equipo: certificados y solicitudes en `~/Documentos/sentinel-certificados/` y las claves privadas en `~/.sentinel-firma/` (cópialas fuera del equipo).
+
+### El `.pkg` de Mac (firmado y notarizado)
+Después de publicar la versión (paso anterior) lanza el trabajo de firma con la etiqueta de esa versión:
+
+```bash
+gh workflow run mac-firma.yml --ref main -f tag=v2.12.10
+```
+
+Entra a la ejecución en GitHub → «Review deployments» → marca `firma-mac` → «Approve and deploy». El trabajo arma el `.pkg` desde ese código, lo firma, lo envía a Apple, lo instala para probarlo y lo agrega a la publicación (tarda unos 20 minutos). Sin `-f tag=…` solo deja el `.pkg` como archivo descargable de la ejecución. El `.pkg` no está en `SHA256SUMS` (esa firma es tuya, de Linux): su garantía es la notarización de Apple, que macOS comprueba solo al abrirlo.
 
 Una sola vez:
 1. Crea la clave de firma: `./tools/crear-clave-de-publicacion.sh "Tu Nombre" tu@correo` (tú eliges la frase secreta). Añade la clave pública a `packaging/release-key.asc` **sin borrar las que ya estén**; haz commit de ese archivo (es público y va en git).

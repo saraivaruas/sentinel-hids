@@ -5,9 +5,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ## [Sin publicar]
 
 ### Agregado
-- **Firma y notarización del instalador de Mac.** El trabajo `mac-firma` de GitHub arma el `.pkg`, firma cada programa que lleva dentro y el paquete con los certificados «Developer ID», lo notariza con Apple, lo instala para comprobarlo y lo deja como archivo descargable. Se lanza a mano y pide aprobación. Todavía no se publica con las versiones. Primera ejecución el 2026-12-09: Apple aceptó el paquete de la 2.12.9 y quedó instalado y funcionando en el Mac de prueba.
+- **Firma y notarización del instalador de Mac.** El trabajo `mac-firma` de GitHub arma el `.pkg`, firma cada programa que lleva dentro y el paquete con los certificados «Developer ID», lo notariza con Apple, lo instala para comprobarlo y lo deja como archivo descargable. Se lanza a mano y pide aprobación. Ahora puede agregar el `.pkg` a una publicación (`-f tag=vX.Y.Z`). Primera ejecución el 2026-12-09: Apple aceptó el paquete de la 2.12.9 y quedó instalado y funcionando en el Mac de prueba.
 
 ### Corregido
+- **Mac con procesador de Apple: la aplicación «Sentinel» abre.** Se lanzaba en modo Intel (Rosetta) y el Python de las herramientas de Apple no carga así. Ahora se declara y se fuerza el modo nativo (`arm64`).
+- **Mac: el PIN ya no se ve al escribirlo aunque la salida se copie con `tee`.** Se lee directo del terminal con el eco apagado; si no hay terminal, se usa una ventana. Nunca se muestra.
+- **Tras actualizar no vuelven a avisar como «alta» lo propio de Sentinel.** Al poner, cambiar o quitar el PIN, y al actualizar en Mac, el archivo del PIN y las tareas de launchd propias ya retiradas se aceptan en la referencia de integridad. Un cambio tuyo ajeno a Sentinel (por ejemplo un ajuste de SSH) sigue avisando una vez, hasta que lo marques como normal.
 - **Una auditoría desde el propio equipo ya no dispara alarma.** Si un programa de este mismo equipo (por ejemplo `nmap -F 127.0.0.1` de una auditoría programada) se conecta a un puerto señuelo, Sentinel lo anota como aviso informativo, sin expediente ni intento de bloqueo. Antes quedaba como aviso alto cada vez y dejaba el estado en «requiere atención». Las conexiones desde la red local u otras direcciones siguen avisando como antes.
 - **Menos ruido del modo aprendizaje y del modo trabajo.** Los avisos «se aceptaron N puertos como normales» salían hasta cada 10 minutos; ahora sale uno por hora con el total acumulado.
 

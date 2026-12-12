@@ -188,7 +188,7 @@ En este orden.
 | M.3 | ✅ | Membresía de Apple Developer | Activa desde el 9-dic-2026 (vence el 9-dic-2027) |
 | M.4 | ✅ | Certificados «Developer ID Application» y «Developer ID Installer» | M.3 |
 | M.5 | ✅ | Firmar (también los programas del Python incluido) y notarizar el `.pkg` desde GitHub, con los certificados guardados como secretos | M.4 |
-| M.6 | ⬜ | Publicar la versión con el `.pkg` firmado; con eso funciona la actualización desde Sentinel | M.2 y M.5 |
+| M.6 | 🟡 | Publicar la versión con el `.pkg` firmado: el trabajo `mac-firma` ya lo agrega a la publicación (`-f tag=vX.Y.Z`); falta hacerlo con la 2.12.10 | M.2 y M.5 |
 | M.7 | ⬜ | API y app de iOS (punto 13) | Proyecto aparte; publicarla requiere M.3 |
 
 ## Cómo se prueba
