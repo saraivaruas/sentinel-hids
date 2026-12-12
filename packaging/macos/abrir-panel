@@ -1,3 +1,5 @@
 #!/bin/sh
 # Abre el panel de Sentinel (en el navegador). Corre con tu usuario; lo que cambia algo pide la contraseña.
+# En un Mac con procesador de Apple se fuerza el modo nativo: si el sistema lo lanzara en modo Intel (Rosetta), el Python de las herramientas de Apple no carga.
+if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then exec /usr/bin/arch -arm64 /usr/local/bin/sentinel ui; fi
 exec /usr/local/bin/sentinel ui

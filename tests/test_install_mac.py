@@ -58,6 +58,9 @@ class InstalarMacTests(unittest.TestCase):
             d = plistlib.load(f)
         self.assertEqual(d["CFBundleExecutable"], "Sentinel")
         self.assertTrue(os.access(os.path.join(ROOT, "packaging", "macos", "abrir-panel"), os.X_OK))
+        self.assertEqual(d["LSArchitecturePriority"][0], "arm64")                      # en Apple Silicon no se abre en modo Intel: el Python de Apple no carga con Rosetta
+        with open(os.path.join(ROOT, "packaging", "macos", "abrir-panel"), encoding="utf-8") as f:
+            self.assertIn("arch -arm64", f.read())
 
     def test_icono_de_la_barra_de_menu_antes_de_la_referencia(self):
         s = self.correr("Darwin", "--dry-run").stdout
