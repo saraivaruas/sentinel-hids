@@ -1098,8 +1098,11 @@ def _aceptar_archivo_propio(ruta: str) -> None:
     try:
         cfg, al, allow, _ = build()
         f = fim.Fim(cfg, al, allow)
-        if f.load() is not None:
-            f.accept([os.path.realpath(ruta)], exacto=True)
+        base = f.load()
+        if base is not None:
+            # en macOS /etc y /var son enlaces a /private/...: se usa la forma con que la referencia ya conoce el archivo (si no la conoce, la resuelta)
+            claves = base.get("files", {})
+            f.accept([next((r for r in (ruta, os.path.realpath(ruta)) if r in claves), os.path.realpath(ruta))], exacto=True)
     except OSError:
         pass
 

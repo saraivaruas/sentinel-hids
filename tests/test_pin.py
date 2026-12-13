@@ -57,7 +57,7 @@ class PinTests(unittest.TestCase):
         try:
             pin.set_pin("secreto-1")
             f = fim.Fim(e.cfg, e.alerter, e.allow); f.init()
-            clave = os.path.realpath(pin.pin_path())
+            clave = next(k for k in (pin.pin_path(), os.path.realpath(pin.pin_path())) if k in f.load()["files"])     # en macOS /var es un enlace a /private/var
             self.assertIn(clave, f.load()["files"])
             pin.set_pin("nuevo-pin-2", "secreto-1")
             self.assertTrue([x for x in f.scan() if clave in str(x)])          # sin aceptarlo, avisa
