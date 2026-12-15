@@ -65,10 +65,19 @@ class VentanasMacTests(unittest.TestCase):
             return out
         antes = leer(10, b"PIN: ")
         if b"PIN: " not in antes:
+            import signal
+            os.kill(pid, signal.SIGKILL); os.waitpid(pid, 0); os.close(fd)
             self.skipTest("este entorno no da un terminal de control")
         os.write(fd, b"clave-secreta\n")
         despues = leer(10, b"RES")
-        os.waitpid(pid, 0)
+        for _ in range(50):                                                    # nunca esperar sin tope: un hijo colgado dejaría la CI horas detenida
+            if os.waitpid(pid, os.WNOHANG)[0]:
+                break
+            time.sleep(0.1)
+        else:
+            import signal
+            os.kill(pid, signal.SIGKILL); os.waitpid(pid, 0)
+        os.close(fd)
         self.assertIn(b"RES 'clave-secreta'", despues)
         self.assertEqual(despues.count(b"clave-secreta"), 1)                 # solo aparece en el resultado: no hubo eco mientras se escribía
 
