@@ -4,6 +4,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+### Documentación
+- README: invitación a colaborar, con enlaces a los issues para una primera contribución y a los que piden ayuda.
+
 ## [2.12.10] - 2026-12-12
 
 ### Agregado
