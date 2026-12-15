@@ -56,6 +56,7 @@ jobs:
   macos:
     name: Python ${{ matrix.python }} en macOS (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45      # una prueba colgada falla en vez de dejar la CI horas detenida
     # Ya no es informativo: si falla en macOS, la CI falla.
     strategy:
       fail-fast: false
