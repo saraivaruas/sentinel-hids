@@ -12,6 +12,8 @@
 
 > Reemplaza a «Sentinel-JSR» (v1, scripts de shell). Se instala solo, con sus dependencias, en Ubuntu/Debian, Fedora/RHEL, Arch y openSUSE.
 
+> **Se buscan colaboradores.** Puedes ayudar probando Sentinel en tu distribución o en un Mac, mejorando la detección o la documentación. Si quieres empezar, mira los [issues para una primera contribución](https://github.com/saraivaruas/sentinel-hids/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) o los que [piden ayuda](https://github.com/saraivaruas/sentinel-hids/issues?q=is%3Aissue+is%3Aopen+label%3A%22help+wanted%22); si tienes una idea o encontraste un error, [abre un issue](https://github.com/saraivaruas/sentinel-hids/issues/new/choose). Los cambios entran por *pull request* (guía en [CONTRIBUTING.md](CONTRIBUTING.md)).
+
 ## Firewall (módulo aparte)
 
 Sentinel detecta y avisa; el **módulo Firewall** decide qué puertos quedan abiertos. Se configura en `[firewall]` de `sentinel.conf` (o en el panel, grupo «Firewall») y funciona con **ufw** o **iptables**:
