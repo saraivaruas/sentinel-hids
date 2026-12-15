@@ -9,6 +9,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ### Agregado
 - **Firma y notarización del instalador de Mac.** El trabajo `mac-firma` de GitHub arma el `.pkg`, firma cada programa que lleva dentro y el paquete con los certificados «Developer ID», lo notariza con Apple, lo instala para comprobarlo y lo deja como archivo descargable. Se lanza a mano y pide aprobación. Primera ejecución el 2026-12-09: Apple aceptó el paquete de la 2.12.9 y quedó instalado y funcionando en el Mac de prueba.
 
+### Cambiado
+- La CI de macOS corta una prueba que se cuelgue a los 45 minutos, en vez de dejar la ejecución detenida horas.
+
 ### Corregido
 - **Mac con procesador de Apple: la aplicación «Sentinel» abre.** Se lanzaba en modo Intel (Rosetta) y el Python de las herramientas de Apple no carga así. Ahora se declara y se fuerza el modo nativo (`arm64`).
 - **Mac: el PIN ya no se ve al escribirlo aunque la salida se copie con `tee`.** Se lee directo del terminal con el eco apagado; si no hay terminal, se usa una ventana. Nunca se muestra.
