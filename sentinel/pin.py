@@ -277,9 +277,9 @@ def _leer_oculto(prompt: str) -> str:
     try:
         viejo = termios.tcgetattr(fd)                      # falla (termios.error) si no es un terminal de verdad
         nuevo = list(viejo); nuevo[3] &= ~termios.ECHO
-        os.write(fd, prompt.encode())
-        termios.tcsetattr(fd, termios.TCSAFLUSH, nuevo)
+        termios.tcsetattr(fd, termios.TCSADRAIN, nuevo)        # primero se apaga el eco y recién después se muestra el aviso: lo que se escriba al verlo ya no se ve ni se pierde
         try:
+            os.write(fd, prompt.encode())
             linea = b""
             while not linea.endswith(b"\n"):
                 c = os.read(fd, 1)
