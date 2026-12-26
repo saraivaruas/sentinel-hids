@@ -7,6 +7,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ### Documentación
 - README: invitación a colaborar, con enlaces a los issues para una primera contribución y a los que piden ayuda.
 
+### Corregido
+- **`rsync -e ssh` ya no se avisa como shell reversa.** La regla de netcat (`nc … -e`) coincidía con el final de «rsync»; ahora exige que `nc` o `ncat` sea una palabra completa.
+
 ## [2.12.10] - 2026-12-12
 
 ### Agregado
