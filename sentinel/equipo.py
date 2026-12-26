@@ -28,7 +28,7 @@ NIVELES = ("ALTO", "MEDIO", "BAJO")
 SHELLS = {"bash", "sh", "dash", "zsh", "ash", "ksh", "fish", "python", "python3", "perl", "ruby", "php", "lua", "node", "busybox"}
 TOOLS = {"nc", "ncat", "netcat", "socat", "chisel", "msfconsole"}
 LLEVAN_TEXTO = {"grep", "egrep", "fgrep", "rg", "ag", "journalctl", "runuser", "notify-send"}
-RSH_RE = re.compile(r"/dev/(tcp|udp)/|bash -i >|sh -i >|mkfifo \S+ .*(nc|ncat) |(nc|ncat) .* -e |socat .*(exec|EXEC)|python[0-9.]* -c .*socket.*connect|perl -e .*socket")
+RSH_RE = re.compile(r"/dev/(tcp|udp)/|bash -i >|sh -i >|mkfifo \S+ .*\b(nc|ncat) |\b(nc|ncat) .* -e |socat .*(exec|EXEC)|python[0-9.]* -c .*socket.*connect|perl -e .*socket")
 DPKG_EXCLUIR = re.compile(r"^/var/lib/(rkhunter|aide|dpkg|mysql|docker|containerd|postgresql|wazuh|sentinel)|^/var/cache|^/var/ossec/|^/usr/share/wazuh-|^/etc/wazuh")
 DPKG_CRITICO = re.compile(r"^/(bin|sbin|usr/bin|usr/sbin|lib|usr/lib|boot)/")
 TMP_DIRS = ("/tmp", "/dev/shm", "/var/tmp")
@@ -64,7 +64,7 @@ def duenos_inseguros(rutas=DUENOS_ROOT, estat=os.stat) -> list[str]:
 
 
 _DEV_RE = re.compile(r"/dev/(?:tcp|udp)/([^/\s]+)/")
-_RSH_OTROS = re.compile(r"bash -i >|sh -i >|mkfifo \S+ .*(nc|ncat) |(nc|ncat) .* -e |socat .*(exec|EXEC)|python[0-9.]* -c .*socket.*connect|perl -e .*socket")
+_RSH_OTROS = re.compile(r"bash -i >|sh -i >|mkfifo \S+ .*\b(nc|ncat) |\b(nc|ncat) .* -e |socat .*(exec|EXEC)|python[0-9.]* -c .*socket.*connect|perl -e .*socket")
 
 
 def solo_destinos_locales(cmd: str) -> bool:
