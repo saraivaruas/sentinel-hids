@@ -107,7 +107,7 @@ class Monitor:
             self.alerter.emit("info", "decoy", "toque", f"Un programa de este mismo equipo se conectó al puerto señuelo {port} (por ejemplo, una auditoría de red con nmap)", key=f"decoy:{ip}:{port}:{int(core.now() // 3600)}", ip=ip, port=port)
             return
         self.alerter.emit("high", "decoy", "toque", f"{ip} se conectó al puerto señuelo {port} (nadie legítimo lo usa)" + (f"; envió: {rec['preview']!r}" if rec.get("preview") else "") + self.allow.nota_proteccion(ip, claro=True), key=f"decoy:{ip}:{port}:{int(core.now() // 600)}", ip=ip, port=port)
-        if not self.allow.sin_expediente(ip, "senuelo"):          # la red local avisa, pero no genera expediente; una IP de tu lista sí
+        if not self.allow.sin_expediente(ip, "senuelo"):          # también la red local queda en el expediente (sin bloquearse)
             self.intel.attempt(ip, "senuelo", port=port, proto="tcp", detail=rec.get("preview", ""))
         self.banner.ban(ip, f"tocó el señuelo {port}", claro=True)
 

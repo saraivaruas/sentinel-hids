@@ -579,6 +579,7 @@ class Allow:
 
     def __init__(self, cfg: configparser.ConfigParser):
         self.red: list = []          # (a) redes protegidas (protect_private): avisan y nunca se bloquean
+        self.expediente_local = cfg.getboolean("allow", "expediente_red_local", fallback=True)
         self.lista: list = []        # (b) «[allow] ips», la lista del usuario: avisan, y solo se bloquean ante un ataque claro
         self.nets = []               # (a) + (b)
         for destino, nets in ((self.lista, csv(cfg.get("allow", "ips", fallback=""))),
@@ -606,7 +607,7 @@ class Allow:
         return self._en(ip, self.nets)
 
     def red_protegida(self, ip: str) -> bool:
-        """(a): red local, loopback, Tailscale (protect_private). Nunca se bloquea ni abre expediente."""
+        """(a): red local, loopback, Tailscale (protect_private). Nunca se bloquea."""
         return self._en(ip, self.red)
 
     def en_lista(self, ip: str) -> bool:
@@ -614,8 +615,16 @@ class Allow:
         return not self.red_protegida(ip) and self._en(ip, self.lista)
 
     def sin_expediente(self, ip: str, kind: str) -> bool:
-        """¿No se abre expediente para esta IP y este tipo de ataque? Los ataques claros y los escaneos lo abren aunque la IP sea de la lista; solo la red protegida no."""
-        return self.red_protegida(ip) if kind in self.CLAROS | self.ESCANEOS else self.ip_protected(ip)
+        """¿No se abre expediente para esta IP y este tipo de ataque? Los señuelos, ataques claros y escaneos lo abren también para la lista y la red local
+        (queda la trazabilidad; no cambia si se bloquea). Este mismo equipo, nunca. Con «[allow] expediente_red_local = no», la red protegida tampoco."""
+        if kind not in self.CLAROS | self.ESCANEOS:
+            return self.ip_protected(ip)
+        try:
+            if ipaddress.ip_address(ip.split("%")[0]).is_loopback:
+                return True
+        except ValueError:
+            pass
+        return not self.expediente_local and self.red_protegida(ip)
 
     def se_bloquea(self, ip: str, claro: bool = False) -> bool:
         """¿Se puede bloquear? Una red protegida nunca; una IP de la lista del usuario solo ante un ataque claro."""

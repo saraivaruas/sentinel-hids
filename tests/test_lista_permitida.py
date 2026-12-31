@@ -58,7 +58,12 @@ class AllowTests(Base):
         a = self.e.allow
         for kind in sorted(a.CLAROS | a.ESCANEOS):
             self.assertFalse(a.sin_expediente(PERMITIDA, kind), kind)          # una IP de la lista sí abre expediente
-            self.assertFalse(a.sin_expediente(AJENA, kind)); self.assertTrue(a.sin_expediente(RED, kind)); self.assertTrue(a.sin_expediente(A_LA_VEZ, kind))
+            self.assertFalse(a.sin_expediente(AJENA, kind)); self.assertFalse(a.sin_expediente(RED, kind)); self.assertFalse(a.sin_expediente(A_LA_VEZ, kind))
+            self.assertTrue(a.sin_expediente("127.0.0.1", kind), kind)     # este mismo equipo, nunca
+        a.expediente_local = False                                           # «[allow] expediente_red_local = no»
+        for kind in sorted(a.CLAROS | a.ESCANEOS):
+            self.assertTrue(a.sin_expediente(RED, kind), kind); self.assertFalse(a.sin_expediente(AJENA, kind), kind)
+        a.expediente_local = True
         for kind in ("ssh_clave", "web_login", "web_404", "ping_masivo"):
             self.assertTrue(a.sin_expediente(PERMITIDA, kind), kind)           # contraseñas, 404 y pings: no
             self.assertFalse(a.sin_expediente(AJENA, kind)); self.assertTrue(a.sin_expediente(RED, kind))
@@ -128,12 +133,12 @@ class CapturaTests(Base):
                 self.informe(AJENA, kind)
                 self.assertTrue(self.bloqueada(AJENA)); self.assertEqual(self.msgs(kind, AJENA)[0].count("bloque"), 0)
 
-    def test_desde_la_red_protegida_avisa_sin_bloquear_ni_expediente(self):
+    def test_desde_la_red_protegida_avisa_y_anota_sin_bloquear(self):
         for ip in (RED, A_LA_VEZ):
             for kind in self.TIPOS:
                 with self.subTest(ip=ip, kind=kind):
                     self.informe(ip, kind)
-                    self.assertFalse(self.bloqueada(ip)); self.assertFalse(self.expediente(ip))
+                    self.assertFalse(self.bloqueada(ip)); self.assertTrue(self.expediente(ip))
                     self.assertIn(NOTA_RED, self.msgs(kind, ip)[0]); self.assertNotIn(NOTA_CLARO, self.msgs(kind, ip)[0])
 
     def test_sin_bloqueo_configurado_la_nota_no_miente(self):
@@ -176,7 +181,7 @@ class AuthTests(Base):
     def test_escaneo_desde_la_red_protegida_no_bloquea(self):
         for ip in (RED, A_LA_VEZ):
             self.escaneo(ip)
-            self.assertFalse(self.bloqueada(ip)); self.assertFalse(self.expediente(ip)); self.assertIn(NOTA_RED, self.msgs("escaneo_de_puertos", ip)[0])
+            self.assertFalse(self.bloqueada(ip)); self.assertTrue(self.expediente(ip)); self.assertIn(NOTA_RED, self.msgs("escaneo_de_puertos", ip)[0])
 
     def test_contrasenas_fallidas_desde_la_lista_avisan_y_no_bloquean(self):
         lineas = {"ssh_clave": "Failed password for ana from {ip} port 4000 ssh2", "ssh_usuario_invalido": "Invalid user admin from {ip} port 4000",
@@ -227,12 +232,12 @@ class WebTests(Base):
                 self.assertTrue(self.bloqueada(PERMITIDA)); self.assertTrue(self.expediente(PERMITIDA))
                 self.assertIn(NOTA_CLARO, self.msgs(kind, PERMITIDA)[0])
 
-    def test_desde_la_red_protegida_nunca_bloquea_ni_abre_expediente(self):
+    def test_desde_la_red_protegida_anota_pero_nunca_bloquea(self):
         for ip in (RED, A_LA_VEZ):
             for kind, req in self.CLAROS.items():
                 with self.subTest(ip=ip, kind=kind):
                     self.assertIn(kind, self.golpear(ip, req))
-                    self.assertFalse(self.bloqueada(ip)); self.assertFalse(self.expediente(ip)); self.assertIn(NOTA_RED, self.msgs(kind, ip)[0])
+                    self.assertFalse(self.bloqueada(ip)); self.assertTrue(self.expediente(ip)); self.assertIn(NOTA_RED, self.msgs(kind, ip)[0])
             self.w.fired.clear()
 
     def test_fuerza_bruta_de_login_y_rafaga_de_404_desde_la_lista_solo_avisan(self):
@@ -278,7 +283,7 @@ class SenueloTests(Base):
         m = self.monitor()
         for ip in (RED, A_LA_VEZ):
             m.on_decoy({"ip": ip, "port": 2323, "preview": ""})
-            self.assertFalse(self.bloqueada(ip)); self.assertFalse(self.expediente(ip)); self.assertIn(NOTA_RED, self.msgs("toque", ip)[0])
+            self.assertFalse(self.bloqueada(ip)); self.assertTrue(self.expediente(ip)); self.assertIn(NOTA_RED, self.msgs("toque", ip)[0])
 
 
 class GeoTests(Base):
