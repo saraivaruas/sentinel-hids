@@ -16,6 +16,7 @@ import os
 import pwd
 import re
 import shutil
+import socket
 import stat
 import subprocess
 import threading
@@ -536,6 +537,39 @@ def run(cmd: list[str], timeout: int = 20) -> tuple[int, str]:
         return 127, str(e)
 
 
+def mi_ip() -> str:
+    """La IP con la que este equipo sale a la red ahora mismo (la que usaría para llegar a internet). No manda nada: abre un socket UDP y lee con qué dirección
+    local habría salido. Cadena vacía si no hay red o algo falla (nunca lanza: esto se consulta en avisos normales, no puede tumbar una alerta)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))
+            return s.getsockname()[0]
+    except Exception:
+        return ""
+
+
+def puerta_de_enlace(run=run) -> str:
+    """La puerta de enlace (router) por donde este equipo sale a internet ahora mismo. En Linux se lee directo de «/proc/net/route» (sin ejecutar nada);
+    en Mac, que no tiene esa ruta, con «route -n get default». Cadena vacía si no se pudo saber o algo falla (nunca lanza: esto se consulta en avisos
+    normales, no puede tumbar una alerta)."""
+    if plataforma.ES_MAC:
+        try:
+            m = re.search(r"gateway:\s*(\S+)", run(["route", "-n", "get", "default"], 5)[1])
+            return m.group(1) if m else ""
+        except Exception:
+            return ""
+    try:
+        with open("/proc/net/route", encoding="utf-8") as f:
+            next(f)      # cabecera
+            for ln in f:
+                campos = ln.split()
+                if len(campos) > 2 and campos[1] == "00000000":          # destino 0.0.0.0: la ruta por defecto
+                    return socket.inet_ntoa(bytes.fromhex(campos[2])[::-1])
+    except (OSError, ValueError, StopIteration):
+        pass
+    return ""
+
+
 @dataclass
 class Event:
     sev: str
@@ -593,6 +627,7 @@ class Allow:
         self.procs = set(csv(cfg.get("allow", "procs", fallback="")))
         self.ports = {int(p) for p in csv(cfg.get("allow", "ports", fallback="")) if p.isdigit()}
         self.paths = csv(cfg.get("allow", "paths", fallback=""))
+        self._fija_t, self._fija_mi_ip, self._fija_gw = 0.0, "", ""    # caché de la excepción fija (este equipo, su router): ver _actualizar_fija
 
     @staticmethod
     def _en(ip: str, nets: list) -> bool:
@@ -609,6 +644,24 @@ class Allow:
     def red_protegida(self, ip: str) -> bool:
         """(a): red local, loopback, Tailscale (protect_private). Nunca se bloquea."""
         return self._en(ip, self.red)
+
+    def _actualizar_fija(self) -> None:
+        """Refresca la IP propia y la puerta de enlace cada 5 min: ambas se consultan con un comando o un socket, y esto se mira en cada aviso —
+        no puede repetir esa consulta cientos de veces por minuto. 5 min es sobrado frente a cada cuánto rota la identidad (horas)."""
+        t = time.time()
+        if t - self._fija_t > 300:
+            self._fija_t, self._fija_mi_ip, self._fija_gw = t, mi_ip(), puerta_de_enlace()
+
+    def excepcion_fija(self, ip: str) -> bool:
+        """Nunca se bloquea, tenga o no activado `protect_private`: loopback, la IP que tiene este equipo ahora mismo y su puerta de enlace (router)."""
+        try:
+            a = ipaddress.ip_address(ip.split("%")[0].strip("[]"))
+        except ValueError:
+            return False
+        if a.is_loopback:
+            return True
+        self._actualizar_fija()
+        return ip == self._fija_mi_ip or ip == self._fija_gw
 
     def en_lista(self, ip: str) -> bool:
         """(b): está en `[allow] ips` y no en una red protegida."""
@@ -627,14 +680,16 @@ class Allow:
         return not self.expediente_local and self.red_protegida(ip)
 
     def se_bloquea(self, ip: str, claro: bool = False) -> bool:
-        """¿Se puede bloquear? Una red protegida nunca; una IP de la lista del usuario solo ante un ataque claro."""
-        if self.red_protegida(ip):
+        """¿Se puede bloquear? Este equipo y su puerta de enlace nunca, pase lo que pase; una red protegida tampoco; una IP de la lista del usuario solo ante un ataque claro."""
+        if self.excepcion_fija(ip) or self.red_protegida(ip):
             return False
         return claro or not self.en_lista(ip)
 
     def nota_proteccion(self, ip: str, claro: bool = False) -> str:
         """Texto para los avisos: dice la verdad sobre si la IP se bloquea. `claro`: el ataque es de los que se bloquean aunque la IP esté en la lista del usuario
         (quien llama lo pasa solo si de verdad va a pedir el bloqueo)."""
+        if self.excepcion_fija(ip):
+            return " (no se bloquea nunca: es este equipo o su puerta de enlace)"
         if self.red_protegida(ip):
             return " (no se bloqueó: es de una red protegida)"
         if self.en_lista(ip):

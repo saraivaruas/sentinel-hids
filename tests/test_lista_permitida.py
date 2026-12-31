@@ -10,9 +10,11 @@ from sentinel import authwatch, intel as intel_mod, monitor, packets, weblogs
 
 LISTA = "[allow]\nips = 203.0.113.0/24, 192.168.1.50\n"          # 203.0.113.x: de la lista; 192.168.1.50: de la lista y además de una red protegida
 PERMITIDA, RED, A_LA_VEZ, AJENA = "203.0.113.9", "10.1.1.7", "192.168.1.50", "198.51.100.77"
+MI_IP, PUERTA = "192.168.9.50", "192.168.9.1"           # la excepción fija: nunca de verdad este equipo ni su router, sean cuales sean en la máquina de pruebas
 NOTA_CLARO = "se bloqueó aunque está en tu lista de IPs permitidas"
 NOTA_CLAVE = "no se bloqueó: está en tu lista de IPs permitidas"
 NOTA_RED = "no se bloqueó: es de una red protegida"
+NOTA_FIJA = "no se bloquea nunca: es este equipo o su puerta de enlace"
 
 
 class Base(unittest.TestCase):
@@ -21,8 +23,10 @@ class Base(unittest.TestCase):
         self.intel = intel_mod.Intel(self.e.cfg); self.intel.geo.mode = "off"
         self.banner = core.Banner(self.e.cfg, self.e.alerter, self.e.allow, self.intel)
         self.comandos = []
-        # bloqueos de verdad (iptables falso): lo que se ejecuta queda anotado y nada toca el cortafuegos
+        # bloqueos de verdad (iptables falso): lo que se ejecuta queda anotado y nada toca el cortafuegos; la excepción fija usa una IP y una puerta de
+        # mentira, para que la prueba no dependa de la red real de quien la corre
         self._ps = [mock.patch.object(core, "is_root", return_value=True), mock.patch.object(core.Banner, "backend", return_value="iptables"),
+                    mock.patch.object(core, "mi_ip", return_value=MI_IP), mock.patch.object(core, "puerta_de_enlace", return_value=PUERTA),
                     mock.patch.object(core, "run", side_effect=lambda cmd, *a, **k: (self.comandos.append(cmd), (0, ""))[1])]
         for p in self._ps:
             p.start()
@@ -86,6 +90,14 @@ class AllowTests(Base):
         self.assertIn(NOTA_RED, a.nota_proteccion(RED, claro=True)); self.assertIn(NOTA_RED, a.nota_proteccion(A_LA_VEZ, claro=True))
         self.assertEqual(a.nota_proteccion(AJENA, claro=True), "")
 
+    def test_este_equipo_y_su_router_nunca_se_bloquean_aunque_sean_un_ataque_claro(self):
+        a = self.e.allow
+        self.assertTrue(a.excepcion_fija(MI_IP)); self.assertTrue(a.excepcion_fija(PUERTA)); self.assertTrue(a.excepcion_fija("127.0.0.1"))
+        self.assertFalse(a.excepcion_fija(AJENA)); self.assertFalse(a.excepcion_fija(RED))              # la red local sin más no es la excepción fija
+        for ip in (MI_IP, PUERTA, "127.0.0.1"):
+            self.assertFalse(a.se_bloquea(ip, claro=True), ip)
+            self.assertIn(NOTA_FIJA, a.nota_proteccion(ip, claro=True), ip)
+
     def test_sin_protect_private_la_lista_sigue_funcionando(self):
         e = Env(extra="[allow]\nips = 10.9.9.9\n")
         try:
@@ -105,6 +117,39 @@ class AllowTests(Base):
         self.assertFalse(self.banner.ban(PERMITIDA, "contraseñas"))
         self.assertTrue(self.banner.ban(PERMITIDA, "escaneo", claro=True)); self.assertTrue(self.bloqueada(PERMITIDA))
         self.assertFalse(self.banner.ban(RED, "escaneo", claro=True)); self.assertFalse(self.bloqueada(RED))
+
+
+class SinRedProtegidaTests(unittest.TestCase):
+    """«[ban] protect_private = no»: la red local ya no es intocable, pero este equipo y su router siguen sin bloquearse nunca."""
+
+    def setUp(self):
+        self.e = Env(extra="protect_private = no\n")        # «extra» cae dentro del [ban] que ya trae la plantilla base (ver helpers.Env)
+        self.comandos = []
+        self._ps = [mock.patch.object(core, "is_root", return_value=True), mock.patch.object(core.Banner, "backend", return_value="iptables"),
+                    mock.patch.object(core, "mi_ip", return_value=MI_IP), mock.patch.object(core, "puerta_de_enlace", return_value=PUERTA),
+                    mock.patch.object(core, "run", side_effect=lambda cmd, *a, **k: (self.comandos.append(cmd), (0, ""))[1])]
+        for p in self._ps:
+            p.start()
+        self.banner = core.Banner(self.e.cfg, self.e.alerter, self.e.allow)
+
+    def tearDown(self):
+        for p in self._ps:
+            p.stop()
+        self.e.close()
+
+    def test_un_equipo_cualquiera_de_la_lan_se_bloquea_de_inmediato(self):
+        a = self.e.allow
+        self.assertFalse(a.red_protegida(RED))                                     # ya no hay red protegida
+        self.assertTrue(a.se_bloquea(RED, claro=True))
+        self.assertTrue(self.banner.ban(RED, "tocó el señuelo 5900", claro=True))
+        self.assertAlmostEqual(self.banner.bans[RED]["until"] - core.now(), self.e.cfg.getint("ban", "ttl_seconds", fallback=86400), delta=2)    # 24 h, de inmediato
+
+    def test_este_equipo_y_su_router_siguen_sin_bloquearse(self):
+        a = self.e.allow
+        for ip in (MI_IP, PUERTA, "127.0.0.1"):
+            self.assertFalse(a.se_bloquea(ip, claro=True), ip)
+            self.assertFalse(self.banner.ban(ip, "tocó el señuelo 5900", claro=True), ip)
+        self.assertEqual(self.comandos, [])    # nunca se llegó a pedirle nada al cortafuegos
 
 
 class CapturaTests(Base):

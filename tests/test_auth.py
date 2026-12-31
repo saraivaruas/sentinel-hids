@@ -181,7 +181,10 @@ class AuthTests(unittest.TestCase):
 
     def test_follow_en_macos_lee_el_registro_unificado(self):
         lineas = [self.linea_mac(f"Failed password for root from 203.0.113.9 port {4000 + i} ssh2") for i in range(5)]
-        with mock.patch.object(authwatch.plataforma, "ES_MAC", True), mock.patch.object(authwatch.subprocess, "Popen") as popen:
+        # el bloqueo que dispara esta prueba también consulta la puerta de enlace (route -n get default en Mac): con el mismo Popen simulado,
+        # se mockea aparte para no confundir con la llamada a «log stream» que es lo que esta prueba quiere comprobar
+        with mock.patch.object(authwatch.plataforma, "ES_MAC", True), mock.patch.object(authwatch.subprocess, "Popen") as popen, \
+                mock.patch.object(authwatch.core, "puerta_de_enlace", return_value=""):
             popen.return_value.stdout = iter(lineas)
             self.a.follow()
         self.assertEqual(popen.call_args[0][0][:2], ["log", "stream"])
