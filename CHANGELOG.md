@@ -6,6 +6,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Documentación
 - README: invitación a colaborar, con enlaces a los issues para una primera contribución y a los que piden ayuda.
+- README: explica que, con `[ban] protect_private = no`, la red local y Tailscale se bloquean igual que cualquier IP, y qué sigue sin bloquearse siempre pase lo que pase.
+
+### Agregado
+- **Excepción fija: este equipo y su puerta de enlace nunca se bloquean.** Antes, desactivar `protect_private` dejaba sin ninguna protección contra bloquearse a sí mismo por error. Ahora, sin importar la configuración, la IP con la que este equipo sale a internet y la de su router nunca se bloquean (se recalculan solas cada 5 minutos, porque la identidad de este equipo rota).
 
 ### Cambiado
 - **Trazabilidad completa de quién toca los puertos o los señuelos.** La red local, Tailscale y las demás redes protegidas (`protect_private`) ahora quedan en el expediente del atacante con su historial, aunque Sentinel nunca las bloquee; antes solo avisaban, sin dejar registro. Este mismo equipo (`127.0.0.1`) nunca abre expediente. Para volver al comportamiento anterior: `[allow] expediente_red_local = no`.
