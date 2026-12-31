@@ -4,6 +4,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Sin publicar]
 
+## [2.12.11] - 2026-12-31
+
 ### Documentación
 - README: invitación a colaborar, con enlaces a los issues para una primera contribución y a los que piden ayuda.
 - README: explica que, con `[ban] protect_private = no`, la red local y Tailscale se bloquean igual que cualquier IP, y qué sigue sin bloquearse siempre pase lo que pase.
