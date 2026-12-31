@@ -56,6 +56,46 @@ class AuthTests(unittest.TestCase):
             self.a.handle("kernel", f"[UFW BLOCK] IN=wlo1 OUT= MAC=aa SRC=198.51.100.77 DST=10.0.0.2 LEN=60 PROTO=TCP SPT=4444 DPT={p} WINDOW=64", 2000 + p * 0.5, kernel=True)
         self.assertIn("escaneo_de_puertos", self.kinds())
 
+    def test_escaneo_lento_se_nota_aunque_quede_bajo_el_umbral_rapido(self):
+        """Un puerto nuevo cada hora nunca llega a los 12 en 60 s del escaneo rápido, pero sí a los 20 en 24 h del escaneo lento."""
+        base = 2000.0
+        for p in range(1, 20):
+            self.a.handle("kernel", f"[UFW BLOCK] SRC=198.51.100.77 DST=10.0.0.2 PROTO=TCP DPT={p}", base + p * 3600, kernel=True)
+        self.assertNotIn("escaneo_de_puertos", self.kinds())          # ninguno de los toques, por sí solo, cruza el umbral rápido
+        self.assertNotIn("escaneo_lento", self.kinds())               # 19 puertos: todavía no llega a los 20
+        self.a.handle("kernel", f"[UFW BLOCK] SRC=198.51.100.77 DST=10.0.0.2 PROTO=TCP DPT=20", base + 20 * 3600, kernel=True)
+        ev = [x for x in self.e.events() if x["kind"] == "escaneo_lento"]
+        self.assertEqual(len(ev), 1); self.assertIn("20 puertos", ev[0]["msg"]); self.assertNotIn("no se bloqueó", ev[0]["msg"])
+        self.assertEqual(self.bloqueadas(), {"198.51.100.77"})
+
+    def test_escaneo_lento_el_mismo_puerto_repetido_no_cuenta(self):
+        for i in range(30):
+            self.a.handle("kernel", "[UFW BLOCK] SRC=198.51.100.77 DST=10.0.0.2 PROTO=TCP DPT=443", 2000 + i * 3600, kernel=True)
+        self.assertNotIn("escaneo_lento", self.kinds())
+
+    def test_escaneo_lento_fuera_de_la_ventana_de_24h_no_se_acumula(self):
+        """Si pasan más de 24 h entre dos puertos, el conteo vuelve a empezar: no es ya «el mismo escaneo»."""
+        for p in range(1, 15):
+            self.a.handle("kernel", f"[UFW BLOCK] SRC=198.51.100.77 DST=10.0.0.2 PROTO=TCP DPT={p}", 2000 + p * 7200, kernel=True)      # 14 puertos en 28 h
+        self.assertNotIn("escaneo_lento", self.kinds())                # los primeros ya vencieron cuando se tocó el último
+
+    def test_escaneo_lento_desde_la_red_protegida_avisa_sin_bloquear(self):
+        for p in range(1, 21):
+            self.a.handle("kernel", f"[UFW BLOCK] SRC=192.168.1.99 DST=192.168.1.2 PROTO=TCP DPT={p}", 2000 + p * 3600, kernel=True)
+        ev = [x for x in self.e.events() if x["kind"] == "escaneo_lento"]
+        self.assertEqual(len(ev), 1); self.assertIn("no se bloqueó", ev[0]["msg"])
+        self.assertEqual(self.a.banner.bans, {})
+
+    def test_escaneo_lento_se_puede_apagar(self):
+        e = Env(extra="[auth]\nscan_ports_lento = 0\n")
+        try:
+            a = authwatch.AuthWatch(e.cfg, e.alerter, e.allow, e.banner)
+            for p in range(1, 40):
+                a.handle("kernel", f"[UFW BLOCK] SRC=198.51.100.77 DST=10.0.0.2 PROTO=TCP DPT={p}", 2000 + p * 3600, kernel=True)
+            self.assertFalse([x for x in e.events() if x["kind"] == "escaneo_lento"])
+        finally:
+            e.close()
+
     def test_escaneo_local_avisa_igual_pero_no_bloquea(self):
         for p in range(1, 15):
             self.a.handle("kernel", f"[UFW BLOCK] SRC=192.168.1.99 DST=192.168.1.2 PROTO=TCP DPT={p}", 2000 + p, kernel=True)
@@ -192,7 +232,7 @@ class AuthTests(unittest.TestCase):
         self.assertIn("fuerza_bruta", self.kinds())
 
     def bloqueadas(self):
-        return {x["data"].get("ip") for x in self.e.events() if x["kind"] in ("fuerza_bruta", "escaneo_de_puertos")}
+        return {x["data"].get("ip") for x in self.e.events() if x["kind"] in ("fuerza_bruta", "escaneo_de_puertos", "escaneo_lento")}
 
     def test_el_nombre_de_usuario_no_puede_elegir_la_ip(self):
         for usuario in ("a from 8.8.8.8", "a from 8.8.8.8 port 1 ssh2", "a from 8.8.8.8 port 1 ssh2: RSA SHA256:x"):

@@ -144,18 +144,25 @@ class AuthWatch:
         self.win = cfg.getint("auth", "fail_window", fallback=600)
         self.scan_ports = cfg.getint("auth", "scan_ports", fallback=12)
         self.scan_win = cfg.getint("auth", "scan_window", fallback=60)
+        # escaneo lento: el mismo escáner, pero probando un puerto cada tanto para quedar bajo el umbral de arriba (12 en 60 s); con una
+        # ventana de horas en vez de segundos, tarde o temprano se nota igual. 0 puertos o hasta 0 horas lo desactiva.
+        self.scan_ports_lento = cfg.getint("auth", "scan_ports_lento", fallback=20)
+        self.scan_win_lento = cfg.getfloat("auth", "scan_horas_lento", fallback=24) * 3600
         self.fails: dict[str, collections.deque] = collections.defaultdict(collections.deque)
         self.ports: dict[str, dict[int, float]] = collections.defaultdict(dict)
+        self.ports_lento: dict[str, dict[int, float]] = collections.defaultdict(dict)
         self.max_ips = max(100, cfg.getint("auth", "max_ips", fallback=20000))      # direcciones que se recuerdan a la vez; pasado esto se olvidan las más viejas
         self._purga_t = 0.0
 
     def _purga(self, t: float) -> None:
         """Cada minuto olvida las direcciones cuya ventana ya venció (y, si hay más de `max_ips`, las más viejas): sin esto cada IP que pasa se queda en memoria."""
-        if t - self._purga_t < 60 and max(len(self.fails), len(self.ports)) <= self.max_ips:
+        if t - self._purga_t < 60 and max(len(self.fails), len(self.ports), len(self.ports_lento)) <= self.max_ips:
             return
         self._purga_t = t
         packets.podar(self.fails, lambda k, q: not q or t - q[-1] > self.win, lambda q: q[-1] if q else 0, self.max_ips)
         packets.podar(self.ports, lambda k, d: not d or t - max(d.values()) > self.scan_win, lambda d: max(d.values()) if d else 0, self.max_ips)
+        if self.scan_win_lento > 0:
+            packets.podar(self.ports_lento, lambda k, d: not d or t - max(d.values()) > self.scan_win_lento, lambda d: max(d.values()) if d else 0, self.max_ips)
 
     def _fail(self, ip: str, user: str, t: float, kind: str = "ssh_clave", detail: str = "") -> None:
         if self.intel and not self.allow.ip_protected(ip):        # la red local avisa, pero no genera expediente
@@ -232,6 +239,32 @@ class AuthWatch:
             if bloquea:
                 self.banner.ban(ip, f"escaneo de {len(d)} puertos", claro=claro)
             d.clear()
+        self._portscan_lento(ip, port, t)
+
+    def _portscan_lento(self, ip: str, port: int, t: float) -> None:
+        """Mismo chequeo que `_portscan`, pero con la ventana larga de `scan_win_lento`: para notar a quien prueba un puerto nuevo cada tanto,
+        a propósito, para quedar bajo el umbral del escaneo rápido."""
+        if self.scan_win_lento <= 0 or self.scan_ports_lento <= 0:
+            return
+        d = self.ports_lento[ip]
+        d[port] = t
+        for p, ts in list(d.items()):
+            if t - ts > self.scan_win_lento:
+                del d[p]
+        if len(d) < self.scan_ports_lento:
+            return
+        bloquea = self.cfg.getboolean("auth", "ban_on_scan", fallback=True)
+        claro = "escaneo_puertos_lento" in self.allow.CLAROS          # falso: el origen de un escaneo se puede falsificar
+        horas = self.scan_win_lento / 3600
+        self.alerter.emit("high", "auth", "escaneo_lento",
+                           f"Escaneo lento desde {ip}: {len(d)} puertos distintos en {horas:.0f} h (uno cada tanto, para no cruzar el umbral del escaneo rápido)"
+                           f"{self.allow.nota_proteccion(ip, claro=claro and bloquea)}", key=f"auth:scanlento:{ip}:{int(t // 86400)}", ip=ip, ports=sorted(d)[:30])
+        if self.intel and not self.allow.sin_expediente(ip, "escaneo_puertos_lento"):
+            for pt in sorted(d)[:40]:
+                self.intel.attempt(ip, "escaneo_puertos_lento", port=pt, proto="tcp", detail="escaneo lento, bloqueado por el cortafuegos")
+        if bloquea:
+            self.banner.ban(ip, f"escaneo lento de {len(d)} puertos en {horas:.0f} h", claro=claro)
+        d.clear()
 
     def follow(self, stop=lambda: False) -> None:
         """Lee el journal en vivo. Termina cuando `stop()` es verdadero o se cierra journalctl."""

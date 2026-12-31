@@ -93,6 +93,10 @@ refresh_seconds = 60
 [auth]
 ; Direcciones distintas con intentos fallidos que se recuerdan a la vez (lo vencido se olvida solo; pasado el tope, se descartan las más viejas):
 ;max_ips = 20000
+; Escaneo lento: quien prueba un puerto nuevo cada tanto, a propósito, para no cruzar el umbral del escaneo rápido (scan_ports en scan_window
+; segundos). Con estos puertos distintos o más en estas horas, igual se nota y se bloquea. 0 en cualquiera de los dos lo desactiva.
+;scan_ports_lento = 20
+;scan_horas_lento = 24
 
 [packets]
 ; Captura de paquetes (necesita root). Valores por omisión; quita el «;» solo para cambiarlos.

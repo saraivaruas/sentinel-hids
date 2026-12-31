@@ -157,7 +157,7 @@ def clasificar_paquete(proto: str, flags: str | None, dport: int | None = None) 
 
 
 def puntaje(by_kind: dict, ports: int = 0, packets: int = 0) -> tuple[int, str]:
-    peso = {"ssh_clave": 2.5, "ssh_usuario_invalido": 1.5, "ssh_llave": 2.0, "web_rce": 40, "web_sqli": 12, "web_traversal": 10, "web_xss": 4, "web_secretos": 5, "web_escaner": 20, "web_sondeo": 3, "web_login": 3, "web_404": 15, "escaneo_puertos": 18, "escaneo_syn": 22, "escaneo_sigiloso": 40, "escaneo_udp": 16, "fragmentacion": 35, "inundacion_syn": 55, "ping_masivo": 15, "senuelo": 45}
+    peso = {"ssh_clave": 2.5, "ssh_usuario_invalido": 1.5, "ssh_llave": 2.0, "web_rce": 40, "web_sqli": 12, "web_traversal": 10, "web_xss": 4, "web_secretos": 5, "web_escaner": 20, "web_sondeo": 3, "web_login": 3, "web_404": 15, "escaneo_puertos": 18, "escaneo_puertos_lento": 18, "escaneo_syn": 22, "escaneo_sigiloso": 40, "escaneo_udp": 16, "fragmentacion": 35, "inundacion_syn": 55, "ping_masivo": 15, "senuelo": 45}
     tope = {"ssh_clave": 45, "ssh_usuario_invalido": 25, "ssh_llave": 25}
     s = 0.0
     for k, n in by_kind.items():

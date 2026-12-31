@@ -609,7 +609,7 @@ class Allow:
     # Las contraseñas fallidas y las ráfagas de 404 NO están aquí: el dueño puede equivocarse de clave y quedarse fuera de su propio servidor.
     CLAROS = {"senuelo", "web_rce", "web_sqli", "web_traversal", "web_secretos", "web_escaner"}
     # Escaneos e inundaciones: la IP de origen se puede falsificar (nmap -S/-D, SYN flood), y bloquearla dejaría fuera al dueño. Desde la lista solo avisan y quedan en el expediente.
-    ESCANEOS = {"escaneo_puertos", "escaneo_syn", "escaneo_sigiloso", "escaneo_udp", "fragmentacion", "inundacion_syn"}
+    ESCANEOS = {"escaneo_puertos", "escaneo_puertos_lento", "escaneo_syn", "escaneo_sigiloso", "escaneo_udp", "fragmentacion", "inundacion_syn"}
 
     def __init__(self, cfg: configparser.ConfigParser):
         self.red: list = []          # (a) redes protegidas (protect_private): avisan y nunca se bloquean

@@ -38,6 +38,7 @@ Sentinel **bloquea direcciones IP, nada más**. Todo lo demás lo detecta y te a
 |---|---|
 | Adivina contraseñas (SSH, sudo, su) | 5 intentos fallidos en 10 minutos (`[auth] fail_threshold`) |
 | Escanea puertos | 12 puertos distintos en 60 segundos, visto en el registro del cortafuegos (`[auth] scan_ports`) |
+| Escanea puertos despacio, a propósito, para no cruzar el umbral de arriba | 20 puertos distintos en 24 horas (`[auth] scan_ports_lento` / `scan_horas_lento`); 0 en cualquiera de los dos lo apaga |
 | Escaneo con paquetes (SYN, UDP, sigiloso NULL/FIN/XMAS) | según `[packets]`; necesita la captura de paquetes (root) |
 | Inundación de conexiones (SYN flood) o ping masivo | más de 300 intentos o 100 pings en 10 segundos |
 | Toca un señuelo | cualquier conexión (solo si activaste los señuelos) |
